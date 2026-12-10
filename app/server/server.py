@@ -26,6 +26,9 @@ import importlib.util
 _plan_spec = importlib.util.spec_from_file_location('campus_plans', ROOT / 'server/plans.py')
 plans = importlib.util.module_from_spec(_plan_spec)
 _plan_spec.loader.exec_module(plans)
+_device_spec = importlib.util.spec_from_file_location('campus_devices', ROOT / 'server/devices.py')
+devices = importlib.util.module_from_spec(_device_spec)
+_device_spec.loader.exec_module(devices)
 SCHEMA = 'geoje-jungang-v2'
 MAX_BODY = 48 * 1024 * 1024
 SESSION_SECONDS = 8 * 3600
@@ -192,6 +195,7 @@ class Store:
                 CREATE TABLE IF NOT EXISTS history(revision INTEGER PRIMARY KEY, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL, payload TEXT NOT NULL);
             ''')
             plans.initialize(db)
+            devices.initialize(db)
             seed = json.loads((ROOT / 'server/seed.json').read_text())
             if not validate_state(seed):
                 raise RuntimeError('Invalid bundled seed')
@@ -323,6 +327,8 @@ class Handler(BaseHTTPRequestHandler):
             with self.store.connect() as db:
                 if path.startswith('/api/plans'):
                     return plans.get(self, db, path)
+                if path.startswith('/api/devices/'):
+                    return devices.get(self, db, path)
                 if path == '/api/session':
                     session = self.session(db)
                     needs_setup = db.execute('SELECT COUNT(*) FROM admins').fetchone()[0] == 0
@@ -340,7 +346,7 @@ class Handler(BaseHTTPRequestHandler):
                     row = db.execute('SELECT * FROM history WHERE revision=?', (int(path.rsplit('/', 1)[1]),)).fetchone()
                     return self.reply(200, json.loads(row['payload'])) if row else self.fail(404, '백업이 없습니다.')
             return self.fail(404, '요청한 기능이 없습니다.')
-        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
+        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
         if path not in allowed:
             return self.fail(404, '파일이 없습니다.')
         file = ROOT / 'dist' / allowed[path]
@@ -394,6 +400,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path.startswith('/api/plans'):
                 return plans.mutate(self, db, path, data, validate_state)
+            if path.startswith('/api/devices/'):
+                return devices.mutate(self, db, path, data, session)
             if path == '/api/logout' and self.command == 'POST':
                 db.execute('DELETE FROM sessions WHERE token_hash=?', (session['token_hash'],))
                 db.commit()
