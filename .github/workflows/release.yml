@@ -1,0 +1,46 @@
+name: Build installer
+
+on:
+  push:
+    tags: ['v*']          # git tag v1.0.0 && git push origin v1.0.0 → Release 자동 생성
+    branches: [main]      # main에 올릴 때마다 빌드 검사(Release는 만들지 않음)
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build package (sample school)
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { "0.0.0-$($env:GITHUB_SHA.Substring(0,7))" }
+          ./build/build.ps1 -School sample -Version $version -Test
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CampusView-windows
+          path: |
+            out/*.zip
+            out/*.exe
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/*.zip
+            out/*.exe
+          generate_release_notes: true

@@ -1,0 +1,22 @@
+# 빌드 결과물·캐시
+out/
+.cache/
+__pycache__/
+
+# 운영 데이터(관리자 계정·편집 자료) — 절대 올리지 않습니다
+runtime/
+backups/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+
+# 실제 학교 자료는 공개 저장소에 올리지 않습니다. 샘플만 공개합니다.
+schools/*
+!schools/sample/
+!schools/README.md
+
+# 인증서·개인키
+*.pem
+*.key
+*.openai-key
+.env

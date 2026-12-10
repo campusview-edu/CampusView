@@ -1,0 +1,142 @@
+<#
+  Builds the Windows package (folder + ZIP) and, when Inno Setup is available, setup.exe.
+
+  Examples
+    .\build\build.ps1                                  # public sample school
+    .\build\build.ps1 -School geoje -Version 1.0.0     # a private school folder (schools\geoje)
+    .\build\build.ps1 -PythonDir C:\CampusCCTV\python  # reuse an existing embedded Python (offline)
+    .\build\build.ps1 -Test                            # also run a server smoke test
+
+  Keep this file ASCII-only: Windows PowerShell 5.1 reads BOM-less scripts as ANSI.
+#>
+param(
+  [string]$School = 'sample',
+  [string]$Version = '0.0.0-dev',
+  [string]$PythonDir = '',
+  [string]$OutDir = '',
+  [switch]$Test,
+  [switch]$NoInstaller
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$Repo = Split-Path -Parent $PSScriptRoot
+if (-not $OutDir) { $OutDir = Join-Path $Repo 'out' }
+$SchoolDir = Join-Path $Repo "schools\$School"
+foreach ($f in 'school.js', 'data.js', 'seed.json', 'school-logo.png', 'school-plan.png') {
+  if (-not (Test-Path (Join-Path $SchoolDir $f))) { throw "Missing $f in $SchoolDir" }
+}
+$py = Get-Content (Join-Path $PSScriptRoot 'python.json') -Raw | ConvertFrom-Json
+
+# ---- embedded Python -------------------------------------------------------
+$Cache = Join-Path $Repo '.cache'
+New-Item -ItemType Directory -Force $Cache | Out-Null
+if (-not $PythonDir) {
+  $zip = Join-Path $Cache ([IO.Path]::GetFileName($py.url))
+  if (-not (Test-Path $zip)) {
+    Write-Host "Downloading $($py.url)"
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -Uri $py.url -OutFile $zip -UseBasicParsing
+  }
+  $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+  if ($hash -ne $py.sha256) { Remove-Item $zip; throw "Python ZIP checksum mismatch: $hash" }
+  $PythonDir = Join-Path $Cache "python-$($py.version)"
+  if (-not (Test-Path (Join-Path $PythonDir 'python.exe'))) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $PythonDir)
+  }
+}
+if (-not (Test-Path (Join-Path $PythonDir 'python.exe'))) { throw "python.exe not found in $PythonDir" }
+
+# ---- stage the package -----------------------------------------------------
+$Name = 'CampusView'
+$Stage = Join-Path $OutDir $Name
+if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
+foreach ($d in 'dist', 'server', 'tools', 'python') { New-Item -ItemType Directory -Force (Join-Path $Stage $d) | Out-Null }
+Copy-Item (Join-Path $Repo 'app\web\*') (Join-Path $Stage 'dist')
+foreach ($f in 'school.js', 'data.js', 'school-logo.png', 'school-plan.png') { Copy-Item (Join-Path $SchoolDir $f) (Join-Path $Stage 'dist') }
+Copy-Item (Join-Path $Repo 'app\server\*.py') (Join-Path $Stage 'server')
+Copy-Item (Join-Path $SchoolDir 'seed.json') (Join-Path $Stage 'server')
+# Optional per-school plan files / branding imported into the DB on first run.
+$assets = Join-Path $SchoolDir 'seed-assets.json'
+if (Test-Path $assets) { Copy-Item $assets (Join-Path $Stage 'server') }
+else { [IO.File]::WriteAllText((Join-Path $Stage 'server\seed-assets.json'), '{"files": [], "branding": null}') }
+Copy-Item (Join-Path $Repo 'app\tools\*') (Join-Path $Stage 'tools')
+Copy-Item (Join-Path $Repo 'app\launchers\*') $Stage
+Copy-Item (Join-Path $PythonDir '*') (Join-Path $Stage 'python') -Recurse
+Get-ChildItem (Join-Path $Stage 'python') -Recurse -Include '__pycache__' -Directory | Remove-Item -Recurse -Force
+
+$Python = Join-Path $Stage 'python\python.exe'
+& $Python -X utf8 -B -I -c "import json,sys;sys.path.insert(0,r'$Stage\server');import server;d=json.load(open(r'$Stage\server\seed.json',encoding='utf-8'));sys.exit(0 if server.validate_state(d) else 1)"
+if ($LASTEXITCODE -ne 0) { throw "seed.json of '$School' fails server validation" }
+$seed = Get-Content (Join-Path $Stage 'server\seed.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+
+$info = [ordered]@{
+  name = $Name; version = $Version; school = $School
+  packageDate = (Get-Date -Format 'yyyy-MM-dd')
+  sourceRevision = $(try { (git -C $Repo rev-parse --short HEAD 2>$null) } catch { '' })
+  cameraCount = @($seed.cameras).Count
+  python = "$($py.version) Windows x64 embedded"; runtimeSource = $py.url; runtimeSHA256 = $py.sha256
+  containsExistingAccounts = $false
+}
+$info | ConvertTo-Json | Set-Content (Join-Path $Stage 'PACKAGE-INFO.json') -Encoding UTF8
+$sums = Get-ChildItem $Stage -Recurse -File | Sort-Object FullName | ForEach-Object {
+  '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.FullName.Substring($Stage.Length + 1).Replace('\', '/')
+}
+[IO.File]::WriteAllLines((Join-Path $Stage 'SHA256SUMS.txt'), [string[]]$sums)
+
+# ---- smoke test ------------------------------------------------------------
+if ($Test) {
+  $db = Join-Path $env:TEMP ("campusview-test-" + [guid]::NewGuid().ToString('N') + '.sqlite3')
+  $port = 8799
+  $proc = Start-Process -FilePath $Python -ArgumentList @('-X', 'utf8', '-B', (Join-Path $Stage 'server\server.py'), '--host', '127.0.0.1', '--port', $port, '--db', $db) -PassThru -WindowStyle Hidden
+  try {
+    $ok = $false
+    for ($i = 0; $i -lt 30 -and -not $ok; $i++) {
+      Start-Sleep -Milliseconds 500
+      try {
+        $state = Invoke-RestMethod "http://127.0.0.1:$port/api/state" -UseBasicParsing
+        $page = Invoke-WebRequest "http://127.0.0.1:$port/" -UseBasicParsing
+        $ok = (@($state.cameras).Count -eq $info.cameraCount) -and ($page.Content -match 'school\.js')
+        $brand = Invoke-RestMethod "http://127.0.0.1:$port/api/plans/branding" -UseBasicParsing
+        if ($null -eq $brand.logo) { $ok = $false }
+        foreach ($asset in 'app.js', 'plans.js', 'site-editor.js', 'sync.js', 'school.js', 'school-ui.js', 'data.js', 'style.css', 'school-logo.png', 'school-plan.png') {
+          $r = Invoke-WebRequest "http://127.0.0.1:$port/$asset" -UseBasicParsing
+          if ($r.StatusCode -ne 200) { $ok = $false }
+        }
+      } catch { }
+    }
+    if (-not $ok) { throw 'Smoke test failed: server did not serve the seed and page' }
+    Write-Host 'Smoke test passed'
+  } finally {
+    Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 300
+    Get-ChildItem "$db*" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+  }
+}
+
+# ---- ZIP -------------------------------------------------------------------
+$ZipPath = Join-Path $OutDir "$Name-$Version-$School-win-x64.zip"
+if (Test-Path $ZipPath) { Remove-Item $ZipPath }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::CreateFromDirectory($Stage, $ZipPath, [IO.Compression.CompressionLevel]::Optimal, $true)
+Write-Host "ZIP: $ZipPath"
+
+# ---- setup.exe (Inno Setup) ------------------------------------------------
+if (-not $NoInstaller) {
+  $iscc = @(
+    (Get-Command iscc.exe -ErrorAction SilentlyContinue | ForEach-Object Source),
+    "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+    "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+    "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+  ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+  if ($iscc) {
+    $numeric = ($Version -replace '[^0-9.].*$', '')
+    if ($numeric -notmatch '^\d+(\.\d+){0,3}$') { $numeric = '0.0.0' }
+    & $iscc "/DAppVersion=$Version" "/DAppNumericVersion=$numeric" "/DSchool=$School" "/DSourceDir=$Stage" "/DOutputDir=$OutDir" (Join-Path $PSScriptRoot 'installer.iss')
+    if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compile failed' }
+  } else {
+    Write-Warning 'Inno Setup 6 (ISCC.exe) not found: skipped setup.exe. Install it from https://jrsoftware.org/isinfo.php'
+  }
+}
+# A failed optional native call (e.g. git outside a repo) must not fail the CI step.
+$global:LASTEXITCODE = 0

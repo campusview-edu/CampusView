@@ -1,0 +1,92 @@
+# CampusView — 학교 CCTV·정보화기기 현황판
+
+학교 건물을 3D·2D 구조도로 보여 주고, CCTV 설치 위치·방향·상태를 학교 내부망에서 함께 관리하는 오프라인 웹 현황판입니다.
+
+- 설치 없이 동작하는 내장 Python 서버(외부 라이브러리·인터넷 불필요)
+- 일반 사용자는 조회, 관리자는 로그인 후 편집
+- 학교 이름·교표·학교안내도는 화면에서 등록(구조도 메뉴)
+- 자료는 설치 폴더의 `runtime\campus.sqlite3`에만 저장(외부 전송 없음)
+- 선택 기능: 도면 이미지로 AI 3D 구조도 초안 만들기(OpenAI API 키 필요, 기본 꺼짐)
+
+## 내려받기
+
+선생님들께는 **다운로드 안내 페이지**(GitHub Pages, `https://<계정>.github.io/<저장소>/`) 주소를 알려 주세요.
+파일은 [Releases](../../releases/latest)에 있습니다.
+
+| 파일 | 용도 |
+|---|---|
+| `CampusView-Setup-<버전>-sample.exe` | 설치 마법사(관리자 권한 불필요, 다시 설치해도 자료 유지) |
+| `CampusView-<버전>-sample-win-x64.zip` | 압축만 풀어서 쓰는 이동식 패키지 |
+
+공개 배포본은 모든 학교 공통이며 **가상의 샘플 학교** 자료만 들어 있습니다. 설치 뒤 화면에서 학교 이름·교표·안내도·CCTV를 등록합니다.
+
+## 저장소 구조
+
+```
+app/
+  server/server.py     공동 저장 서버(Python 표준 라이브러리만 사용)
+  server/plans.py      도면 보관·학교 이름/로고·AI 구조도 초안 API
+  web/                 화면(HTML·JS·CSS), school-ui.js가 학교별 기본 문구를 적용
+  tools/backup.py      SQLite 백업
+  launchers/           00~03 실행 파일, INSTALL-KO.txt, MANUAL-KO.html(사용설명서)
+schools/
+  sample/              공개 샘플 학교(가상 자료) — 공통 설치파일에 들어감
+  <학교>/              실제 학교 자료 — .gitignore로 저장소에서 제외
+build/
+  build.ps1            패키지·ZIP·setup.exe 빌드
+  installer.iss        Inno Setup 설치 마법사 정의
+  python.json          내장 Python 버전·다운로드 주소·SHA256
+docs/                  GitHub Pages 다운로드 안내 페이지·사용설명서
+.github/workflows/release.yml   태그를 올리면 Release 자동 생성
+```
+
+## 함께 개발하기
+
+[CONTRIBUTING.md](CONTRIBUTING.md)를 참고하세요. 요약하면 `main`에 직접 올리지 않고, 브랜치 → Pull Request → 서로 확인 후 합치기입니다.
+
+## 학교별 설치파일이 따로 필요할 때 (선택)
+
+보통은 공통 설치파일로 충분합니다. 학교 자료를 미리 넣은 설치파일이 필요하면 `schools/sample`을 `schools/<학교영문약칭>`으로 복사해 바꾼 뒤 로컬에서 빌드합니다.
+
+| 파일 | 내용 |
+|---|---|
+| `school.js` | 학교명·약칭·기준일·안내 문구·층별 기본 실 이름(`rooms`) |
+| `seed.json` | 최초 구조도·CCTV 목록(서버 첫 실행 시 DB에 들어감) |
+| `data.js` | 원본 CCTV 목록(상세 화면의 “원본 정보” 표시용) |
+| `school-logo.png` | 교표 |
+| `school-plan.png` | 학교안내도 |
+| `seed-assets.json` (선택) | 도면 파일·학교 이름/로고를 DB에 미리 넣을 때 |
+
+> ⚠️ 실제 학교 폴더는 `.gitignore`로 커밋되지 않습니다. CCTV 위치는 보안 정보이므로 **공개 저장소에 올리지 마세요.**
+
+## 직접 빌드하기 (Windows)
+
+```powershell
+# 공통(샘플) 설치파일, 서버 기동 시험 포함
+.\build\build.ps1 -Test
+
+# 학교 자료를 넣은 설치파일(로컬 전용)
+.\build\build.ps1 -School <학교폴더> -Version 1.1.0 -Test
+```
+
+- 결과물은 `out\`에 생깁니다.
+- 처음 빌드할 때 python.org에서 내장 Python을 내려받고 SHA256을 검사합니다(`.cache\`에 보관).
+- `setup.exe`를 만들려면 [Inno Setup 6](https://jrsoftware.org/isinfo.php)이 있어야 합니다. 없으면 ZIP만 만듭니다.
+
+## 새 버전 배포
+
+1. `CHANGELOG.md`에 바뀐 점을 적고 PR로 합칩니다.
+2. 태그를 올립니다.
+
+```powershell
+git tag v1.1.0
+git push origin v1.1.0
+```
+
+GitHub Actions가 Windows에서 빌드·시험한 뒤 Releases에 `setup.exe`와 ZIP을 올립니다. 다운로드 안내 페이지는 자동으로 최신 파일을 가리킵니다.
+
+## 참고
+
+- 데이터 형식 식별자 `geoje-jungang-v2`와 브라우저 저장 키는 기존 백업 JSON과의 호환을 위해 그대로 둡니다.
+- 설치파일은 코드 서명이 없어 SmartScreen 경고가 나올 수 있습니다.
+- AI 기능의 API 키는 `runtime\*.openai-key`에 저장되며 저장소에 올라가지 않습니다.

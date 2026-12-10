@@ -1,0 +1,39 @@
+'use strict';
+let planDraft=null,planFiles=[],planBusy=false;
+async function planRequest(path,data){
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),210000);
+ try{const res=await fetch('/api/plans'+path,{method:data===undefined?'GET':'POST',credentials:'same-origin',signal:controller.signal,headers:data===undefined?{}:{'Content-Type':'application/json','X-CSRF-Token':authState.csrfToken},body:data===undefined?undefined:JSON.stringify(data)});const result=await res.json();if(!res.ok)throw Error(result.error||'요청 실패');return result;}
+ catch(e){if(e.name==='AbortError')throw Error('응답 대기 시간이 초과되었습니다. 작업이 서버에서 계속될 수 있습니다. 잠시 후 메뉴를 다시 열어 초안을 확인하세요.');throw e;}finally{clearTimeout(timer)}
+}
+async function planAction(action){if(planBusy)return;planBusy=true;document.querySelectorAll('#plan button:not(.close),#plan input,#plan select,#plan textarea').forEach(e=>e.disabled=true);$('planStatus').textContent='처리 중…';try{await action()}catch(e){$('planStatus').textContent=e.message}finally{planBusy=false;document.querySelectorAll('#plan button:not(.close),#plan input,#plan select,#plan textarea').forEach(e=>e.disabled=false)}}
+function showPlanFile(){const file=planFiles.find(f=>f.id===$('planFiles').value),url=file?'/api/plans/file/'+file.id:'school-plan.png';$('planImage').hidden=file?.mime==='application/pdf';if(!$('planImage').hidden)$('planImage').src=url;else $('planImage').removeAttribute('src');$('planDownload').href=url;$('planConsent').checked=false;}
+async function refreshPlanFiles(selected=$('planFiles').value){planFiles=(await planRequest('')).files;$('planFiles').innerHTML='<option value="">기존 학교 구조도</option>'+planFiles.map(f=>`<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('');$('planFiles').value=planFiles.some(f=>f.id===selected)?selected:'';showPlanFile()}
+function showPlanDraft(){
+ $('planDraft').hidden=!planDraft;if(!planDraft)return;if(editBusy()){$('planDraft').hidden=true;return;}
+ $('planDraftSummary').textContent=`${planDraft.sourceName} · 건물 ${planDraft.structure.buildings.filter(b=>!b.deleted).length}개 · 기준 버전 ${planDraft.baseRevision}`;
+ $('planDraftNotes').textContent=planDraft.notes;
+ // Render an isolated copy, then restore all live editor and camera state synchronously.
+ const before=snapshot(),view={floor,mode,angle,zoom,viewPan:clone(viewPan)},selectedB=$('building').value;
+ try{setStructure(planDraft.structure);setInteriors(planDraft.interiors);cameras=[];floor='all';mode=3;$('building').value='all';fitDefaultView();draw();$('planDraftPreview').innerHTML=$('scene').innerHTML.replaceAll('space-label-','draft-space-label-');}
+ finally{restoreSnapshot(before);({floor,mode,angle,zoom,viewPan}=view);$('building').value=selectedB;render()}
+}
+$('planNav').onclick=()=>{if(editBusy()||pendingSave)return toast('현재 편집을 저장하거나 취소한 뒤 구조도 메뉴를 여세요.');$('plan').showModal();if(planBusy)return;planAction(async()=>{await refreshPlanFiles();const branding=await planRequest('/branding');applyBranding(branding);$('brandName').value=branding.name;$('brandTextOnly').checked=!branding.logo;if(authState.authenticated){const config=await planRequest('/settings');$('planModel').value=config.model;$('planKeyStatus').textContent=config.configured?'API 키가 설정되어 있습니다.':'API 키를 등록하세요.';planDraft=(await planRequest('/draft')).draft;showPlanDraft();}$('planStatus').textContent='';})};
+$('planFiles').onchange=showPlanFile;
+$('planUpload').onclick=()=>{if(!requireEditor())return;planAction(async()=>{const file=$('planUploadFile').files[0];if(!file||file.size>10*1024*1024)throw Error('10MB 이하 PDF 또는 도면 이미지를 선택하세요.');const url=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('파일을 읽을 수 없습니다.'));r.readAsDataURL(file)});const result=await planRequest('/upload',{name:file.name,mime:file.type,base64:url.split(',')[1]});await refreshPlanFiles(result.id);$('planUploadFile').value='';$('planStatus').textContent='원본 파일을 서버에 저장했습니다.'})};
+$('planDelete').onclick=()=>{if(!requireEditor())return;const id=$('planFiles').value;if(!id)return toast('업로드한 파일을 선택하세요.');if(!confirm('선택한 원본 파일을 삭제할까요? 현재 구조도는 유지됩니다.'))return;planAction(async()=>{await planRequest('/delete',{id});await refreshPlanFiles('');$('planStatus').textContent='파일을 삭제했습니다.'})};
+$('planSettingsSave').onclick=()=>{if(!requireEditor())return;planAction(async()=>{const secret=$('planApiKey').value;$('planApiKey').value='';const c=await planRequest('/settings',{key:secret,model:$('planModel').value.trim()});$('planKeyStatus').textContent=c.configured?'API 키가 설정되어 있습니다.':'API 키를 등록하세요.';$('planStatus').textContent='연결 설정을 저장했습니다.'})};
+$('planKeyClear').onclick=()=>{if(!requireEditor()||!confirm('서버에 저장된 API 키를 삭제할까요?'))return;planAction(async()=>{const c=await planRequest('/settings',{clearKey:true,model:$('planModel').value.trim()});$('planKeyStatus').textContent=c.configured?'서버 환경변수의 API 키를 사용 중입니다.':'저장된 키가 없습니다.';$('planStatus').textContent='저장된 키를 삭제했습니다.'})};
+$('planTest').onclick=()=>{if(requireEditor())planAction(async()=>{$('planStatus').textContent=(await planRequest('/test',{})).message})};
+$('planGenerate').onclick=()=>{if(!requireEditor())return;if(! $('planFiles').value)return toast('분석할 도면을 업로드하고 선택하세요.');if(!$('planConsent').checked)return toast('외부 전송 및 API 사용료 안내를 확인하세요.');planAction(async()=>{const result=await planRequest('/generate',{id:$('planFiles').value,instructions:$('planInstructions').value,consent:true});planDraft=result.draft;showPlanDraft();$('planStatus').textContent='초안 생성 완료. 미리보기와 AI의 확인사항을 검토한 뒤 적용하세요.'})};
+$('planDraftDownload').onclick=()=>{if(planDraft)downloadJSON(planDraft,'학교구조도_AI초안.json')};
+$('planApply').onclick=()=>{if(!requireEditor()||!planDraft||editBusy()||pendingSave||planBusy)return;planAction(async()=>{await pollShared(true);if(!authState.authenticated)throw Error('관리자로 다시 로그인하세요.');if(serverRevision!==planDraft.baseRevision)throw Error('초안 생성 후 구조도 또는 CCTV 자료가 바뀌었습니다. 최신 자료를 기준으로 다시 생성하세요.');if(!confirm('기존 구조도와 외부 시설을 AI 초안으로 교체합니다. CCTV 기록은 유지되지만 모두 미배치로 전환됩니다. 적용할까요?')){$('planStatus').textContent='적용을 취소했습니다.';return;}const next=cameras.map(c=>({...c,b:'unknown',f:null,x:null,y:null,positionStatus:'미배치'}));const ok=await commit(next,'AI 구조도 초안을 적용했습니다. 실내·구조 편집에서 보완하세요.',planDraft.structure,planDraft.interiors);if(ok){floor='all';mode=3;$('building').value='all';fitDefaultView();render();$('plan').close()}else $('planStatus').textContent='저장을 완료하지 못했습니다. 미저장 편집본 안내를 확인하세요.'})};
+
+function applyBranding(brand){brand={...brand,name:brand.name||(window.CAMPUS_SCHOOL&&window.CAMPUS_SCHOOL.name)||'학교'};
+ $('schoolBrandText').textContent=brand.name;$('schoolBrandText').hidden=!!brand.logo;
+ $('schoolLogo').hidden=!brand.logo;if(brand.logo&&$('schoolLogo').getAttribute('src')!==brand.logo)$('schoolLogo').src=brand.logo;
+ $('schoolLogo').alt=brand.name+' 교표 및 로고';$('sceneSchoolName').textContent=brand.name;document.title=brand.name+' CCTV 설치 현황';
+}
+$('schoolLogo').onerror=()=>{$('schoolLogo').hidden=true;$('schoolBrandText').hidden=false};
+$('brandSave').onclick=()=>{if(!requireEditor())return;planAction(async()=>{const file=$('brandFile').files[0],data={name:$('brandName').value.trim(),removeLogo:$('brandTextOnly').checked};if(file&&!data.removeLogo){if(file.size>2*1024*1024)throw Error('로고는 2MB 이하 이미지를 선택하세요.');const url=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('이미지를 읽을 수 없습니다.'));r.readAsDataURL(file)});data.base64=url.split(',')[1];data.mime=file.type;}applyBranding(await planRequest('/branding',data));$('brandFile').value='';$('planStatus').textContent='학교 이름·로고를 저장했습니다.'})};
+async function refreshBranding(){try{applyBranding(await planRequest('/branding'))}catch{}}
+refreshBranding();setInterval(refreshBranding,10000);

@@ -1,0 +1,466 @@
+"""Campus View: offline-capable, same-origin server using Python standard library."""
+from contextlib import contextmanager
+import argparse
+import base64
+import binascii
+import hashlib
+import hmac
+import ipaddress
+import json
+import math
+import mimetypes
+import re
+import secrets
+import sqlite3
+import ssl
+import threading
+import time
+from datetime import datetime, timezone
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit, parse_qs
+
+ROOT = Path(__file__).resolve().parent.parent
+import importlib.util
+_plan_spec = importlib.util.spec_from_file_location('campus_plans', ROOT / 'server/plans.py')
+plans = importlib.util.module_from_spec(_plan_spec)
+_plan_spec.loader.exec_module(plans)
+SCHEMA = 'geoje-jungang-v2'
+MAX_BODY = 48 * 1024 * 1024
+SESSION_SECONDS = 8 * 3600
+HASH_ROUNDS = 600_000
+COOKIE = 'campus_session'
+BIDS = ['D', 'B', 'C', 'hall', 'A']
+CIDS = ['BD', 'BC', 'BC', 'BH', 'BH', 'BH', 'HA']
+NAMES = set(BIDS + CIDS + ['outside', 'unknown'])
+TYPES = {'classroom', 'stairs', 'corridor', 'restroom', 'office', 'other', 'door'}
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+def number(v):
+    return type(v) in (int, float) and math.isfinite(v)
+
+def text(v, maximum, nonempty=False):
+    return isinstance(v, str) and len(v) <= maximum and (not nonempty or bool(v.strip()))
+
+def geometry(b, tolerance=0):
+    return isinstance(b, dict) and all(number(b.get(k)) for k in ('x', 'y', 'w', 'd')) and b['x'] >= 0 and b['y'] >= 0 and b['w'] >= 1 and b['d'] >= 1 and b['x'] + b['w'] <= 100 + tolerance and b['y'] + b['d'] <= 100 + tolerance
+
+def validate_site(structure):
+    site = structure.get('site', {'x': 0, 'y': 0, 'w': 100, 'd': 100})
+    if not isinstance(site, dict) or not all(number(site.get(k)) for k in ('x', 'y', 'w', 'd')):
+        return False
+    x, y, w, d = (site[k] for k in ('x', 'y', 'w', 'd'))
+    if not (-100 <= x <= 0 and -100 <= y <= 0 and 100 <= w <= 300 and 100 <= d <= 300 and 100 <= x+w <= 200 and 100 <= y+d <= 200):
+        return False
+    facilities = structure.get('facilities', [{'id':'hill','name':'녹지','type':'green','x':10,'y':65,'w':34,'d':30}])
+    if not isinstance(facilities, list) or len(facilities) > 200:
+        return False
+    ids = set()
+    for f in facilities:
+        if not isinstance(f, dict) or not text(f.get('id'),99,True) or f['id'] in ids or not text(f.get('name'),60,True) or f.get('type') not in ('field','stands','stairs','schoolpath','walk','road','gate','green'):
+            return False
+        ids.add(f['id'])
+        if not all(number(f.get(k)) for k in ('x','y','w','d')) or f['w'] < 1 or f['d'] < 1 or f['x'] < x or f['y'] < y or f['x']+f['w'] > x+w or f['y']+f['d'] > y+d:
+            return False
+    return True
+
+def valid_photo(photo):
+    if photo is None or photo == '':
+        return True
+    if not isinstance(photo, str) or len(photo) > 160000 or not photo.startswith('data:image/jpeg;base64,'):
+        return False
+    try:
+        raw = base64.b64decode(photo.split(',', 1)[1], validate=True)
+        return raw.startswith(b'\xff\xd8\xff') and raw.endswith(b'\xff\xd9')
+    except (ValueError, binascii.Error):
+        return False
+
+def validate_state(data):
+    if not isinstance(data, dict) or data.get('schema') != SCHEMA:
+        return False
+    cameras, structure, interiors = (data.get(k) for k in ('cameras', 'structure', 'interiors'))
+    if not isinstance(cameras, list) or len(cameras) > 2000:
+        return False
+    if sum(len(c.get('photo', '')) for c in cameras if isinstance(c, dict) and isinstance(c.get('photo', ''), str)) > 24 * 1024 * 1024:
+        return False
+    ids, numbers = set(), set()
+    for c in cameras:
+        if not isinstance(c, dict) or not text(c.get('id'), 99, True) or type(c.get('number')) is not int or c['number'] < 1 or c['id'] in ids or c['number'] in numbers:
+            return False
+        if 'photo' in c and (c['photo'] is None or not valid_photo(c['photo'])):
+            return False
+        ids.add(c['id']); numbers.add(c['number'])
+        if not text(c.get('name'), 140, True) or c.get('b') not in NAMES and not (isinstance(c.get('b'),str) and re.fullmatch(r'custom-[a-z0-9-]{1,60}',c['b'])):
+            return False
+        if 'installationType' in c and c['installationType'] not in ('installed', 'planned'):
+            return False
+        f = c.get('f')
+        if f is not None and (type(f) is not int or f not in (-1, 0, 1, 2, 3, 4, 5)):
+            return False
+        if f == -1 and c['b'] not in ('B', 'D'):
+            return False
+        if not all(k in c and (c[k] is None or number(c[k]) and -100 <= c[k] <= 200) for k in ('x', 'y')):
+            return False
+        a = c.get('angle')
+        if 'angle' not in c or a is not None and (not number(a) or not 0 <= a < 360):
+            return False
+        for k, low, high in [('fov', 10, 170), ('range', 1, 25)]:
+            if k in c and (not number(c[k]) or not low <= c[k] <= high):
+                return False
+        if c.get('positionStatus') not in ('추정', '미배치', '사용자 확인') or c.get('status') not in ('미확인', '정상', '점검 필요', '미작동'):
+            return False
+        if not text(c.get('monitor'), 40) or not text(c.get('note'), 1000) or not text(c.get('checkedAt'), 10):
+            return False
+        if c['checkedAt'] and not re.fullmatch(r'\d{4}-\d{2}-\d{2}', c['checkedAt']):
+            return False
+        ch = c.get('channel')
+        if 'channel' not in c or ch is not None and (type(ch) is not int or not 1 <= ch <= 999):
+            return False
+        if c['positionStatus'] == '미배치':
+            if c['x'] is not None or c['y'] is not None:
+                return False
+        elif c['x'] is None or c['y'] is None or f is None or c['b'] == 'unknown':
+            return False
+    if not isinstance(structure, dict) or not validate_site(structure):
+        return False
+    for key, expected in [('buildings', BIDS), ('connections', CIDS)]:
+        arr = structure.get(key)
+        if not isinstance(arr, list) or (not 5 <= len(arr) <= 55 if key == 'buildings' else len(arr) != len(expected)):
+            return False
+        if key == 'buildings' and (any(not isinstance(b,dict) or not isinstance(b.get('id'),str) for b in arr) or len({b['id'] for b in arr}) != len(arr)):
+            return False
+        for i, b in enumerate(arr):
+            bid = expected[i] if i < len(expected) else b.get('id')
+            if i >= len(expected) and (not re.fullmatch(r'custom-[a-z0-9-]{1,60}',bid) or not text(b.get('name'),60,True)):
+                return False
+            site = structure.get('site', {'x':0,'y':0,'w':100,'d':100})
+            if not isinstance(b, dict) or not all(number(b.get(k)) for k in ('x','y','w','d')) or b['w'] < 1 or b['d'] < 1 or b['x'] < site['x'] or b['y'] < site['y'] or b['x']+b['w'] > site['x']+site['w'] or b['y']+b['d'] > site['y']+site['d'] or b.get('id') != bid:
+                return False
+            if 'deleted' in b and type(b['deleted']) is not bool: return False
+            fs = b.get('fs')
+            if not isinstance(fs, list) or not 1 <= len(fs) <= 4 or any(type(f) is not int or f not in (1, 2, 3, 4) for f in fs) or fs != list(range(fs[0], fs[0] + len(fs))):
+                return False
+    if not isinstance(interiors, dict) or len(interiors) > 250:
+        return False
+    for key, rooms in interiors.items():
+        if not re.fullmatch(r'(?:A|B|C|D|hall|custom-[a-z0-9-]{1,60}):[1-4]|(?:B|D):(?:-1|5)|conn-[0-6]:[1-4]', key) or not isinstance(rooms, list) or len(rooms) > 100:
+            return False
+        room_ids = set()
+        for r in rooms:
+            if not geometry(r, .001) or not text(r.get('id'), 99, True) or r['id'] in room_ids or not text(r.get('name'), 60, True) or r.get('type') not in TYPES:
+                return False
+            if 'wall' in r:
+                wall, span, offset = r['wall'], r.get('span'), r.get('offset')
+                if r['type'] != 'door' or wall not in ('n', 's', 'e', 'w') or not number(span) or not number(offset) or not 1 <= span <= 100 or not span/2 <= offset <= 100-span/2:
+                    return False
+                expected = (offset-span/2, 0 if wall == 'n' else 99, span, 1) if wall in ('n', 's') else (0 if wall == 'w' else 99, offset-span/2, 1, span)
+                if any(abs(r[k]-v) > .001 for k, v in zip(('x','y','w','d'), expected)):
+                    return False
+            elif 'span' in r or 'offset' in r:
+                return False
+            room_ids.add(r['id'])
+    building_ids = {b['id'] for b in structure['buildings']}
+    if any(c['b'].startswith('custom-') and c['b'] not in building_ids for c in cameras): return False
+    if any(k.split(':')[0].startswith('custom-') and k.split(':')[0] not in building_ids for k in interiors): return False
+    return True
+
+def canonical(data):
+    result = json.loads(json.dumps({k: data[k] for k in ('schema', 'cameras', 'structure', 'interiors')}))
+    return result
+
+def password_hash(password, salt):
+    return hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt), HASH_ROUNDS).hex()
+
+def credentials_valid(username, password):
+    return isinstance(username, str) and re.fullmatch(r'[A-Za-z0-9_.-]{3,40}', username) and isinstance(password, str) and 12 <= len(password) <= 128
+
+class Store:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.limit_lock = threading.Lock()
+        self.attempts = {}
+        with self.connect() as db:
+            db.executescript('''
+                PRAGMA journal_mode=WAL;
+                CREATE TABLE IF NOT EXISTS admins(username TEXT PRIMARY KEY, salt TEXT NOT NULL, hash TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, username TEXT NOT NULL, csrf TEXT NOT NULL, expires REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL, payload TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS history(revision INTEGER PRIMARY KEY, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL, payload TEXT NOT NULL);
+            ''')
+            plans.initialize(db)
+            seed = json.loads((ROOT / 'server/seed.json').read_text())
+            if not validate_state(seed):
+                raise RuntimeError('Invalid bundled seed')
+            if not db.execute('SELECT 1 FROM state WHERE id=1').fetchone():
+                plans.import_seed_assets(db, ROOT)
+            db.execute('INSERT OR IGNORE INTO state VALUES(1,1,?,?,?)', (now(), '초기 자료', json.dumps(seed, ensure_ascii=False)))
+        try:
+            self.path.chmod(0o600)
+        except OSError:
+            pass
+
+    @contextmanager
+    def connect(self):
+        db = sqlite3.connect(self.path, timeout=10)
+        db.row_factory = sqlite3.Row
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def issue_session(self, db, username):
+        token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        db.execute('DELETE FROM sessions WHERE expires <= ?', (time.time(),))
+        db.execute('INSERT INTO sessions VALUES(?,?,?,?)', (hashlib.sha256(token.encode()).hexdigest(), username, csrf, time.time() + SESSION_SECONDS))
+        return token, csrf
+
+    def allowed_attempt(self, ip):
+        with self.limit_lock:
+            current = time.time()
+            self.attempts = {k: [v for v in vs if v > current - 900] for k, vs in self.attempts.items() if any(v > current - 900 for v in vs)}
+            values = self.attempts.setdefault(ip, [])
+            if len(values) >= 10:
+                return False
+            values.append(current)
+            return True
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = 'CampusView'
+
+    def log_message(self, fmt, *args):
+        # Never log credentials, cookies, or request bodies.
+        pass
+
+    @property
+    def store(self):
+        return self.server.store
+
+    def headers_common(self):
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('Referrer-Policy', 'same-origin')
+        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+
+    def reply(self, status, data=None, cookie=None):
+        body = b'' if data is None else json.dumps(data, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.headers_common()
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        if cookie is not None:
+            self.send_header('Set-Cookie', cookie)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def fail(self, status, message):
+        self.reply(status, {'error': message})
+
+    def session_cookie(self, token, age=SESSION_SECONDS):
+        return f'{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}' + ('; Secure' if self.server.tls else '')
+
+    def host(self):
+        host = self.headers.get('Host', '')
+        try:
+            parsed = urlsplit('//' + host)
+            if parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment:
+                return None
+            hostname = parsed.hostname
+            if hostname != 'localhost':
+                ipaddress.ip_address(hostname)
+            port = parsed.port or (443 if self.server.tls else 80)
+            if port != self.server.server_port:
+                return None
+            return hostname
+        except (ValueError, TypeError):
+            return None
+
+    def local_setup(self):
+        return self.host() in ('localhost', '127.0.0.1', '::1') and ipaddress.ip_address(self.client_address[0]).is_loopback
+
+    def mutation_origin(self):
+        origin = ('https' if self.server.tls else 'http') + '://' + self.headers.get('Host', '')
+        return self.host() is not None and self.headers.get('Origin') == origin and self.headers.get('Content-Type', '').split(';')[0].strip() == 'application/json'
+
+    def read_body(self):
+        length = int(self.headers.get('Content-Length', '0'))
+        if not 0 < length <= MAX_BODY:
+            raise ValueError('크기가 올바르지 않습니다.')
+        self.connection.settimeout(10)
+        body = json.loads(self.rfile.read(length), parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Invalid number')))
+        if not isinstance(body, dict):
+            raise ValueError('JSON 객체가 필요합니다.')
+        return body
+
+    def session(self, db):
+        try:
+            cookie = SimpleCookie(self.headers.get('Cookie', ''))
+            token = cookie[COOKIE].value if COOKIE in cookie else ''
+        except Exception:
+            token = ''
+        return db.execute('SELECT * FROM sessions WHERE token_hash=? AND expires>?', (hashlib.sha256(token.encode()).hexdigest(), time.time())).fetchone()
+
+    def require_admin(self, db, mutation=False):
+        session = self.session(db)
+        if not session:
+            self.fail(401, '관리자 로그인이 필요합니다.')
+            return None
+        if mutation and not hmac.compare_digest(self.headers.get('X-CSRF-Token', ''), session['csrf']):
+            self.fail(403, '요청 인증을 확인할 수 없습니다. 다시 로그인하세요.')
+            return None
+        return session
+
+    def do_GET(self):
+        if self.host() is None:
+            return self.fail(403, '서버의 IP 주소 또는 localhost로 접속하세요.')
+        path = urlsplit(self.path).path
+        if path.startswith('/api/'):
+            with self.store.connect() as db:
+                if path.startswith('/api/plans'):
+                    return plans.get(self, db, path)
+                if path == '/api/session':
+                    session = self.session(db)
+                    needs_setup = db.execute('SELECT COUNT(*) FROM admins').fetchone()[0] == 0
+                    return self.reply(200, {'authenticated': bool(session), 'username': session['username'] if session else None, 'csrfToken': session['csrf'] if session else None, 'needsSetup': needs_setup, 'canSetup': needs_setup and self.local_setup()})
+                if path == '/api/state':
+                    row = db.execute('SELECT * FROM state WHERE id=1').fetchone()
+                    if parse_qs(urlsplit(self.path).query).get('since') == [str(row['revision'])]:
+                        return self.reply(204)
+                    return self.reply(200, {**json.loads(row['payload']), 'revision': row['revision'], 'updatedAt': row['updated_at'], 'updatedBy': row['updated_by']})
+                if path == '/api/backups' or re.fullmatch(r'/api/backups/\d+', path):
+                    if not self.require_admin(db):
+                        return
+                    if path == '/api/backups':
+                        return self.reply(200, {'backups': [dict(r) for r in db.execute('SELECT revision,updated_at,updated_by FROM history ORDER BY revision DESC')]})
+                    row = db.execute('SELECT * FROM history WHERE revision=?', (int(path.rsplit('/', 1)[1]),)).fetchone()
+                    return self.reply(200, json.loads(row['payload'])) if row else self.fail(404, '백업이 없습니다.')
+            return self.fail(404, '요청한 기능이 없습니다.')
+        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
+        if path not in allowed:
+            return self.fail(404, '파일이 없습니다.')
+        file = ROOT / 'dist' / allowed[path]
+        body = file.read_bytes()
+        self.send_response(200); self.headers_common()
+        self.send_header('Content-Type', (mimetypes.guess_type(file.name)[0] or 'application/octet-stream') + ('; charset=utf-8' if file.suffix in ('.html', '.js', '.css') else ''))
+        self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+
+    def do_POST(self):
+        self.mutate()
+
+    def do_PUT(self):
+        self.mutate()
+
+    def mutate(self):
+        if not self.mutation_origin():
+            return self.fail(403, '같은 서버의 관리자 화면에서 요청하세요.')
+        try:
+            data = self.read_body()
+        except (ValueError, OSError):
+            return self.fail(400, '요청 형식 또는 크기가 올바르지 않습니다.')
+        path = urlsplit(self.path).path
+        if path in ('/api/login', '/api/setup') and self.command == 'POST':
+            username, password = data.get('username'), data.get('password')
+            if not self.store.allowed_attempt(self.client_address[0]):
+                return self.fail(429, '로그인 시도가 많습니다. 15분 뒤 다시 시도하세요.')
+            if not isinstance(username, str) or not isinstance(password, str) or len(username) > 40 or len(password) > 128:
+                return self.fail(400, '아이디 또는 비밀번호 형식이 올바르지 않습니다.')
+            with self.store.connect() as db:
+                if path == '/api/setup':
+                    if not self.local_setup():
+                        return self.fail(403, '최초 관리자 등록은 서버 컴퓨터의 localhost에서만 가능합니다.')
+                    if not credentials_valid(username, password):
+                        return self.fail(400, '아이디는 영문·숫자·._- 3~40자, 비밀번호는 12~128자로 입력하세요.')
+                    db.execute('BEGIN IMMEDIATE')
+                    if db.execute('SELECT COUNT(*) FROM admins').fetchone()[0]:
+                        return self.fail(409, '관리자 계정이 이미 등록되어 있습니다.')
+                    salt = secrets.token_hex(16)
+                    db.execute('INSERT INTO admins VALUES(?,?,?)', (username, salt, password_hash(password, salt)))
+                else:
+                    user = db.execute('SELECT * FROM admins WHERE username=?', (username,)).fetchone()
+                    result = password_hash(password, user['salt'] if user else '00' * 16)
+                    if not user or not hmac.compare_digest(result, user['hash']):
+                        return self.fail(401, '아이디 또는 비밀번호가 일치하지 않습니다.')
+                token, csrf = self.store.issue_session(db, username)
+                db.commit()
+            return self.reply(200, {'authenticated': True, 'username': username, 'csrfToken': csrf, 'needsSetup': False, 'canSetup': False}, self.session_cookie(token))
+        with self.store.connect() as db:
+            session = self.require_admin(db, mutation=True)
+            if not session:
+                return
+            if path.startswith('/api/plans'):
+                return plans.mutate(self, db, path, data, validate_state)
+            if path == '/api/logout' and self.command == 'POST':
+                db.execute('DELETE FROM sessions WHERE token_hash=?', (session['token_hash'],))
+                db.commit()
+                return self.reply(200, {'ok': True}, self.session_cookie('', 0))
+            if path == '/api/password' and self.command == 'POST':
+                old, new = data.get('currentPassword'), data.get('newPassword')
+                if not isinstance(old, str) or len(old) > 128 or not credentials_valid(session['username'], new):
+                    return self.fail(400, '새 비밀번호는 12~128자로 입력하세요.')
+                if not self.store.allowed_attempt(self.client_address[0]):
+                    return self.fail(429, '시도가 많습니다. 15분 뒤 다시 시도하세요.')
+                user = db.execute('SELECT * FROM admins WHERE username=?', (session['username'],)).fetchone()
+                if not hmac.compare_digest(password_hash(old, user['salt']), user['hash']):
+                    return self.fail(401, '현재 비밀번호가 일치하지 않습니다.')
+                salt = secrets.token_hex(16)
+                db.execute('UPDATE admins SET salt=?,hash=? WHERE username=?', (salt, password_hash(new, salt), user['username']))
+                db.execute('DELETE FROM sessions WHERE username=?', (user['username'],))
+                token, csrf = self.store.issue_session(db, user['username']); db.commit()
+                return self.reply(200, {'authenticated': True, 'username': user['username'], 'csrfToken': csrf}, self.session_cookie(token))
+            if path == '/api/state' and self.command == 'PUT':
+                try:
+                    valid = validate_state(data)
+                except (TypeError, ValueError, KeyError):
+                    valid = False
+                if not valid:
+                    return self.fail(400, '구조도 데이터 형식이 올바르지 않습니다.')
+                db.execute('BEGIN IMMEDIATE')
+                row = db.execute('SELECT * FROM state WHERE id=1').fetchone()
+                if self.headers.get('If-Match') != str(row['revision']):
+                    return self.reply(409, {'error': '다른 창에서 데이터가 변경되었습니다. 편집본을 백업하고 최신 자료를 불러오세요.', 'revision': row['revision']})
+                db.execute('INSERT INTO history VALUES(?,?,?,?)', (row['revision'], row['updated_at'], row['updated_by'], row['payload']))
+                db.execute('DELETE FROM history WHERE revision NOT IN (SELECT revision FROM history ORDER BY revision DESC LIMIT 20)')
+                updated, revision = now(), row['revision'] + 1
+                payload = canonical(data)
+                db.execute('UPDATE state SET revision=?,updated_at=?,updated_by=?,payload=? WHERE id=1', (revision, updated, session['username'], json.dumps(payload, ensure_ascii=False)))
+                db.commit()
+                return self.reply(200, {**payload, 'revision': revision, 'updatedAt': updated, 'updatedBy': session['username']})
+        return self.fail(404, '요청한 기능이 없습니다.')
+
+def make_server(host, port, db_path):
+    server = ThreadingHTTPServer((host, port), Handler)
+    server.store = Store(db_path)
+    server.tls = False
+    server.daemon_threads = True
+    return server
+
+def main():
+    parser = argparse.ArgumentParser(description='Campus View local shared server')
+    parser.add_argument('--host', default='127.0.0.1')
+    parser.add_argument('--port', type=int, default=8766)
+    parser.add_argument('--db', type=Path, default=ROOT / 'runtime/campus.sqlite3')
+    parser.add_argument('--cert', type=Path); parser.add_argument('--key', type=Path)
+    args = parser.parse_args()
+    if bool(args.cert) != bool(args.key):
+        parser.error('--cert and --key must be used together')
+    server = make_server(args.host, args.port, args.db)
+    if args.cert:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(args.cert, args.key)
+        server.socket = context.wrap_socket(server.socket, server_side=True); server.tls = True
+    print(f'Campus View: {"https" if server.tls else "http"}://localhost:{server.server_port} (bind={args.host})', flush=True)
+    print('First administrator: open the administrator menu on this server via localhost.', flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+if __name__ == '__main__':
+    main()

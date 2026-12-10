@@ -1,0 +1,500 @@
+'use strict';
+const $=id=>document.getElementById(id), KEY='geoje-jungang-cctv-v2', SEED=window.CAMPUS_SEED, SCHOOL=Object.assign({name:'학교',shortName:'학교',sourceDate:'',floorCheck:[]},window.CAMPUS_SCHOOL||{});
+function makeId(){const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;return Array.from(b,v=>v.toString(16).padStart(2,'0')).join('')}
+const NAMES={A:'A동',B:'B동',C:'C동',D:'D동',hall:'강당동',BD:'B–D 연결통로',BC:'B–C 연결통로',BH:'B–강당 연결통로',HA:'강당–A 연결통로',outside:'실외',unknown:'미지정'};
+let BLDGS=[{id:'D',x:12,y:10,w:70,d:8,fs:[1,2,3,4],fill:'#E5EFFB'},{id:'B',x:8,y:45,w:84,d:9,fs:[1,2,3,4],fill:'#E5EFFB'},{id:'C',x:58,y:29,w:27,d:7,fs:[2,3,4],fill:'#E5EFFB'},{id:'hall',x:59,y:66,w:28,d:14,fs:[1,2,3],fill:'#FFD9B5'},{id:'A',x:57,y:89,w:35,d:8,fs:[1,2,3],fill:'#E5EFFB'}];
+let CONNS=[{id:'BD',x:44,y:18,w:8,d:27,fs:[1,2,3,4]},{id:'BC',x:58,y:36,w:4,d:9,fs:[2,3,4]},{id:'BC',x:81,y:36,w:4,d:9,fs:[2,3,4]},{id:'BH',x:86,y:54,w:4,d:10,fs:[2]},{id:'BH',x:73,y:61,w:13,d:3,fs:[2]},{id:'BH',x:73,y:64,w:4,d:2,fs:[2]},{id:'HA',x:71,y:80,w:4,d:9,fs:[1,2]}];
+const ROOMS=SCHOOL.rooms||{};
+const floorName=f=>f===null?'층 미확인':f===-1?'지하':f===0?'지상·실외':f===5?'옥상·출입구':f+'층';
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const clone=v=>JSON.parse(JSON.stringify(v));
+const DEFAULT_SITE={x:0,y:0,w:100,d:100};
+const FACILITY_TYPES={field:{name:'운동장',color:'#FFE0AC'},stands:{name:'스탠드',color:'#C4D9F3'},stairs:{name:'외부계단',color:'#D8CCFF'},schoolpath:{name:'통학로',color:'#FFF0B3'},walk:{name:'산책로',color:'#F6E5CE'},road:{name:'도로',color:'#C7D2E0'},gate:{name:'학교 정문',color:'#8FC8FF'},green:{name:'녹지',color:'#CDE9B6'}};
+const DEFAULT_FACILITIES=[{id:'hill',type:'green',name:'녹지',x:10,y:65,w:34,d:30}];
+let siteSession=null;
+let SITE={...DEFAULT_SITE},FACILITIES=JSON.parse(JSON.stringify(DEFAULT_FACILITIES));
+function validSite(v){return !!v&&['x','y','w','d'].every(k=>Number.isFinite(v[k]))&&v.x>=-100&&v.y>=-100&&v.x<=0&&v.y<=0&&v.w>=100&&v.d>=100&&v.w<=300&&v.d<=300&&v.x+v.w>=100&&v.y+v.d>=100&&v.x+v.w<=200&&v.y+v.d<=200}
+function validFacilities(arr,site){return Array.isArray(arr)&&arr.length<=200&&new Set(arr.map(f=>f?.id)).size===arr.length&&arr.every(f=>f&&typeof f.id==='string'&&f.id.length>0&&f.id.length<100&&typeof f.name==='string'&&f.name.trim().length>0&&f.name.length<=60&&Object.hasOwn(FACILITY_TYPES,f.type)&&['x','y','w','d'].every(k=>Number.isFinite(f[k]))&&f.w>=1&&f.d>=1&&f.x>=site.x&&f.y>=site.y&&f.x+f.w<=site.x+site.w&&f.y+f.d<=site.y+site.d)}
+function viewSite(){return siteSession?.view??SITE}
+function siteScale(){const v=viewSite();return Math.min(100/v.w,100/v.d)}
+const DEFAULT_STRUCTURE=clone({buildings:BLDGS,connections:CONNS});
+let layoutSession=null,layoutIndex=0,interiorSession=null,interiorSelection=null,INTERIORS={};
+const ROOM_TYPES={door:{name:'출입문',color:'#338acb'},classroom:{name:'교실',color:'#FFF0B3'},stairs:{name:'계단',color:'#D8CCFF'},corridor:{name:'복도',color:'#C6E9FF'},restroom:{name:'화장실',color:'#FFD4E2'},office:{name:'교무·행정실',color:'#BEEDDA'},other:{name:'기타 공간',color:'#FFD9B5'}};
+let viewPan={x:0,y:0},panTool=false;
+function screenPoint(e){return new DOMPoint(e.clientX,e.clientY).matrixTransform($('scene').getScreenCTM().inverse())}
+function viewingOffset(){return layoutSession||interiorSession||siteSession?{x:0,y:0}:viewPan}
+function snapRect(rect,dir,others,bounds,tolerance){
+ const r={...rect};
+ for(const [pos,size,lo,hi] of [['x','w','w','e'],['y','d','n','s']]){
+  const edges=[bounds[pos],bounds[pos]+bounds[size],...others.flatMap(o=>[o[pos],o[pos]+o[size]])];
+  let best=null;
+  for(const end of [false,true]){
+   if(dir&&!dir.includes(end?hi:lo))continue;
+   const value=r[pos]+(end?r[size]:0);
+   for(const edge of edges){const delta=edge-value;if(Math.abs(delta)>tolerance||best&&Math.abs(delta)>=Math.abs(best.delta))continue;
+    const nextPos=dir?(end?r[pos]:r[pos]+delta):r[pos]+delta,nextSize=dir?r[size]+(end?delta:-delta):r[size];
+    if(nextSize<1||nextPos<bounds[pos]||nextPos+nextSize>bounds[pos]+bounds[size]+.001)continue;
+    best={delta,nextPos,nextSize};
+   }
+  }
+  if(best){r[pos]=best.nextPos;r[size]=best.nextSize;}
+ }
+ return r;
+}
+function attachedDoor(r){
+ const wall=r.wall??[['n',r.y],['s',100-r.y-r.d],['w',r.x],['e',100-r.x-r.w]].sort((a,b)=>a[1]-b[1])[0][0],horizontal=['n','s'].includes(wall);
+ const span=Math.max(1,Math.min(100,r.span??(horizontal?r.w:r.d))),offset=Math.max(span/2,Math.min(100-span/2,r.offset??(horizontal?r.x+r.w/2:r.y+r.d/2)));
+ return {...r,type:'door',wall,span,offset,x:horizontal?offset-span/2:wall==='w'?0:99,y:horizontal?(wall==='n'?0:99):offset-span/2,w:horizontal?span:1,d:horizontal?1:span};
+}
+function validDoor(r){if(r.wall===undefined)return r.offset===undefined&&r.span===undefined;if(r.type!=='door'||!['n','s','e','w'].includes(r.wall)||!Number.isFinite(r.span)||!Number.isFinite(r.offset)||r.span<1||r.span>100||r.offset<r.span/2||r.offset>100-r.span/2)return false;const d=attachedDoor(r);return ['x','y','w','d'].every(k=>Math.abs(d[k]-r[k])<.001);}
+function moveAttachedDoor(r,p,start,dir){const d=attachedDoor(r),horizontal=['n','s'].includes(d.wall),delta=horizontal?p.x-start.x:p.y-start.y;let l=d.offset-d.span/2,right=d.offset+d.span/2;if(dir==='start')l=Math.max(0,Math.min(right-1,l+delta));else if(dir==='end')right=Math.min(100,Math.max(l+1,right+delta));else return attachedDoor({...d,offset:d.offset+delta});return attachedDoor({...d,offset:(l+right)/2,span:right-l});}
+let interiorTarget=null;
+function interiorPartId(b){const i=CONNS.indexOf(b);return i<0?b.id:'conn-'+i}
+function interiorPart(key){return /^conn-[0-6]$/.test(key??'')?CONNS[+key.slice(5)]:BLDGS.find(b=>b.id===key)}
+function interiorPartName(b){const i=CONNS.indexOf(b);return NAMES[b.id]+(i<0?'':' · 구간 '+CONNS.slice(0,i+1).filter(c=>c.id===b.id).length)}
+function currentInteriorId(){return interiorPartId(interiorBuilding())}
+function wrapSpaceName(name,width,fontSize){
+ const lines=[];let line='',used=0;
+ for(const char of Array.from(name)){const advance=(/[\u0000-\u007f]/.test(char)?.62:1)*fontSize;
+  if(char==='\n'){lines.push(line);line='';used=0;continue;}
+  if(line&&used+advance>width){lines.push(line);line='';used=0;}
+  line+=char;used+=advance;
+ }
+ if(line)lines.push(line);return lines;
+}
+function roomKey(b,f){return b+':'+f}
+function validRoom(r){return r&&validDoor(r)&&typeof r.id==='string'&&r.id.length>0&&r.id.length<100&&typeof r.name==='string'&&r.name.trim().length>0&&r.name.length<=60&&Object.hasOwn(ROOM_TYPES,r.type)&&['x','y','w','d'].every(k=>Number.isFinite(r[k]))&&r.x>=0&&r.y>=0&&r.w>=1&&r.d>=1&&r.x+r.w<=100.001&&r.y+r.d<=100.001}
+function validInteriors(v){return !!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length<=250&&Object.entries(v).every(([k,rs])=>/^(A|B|C|D|hall|custom-[a-z0-9-]+):[1-4]$/.test(k)||/^(B|D):(-1|5)$/.test(k)||/^conn-[0-6]:[1-4]$/.test(k)?Array.isArray(rs)&&rs.length<=100&&new Set(rs.map(r=>r?.id)).size===rs.length&&rs.every(validRoom):false)}
+function defaultRooms(b,f){if(f===5){if(!['B','D'].includes(b))return [];const stairs=defaultRooms(b,4).filter(r=>r.type==='stairs');return (b==='D'?stairs.slice(0,1):stairs).map((r,i)=>({...r,id:'roof-stairs-'+i,name:(i===0?'서편':'동편')+' 옥탑 계단실'}));}const names=ROOMS[b]?.[f];if(!names)return [];return [{id:'corridor',name:'복도',type:'corridor',x:0,y:67,w:100,d:33},...names.map((name,i)=>({id:'room-'+i,name,type:/계단/.test(name)?'stairs':/화장실/.test(name)?'restroom':/통로|현관/.test(name)?'corridor':/교무|교장|행정|숙직/.test(name)?'office':'classroom',x:100*i/names.length,y:0,w:100/names.length,d:67}))]}
+function roomsFor(b,f){return INTERIORS[roomKey(b,f)]??defaultRooms(b,f)}
+function setInteriors(v){INTERIORS=Object.fromEntries(Object.entries(v).map(([k,rs])=>[k,rs.map(r=>({id:r.id,name:r.name,type:r.type,x:r.x,y:r.y,w:r.w,d:r.d,...(r.wall?{wall:r.wall,offset:r.offset,span:r.span}:{})}))]))}
+
+function syncBuildingNames(){for(const id of Object.keys(NAMES))if(id.startsWith('custom-'))delete NAMES[id];for(const b of BLDGS)if(b.name)NAMES[b.id]=b.name;for(const id of ['building','cb']){const el=$(id),old=el.value;el.innerHTML=(id==='building'?'<option value="all">전체 캠퍼스</option>':'')+Object.entries(NAMES).filter(([v])=>(![...BLDGS,...CONNS].some(b=>b.id===v)||[...BLDGS,...CONNS].some(b=>b.id===v&&!b.deleted))).map(([v,t])=>`<option value="${v}">${esc(t)}</option>`).join('');el.value=(Object.hasOwn(NAMES,old)&&(![...BLDGS,...CONNS].some(b=>b.id===old)||[...BLDGS,...CONNS].some(b=>b.id===old&&!b.deleted)))||old==='all'?old:id==='building'?'all':'unknown';}}
+function structure(){return clone({buildings:BLDGS,connections:CONNS,site:SITE,facilities:FACILITIES})}
+function validStructure(v){return !!v&&validSite(v.site??DEFAULT_SITE)&&validFacilities(v.facilities??DEFAULT_FACILITIES,v.site??DEFAULT_SITE)&&['buildings','connections'].every(key=>Array.isArray(v[key])&&(key==='buildings'?v[key].length>=5&&v[key].length<=55&&new Set(v[key].map(b=>b?.id)).size===v[key].length:v[key].length===DEFAULT_STRUCTURE[key].length)&&v[key].every((b,i)=>b&&(b.deleted===undefined||typeof b.deleted==='boolean')&&(i<DEFAULT_STRUCTURE[key].length?b.id===DEFAULT_STRUCTURE[key][i].id:key==='buildings'&&/^custom-[a-z0-9-]{1,60}$/.test(b.id)&&typeof b.name==='string'&&b.name.trim().length>0&&b.name.length<=60)&&['x','y','w','d'].every(k=>Number.isFinite(b[k]))&&b.x>=(v.site??DEFAULT_SITE).x&&b.y>=(v.site??DEFAULT_SITE).y&&b.w>=1&&b.d>=1&&b.x+b.w<=(v.site??DEFAULT_SITE).x+(v.site??DEFAULT_SITE).w&&b.y+b.d<=(v.site??DEFAULT_SITE).y+(v.site??DEFAULT_SITE).d&&Array.isArray(b.fs)&&b.fs.length>0&&b.fs.length<=4&&b.fs.every((f,j)=>Number.isInteger(f)&&f>=1&&f<=4&&(j===0||f===b.fs[j-1]+1))))}
+function setStructure(v){SITE=clone(v.site??DEFAULT_SITE);FACILITIES=clone(v.facilities??DEFAULT_FACILITIES);BLDGS=v.buildings.map((b,i)=>({...DEFAULT_STRUCTURE.buildings[i],id:b.id,...(b.deleted?{deleted:true}:{}),...(b.name?{name:b.name}:{}),fill:DEFAULT_STRUCTURE.buildings[i]?.fill??'#E5EFFB',x:b.x,y:b.y,w:b.w,d:b.d,fs:[...b.fs]}));CONNS=v.connections.map((b,i)=>({...DEFAULT_STRUCTURE.connections[i],...(b.deleted?{deleted:true}:{}),x:b.x,y:b.y,w:b.w,d:b.d,fs:[...b.fs]}));syncBuildingNames()}
+function snapshot(){return {cameras:clone(cameras),structure:structure(),interiors:clone(INTERIORS)}}
+function restoreSnapshot(v){cameras=clone(v.cameras);setStructure(v.structure);setInteriors(v.interiors??{})}
+let draftOriginal=null;
+function cameraColor(c,active=false){return c.installationType==='planned'?(active?'#1e40af':'#2563eb'):(active?'#991b1b':'#dc2626')}
+function validPhoto(photo){return photo===undefined||photo===''||typeof photo==='string'&&photo.length<=160000&&/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(photo)}
+function valid(arr){return Array.isArray(arr)&&arr.length<=2000&&arr.reduce((n,c)=>n+(typeof c?.photo==='string'?c.photo.length:0),0)<=24*1024*1024&&new Set(arr.map(c=>c?.id)).size===arr.length&&new Set(arr.map(c=>c?.number)).size===arr.length&&arr.every(c=>c&&validPhoto(c.photo)&&(c.installationType===undefined||['installed','planned'].includes(c.installationType))&&typeof c.id==='string'&&c.id.length<100&&Number.isInteger(c.number)&&c.number>0&&typeof c.name==='string'&&c.name.length>0&&c.name.length<=140&&(Object.hasOwn(NAMES,c.b)||/^custom-[a-z0-9-]{1,60}$/.test(c.b))&&(c.f===null||[-1,0,1,2,3,4,5].includes(c.f))&&(c.f!==-1||['B','D'].includes(c.b))&&[c.x,c.y].every(n=>n===null||Number.isFinite(n)&&n>=-100&&n<=200)&&(c.angle===null||Number.isFinite(c.angle)&&c.angle>=0&&c.angle<360)&&(c.fov===undefined||Number.isFinite(c.fov)&&c.fov>=10&&c.fov<=170)&&(c.range===undefined||Number.isFinite(c.range)&&c.range>=1&&c.range<=25)&&['추정','미배치','사용자 확인'].includes(c.positionStatus)&&['미확인','정상','점검 필요','미작동'].includes(c.status)&&typeof c.monitor==='string'&&c.monitor.length<=40&&(c.channel===null||Number.isInteger(c.channel)&&c.channel>0&&c.channel<=999)&&typeof c.note==='string'&&c.note.length<=1000&&typeof c.checkedAt==='string'&&(!c.checkedAt||/^\d{4}-\d{2}-\d{2}$/.test(c.checkedAt))&&(c.positionStatus==='미배치'?(c.x===null&&c.y===null):(c.x!==null&&c.y!==null&&c.f!==null&&c.b!=='unknown')))}
+let authState={authenticated:false,needsSetup:false,canSetup:false},serverRevision=0,serverReady=false,saving=false,syncBusy=false,pendingSave=null,connectionMessage='공동 저장 서버에 연결 중…';
+let cameras=clone(SEED),history=[],floor='all',mode=3,angle=-Math.PI/4,zoom=1,selected=null,draft=null,editKind='move',drag=null,clickBlocked=false,storageError=false;
+function toast(text){$('toast').textContent=text;$('toast').style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('toast').style.display='none',4200)}
+function selectedBuilding(){return $('building').value}
+function belongsToBuilding(id,selected){return selected==='all'||id===selected||({B:['BD','BC','BH'],C:['BC'],D:['BD'],hall:['BH','HA'],A:['HA']}[selected]??[]).includes(id)}
+function placementLabel(c){return Number.isFinite(c.x)&&Number.isFinite(c.y)?'배치':'미배치'}
+function filtered(){const q=$('search').value.trim().toLowerCase();return cameras.filter(c=>belongsToBuilding(c.b,selectedBuilding())&&(floor==='all'||(floor==='unknown'?c.f===null:c.f===Number(floor)))&&(floor!=='-1'||['B','D'].includes(c.b))&&($('monitorFilter').value==='all'||c.monitor===$('monitorFilter').value)&&($('positionFilter').value==='all'||placementLabel(c)===$('positionFilter').value)&&($('statusFilter').value==='all'||c.status===$('statusFilter').value)&&(!q||`${c.number} ${c.id} ${c.name} ${c.note} ${c.monitor}`.toLowerCase().includes(q)))}
+function refreshMonitors(){const old=$('monitorFilter').value;const names=[...new Set(['서버실','숙직실','평가실','2학년실','교무실',...cameras.map(c=>c.monitor)])].filter(Boolean).sort();$('monitorFilter').innerHTML='<option value="all">모든 모니터</option>'+names.map(s=>`<option>${esc(s)}</option>`).join('');$('monitorFilter').value=names.includes(old)?old:'all';$('monitors').innerHTML=names.map(s=>`<option value="${esc(s)}">`).join('')}
+const LAYERS=[['all','전체'],['-1','지하'],['1','1층'],['2','2층'],['3','3층'],['4','4층'],['5','옥상'],['0','실외'],['unknown','층 미확인']];
+function selectFloor(value){
+ if(draft||layoutSession||interiorSession||siteSession)return toast('현재 편집을 먼저 저장하거나 취소해 주세요.');
+ floor=value;
+ if(floor==='-1'&&!['all','B','D'].includes(selectedBuilding())){$('building').value='all';toast('지하층이 있는 B동과 D동을 표시합니다.')}
+ render();
+}
+function floorButtons(){
+ for(const id of ['floors','floorLayers']){
+  $(id).innerHTML=LAYERS.map(([v,t])=>`<button data-floor="${v}" class="${floor===v?'active':''}" aria-pressed="${floor===v}" ${draft||layoutSession||interiorSession||siteSession?'disabled':''}>${v==='-1'?'<small>B1</small> ':''}${t}</button>`).join('');
+  $(id).querySelectorAll('button').forEach(b=>b.onclick=()=>selectFloor(b.dataset.floor));
+ }
+ const count=filtered().filter(c=>c.x!==null).length;
+ const shown=BLDGS.filter(b=>!b.deleted&&(selectedBuilding()==='all'||b.id===selectedBuilding())&&(floor==='-1'?['B','D'].includes(b.id):floor==='all'||floor==='5'||b.fs.includes(+floor))).map(b=>NAMES[b.id]);
+ $('layerSummary').textContent=floor==='-1'?(shown.length?`지하층 · ${shown.join(' · ')} 지하 단면 · CCTV ${count}개 · 흐린 면은 지표면(0)입니다.`:'선택한 건물에는 지하층이 없습니다. B동 또는 D동을 선택하세요.'):
+ floor==='all'?`지상층을 함께 표시합니다. 지하 시설은 부지 아래에 있으며 B1 레이어에서 확인합니다.`:
+ floor==='unknown'?'층이 확인되지 않은 기록은 아래 목록에서 확인하세요.':`${floor==='0'?'실외':floorName(+floor)} 레이어 · 지도에 표시되는 CCTV ${count}개 · 다른 층은 옅게 표시 · 3D / 2D 전환 시 선택 유지`;
+}
+function render(){syncLayoutUI();refreshMonitors();floorButtons();$('total').textContent=cameras.length;$('placed').textContent=cameras.filter(c=>placementLabel(c)==='배치').length;$('unplaced').textContent=cameras.filter(c=>placementLabel(c)==='미배치').length;$('undo').disabled=!history.length||!!draft||!!layoutSession||!!interiorSession||!!siteSession;const arr=filtered();$('count').textContent=`${arr.length}개 · 지도 ${arr.filter(c=>c.x!==null).length}개`;$('viewLabel').textContent=(interiorSession?interiorPartName(interiorBuilding()):selectedBuilding()==='all'?'전체 캠퍼스':NAMES[selectedBuilding()])+' · '+(floor==='all'?'전체 층':floor==='unknown'?'층 미확인':floorName(+floor));$('rows').innerHTML=arr.map(c=>`<tr><td>${c.number}</td><td>${esc(c.name==='-'?'촬영범위 미기재':c.name)}<small style="color:${cameraColor(c)}">${c.installationType==='planned'?'설치 희망':'설치됨'}</small>${c.name==='-'?'<small>원본 ‘-’ · 빈 채널 여부 미확인</small>':''}${SCHOOL.floorCheck.includes(c.number)?'<small>연결통로 층 확인 필요</small>':''}</td><td>${esc(c.monitor)}<small>CH ${c.channel??'미기재'}</small></td><td>${esc(NAMES[c.b])}<small>${floorName(c.f)}</small></td><td><span class="pill ${placementLabel(c)==='미배치'?'unknown':''}">${placementLabel(c)}</span></td><td>${c.status}</td><td><button data-detail="${esc(c.id)}">${authState.authenticated?'상세·편집':'상세'}</button></td></tr>`).join('')||'<tr><td colspan="7">조건에 맞는 기록이 없습니다. 필터를 초기화해 보세요.</td></tr>';$('rows').querySelectorAll('[data-detail]').forEach(b=>b.onclick=()=>edit(b.dataset.detail));$('view3').classList.toggle('selected',mode===3);$('view2').classList.toggle('selected',mode===2);$('editBanner').hidden=!draft;document.querySelector('.viewer').classList.toggle('editing',!!draft);$('editText').textContent=draft?`${draft.number}번 · ${draft.name} / ${esc(NAMES[draft.b])} ${floorName(draft.f)} — ${editKind==='aim'?'방향 손잡이를 끌거나 바라볼 지점을 클릭하세요.':'지도를 클릭하거나 번호를 드래그하세요.'}`:'';$('aimControls').hidden=!draft;$('saveMove').textContent='위치·방향 저장';if(draft)syncAim();$('saveMove').disabled=!draft||draft.x===null;$('hint').textContent=draft?(editKind==='aim'?'방향 손잡이 드래그 → 방향 저장':'원하는 지점 클릭 / 선택 번호 드래그 → 위치 저장'):panTool?'드래그: 화면 이동 · 휠: 마우스 위치 중심 확대':mode===3?'드래그: 회전 · Shift+드래그: 화면 이동 · 휠: 마우스 위치 중심 확대':'번호 클릭: 상세 · 상세에서 「지도에서 위치 지정」';$('sceneNote').textContent=mode===2?'위 북 · 아래 남 · 번호는 엑셀 연번과 동일합니다.':floor==='all'?'지상층 CCTV를 함께 표시합니다. 지하는 B1 레이어에서 확인하세요.':'선택한 층은 선명하게, 다른 층 구조는 투명도 60%로 표시합니다.';syncLayoutUI();syncAccessUI();if(typeof syncSiteUI==='function')syncSiteUI();draw()}
+function fitDefaultView(){
+ angle=-Math.PI/4;zoom=1;viewPan={x:0,y:0};
+ const points=[];
+ for(const b of [...BLDGS,...CONNS].filter(b=>!b.deleted))for(const x of [b.x,b.x+b.w])for(const y of [b.y,b.y+b.d])for(const z of [0,Math.max(...b.fs)*21+22])points.push(project(x,y,z));
+ if(!points.length)return;
+ const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]),left=Math.min(...xs),right=Math.max(...xs),top=Math.min(...ys),bottom=Math.max(...ys);
+ zoom=Math.max(.5,Math.min(2.5,920/Math.max(1,right-left),620/Math.max(1,bottom-top)));
+ const cy=mode===3?400:380;viewPan={x:500-(500+((left+right)/2-500)*zoom),y:405-(cy+((top+bottom)/2-cy)*zoom)};
+}
+function project(x,y,z=0){if(mode===2&&interiorSession){const b=interiorBuilding();return[80+(x-b.x)/b.w*840,170+(y-b.y)/b.d*420]}const pan=viewingOffset(),view=viewSite(),cx=view.x+view.w/2,cy=view.y+view.d/2,q=zoom*siteScale();if(mode===2)return[500+pan.x+(x-cx)*7.3*q,380+pan.y+(y-cy)*6.6*q];const X=(x-cx)*7.0,Y=(y-cy)*6.0;return[500+pan.x+(X*Math.cos(angle)-Y*Math.sin(angle))*q,400+pan.y+(X*Math.sin(angle)+Y*Math.cos(angle))*.63*q-z*q]}
+function elevation(c){if(c.f===-1)return -5;if(c.f===0||c.f===null)return 1;if(c.f===5){const b=BLDGS.find(b=>b.id===c.b);return (b?Math.max(...b.fs):4)*21+3}return(c.f-1)*21+18}
+function draw(){let out='',bodies=[],badges=[];const isolated=!['all','0','unknown'].includes(floor);
+ const poly=(points,fill,stroke='#A8B8CE',opacity=1)=>`<polygon points="${points.map(p=>project(...p).map(n=>n.toFixed(2)).join(',')).join(' ')}" fill="${fill}" stroke="${stroke}" stroke-width=".75" opacity="${opacity}"/>`;
+ function shade(fill,factor){return '#'+fill.slice(1).match(/../g).map(v=>Math.round(parseInt(v,16)*factor).toString(16).padStart(2,'0')).join('')}
+ function box(x,y,w,d,z,h,fill){const p=[[x,y,z],[x+w,y,z],[x+w,y+d,z],[x,y+d,z]],top=p.map(v=>[v[0],v[1],z+h]);const sides=p.map((v,i)=>({pts:[v,p[(i+1)%4],top[(i+1)%4],top[i]],depth:(v[0]+p[(i+1)%4][0])*Math.sin(angle)+(v[1]+p[(i+1)%4][1])*Math.cos(angle)})).sort((a,b)=>a.depth-b.depth);return (mode===2?'':sides.map((s,i)=>poly(s.pts,shade(fill,i%2?.86:.93))).join(''))+poly(top,fill)}
+ function txt(x,y,z,text,size=10,fill='#243B5A',weight=400){const p=project(x,y,z);return`<text x="${p[0]}" y="${p[1]}" font-size="${size}" fill="${fill}" opacity=".62" text-anchor="middle" font-weight="${weight}" pointer-events="none">${esc(text)}</text>`}
+ let spaceLabelIndex=0;
+ function spaceLabel(x,y,w,d,z,name){
+  const corners=[[x,y,z],[x+w,y,z],[x+w,y+d,z],[x,y+d,z]].map(p=>project(...p));
+  const [a,b,,c]=corners,u=[b[0]-a[0],b[1]-a[1]],v=[c[0]-a[0],c[1]-a[1]],det=Math.abs(u[0]*v[1]-u[1]*v[0]);
+  if(det<.01)return '';
+  const bw=Math.abs(u[0])+Math.abs(v[0]),bh=Math.abs(u[1])+Math.abs(v[1]);
+  const factor=Math.min(1,det/(Math.abs(v[1])*bw+Math.abs(v[0])*bh||1),det/(Math.abs(u[1])*bw+Math.abs(u[0])*bh||1));
+  const width=Math.max(.1,bw*factor-2),height=Math.max(.1,bh*factor-2),cx=(a[0]+corners[2][0])/2,cy=(a[1]+corners[2][1])/2;
+  let size=Math.min(interiorSession&&mode===2?13:10,width,height/1.2),lines=wrapSpaceName(name,width,size);
+  while(size>.25&&lines.length*size*1.2>height){size*=.9;lines=wrapSpaceName(name,width,size);}
+  const id='space-label-'+spaceLabelIndex++,lineHeight=size*1.2;
+  return `<defs><clipPath id="${id}"><polygon points="${corners.map(p=>p.join(',')).join(' ')}"/></clipPath></defs><text data-space-label="true" clip-path="url(#${id})" font-size="${size}" fill="#243B5A" opacity=".62" text-anchor="middle" pointer-events="none">${lines.map((line,i)=>{const natural=Array.from(line).reduce((n,c)=>n+(/[\u0000-\u007f]/.test(c)?.62:1)*size,0);return `<tspan x="${cx}" y="${cy+(i-(lines.length-1)/2)*lineHeight+size*.34}" textLength="${Math.min(width,natural)}" lengthAdjust="spacingAndGlyphs">${esc(line)}</tspan>`}).join('')}</text>`;
+ }
+ const sx=SITE.x,sy=SITE.y,ex=sx+SITE.w,ey=sy+SITE.d;
+ const cutaway=floor==='-1';
+ out+=`<g data-ground="0" opacity="${cutaway?.22:1}">${box(sx,sy,SITE.w,SITE.d,-24,24,'#F1F5F9')}</g>`;
+ if(!cutaway){for(let i=Math.ceil(sx/10)*10;i<ex;i+=10)out+=poly([[i,sy,0],[i+.03,sy,0],[i+.03,ey,0],[i,ey,0]],'#E0E7EF','#E0E7EF');for(let i=Math.ceil(sy/10)*10;i<ey;i+=10)out+=poly([[sx,i,0],[ex,i,0],[ex,i+.03,0],[sx,i+.03,0]],'#E0E7EF','#E0E7EF');}
+ if(!isolated){for(const f of FACILITIES){let shape=box(f.x,f.y,f.w,f.d,0,f.type==='gate'?8:f.type==='stands'?5:0,FACILITY_TYPES[f.type].color);
+ if(['stairs','stands'].includes(f.type)){for(let i=1;i<7;i++)shape+=poly([[f.x,f.y+f.d*i/7,6],[f.x+f.w,f.y+f.d*i/7,6],[f.x+f.w,f.y+f.d*i/7+.1,6],[f.x,f.y+f.d*i/7+.1,6]],'#71839b');}
+ if(f.type==='field')shape+=poly([[f.x+f.w*.08,f.y+f.d*.08,1],[f.x+f.w*.92,f.y+f.d*.08,1],[f.x+f.w*.92,f.y+f.d*.92,1],[f.x+f.w*.08,f.y+f.d*.92,1]],'none','white');
+ if($('labels').checked)shape+=txt(f.x+f.w/2,f.y+f.d/2,10,f.name,11,'#243B5A',600);out+=`<g data-facility="${esc(f.id)}"><title>${esc(FACILITY_TYPES[f.type].name+' · '+f.name)}</title>${shape}</g>`;
+ }}
+ const entries=[...BLDGS,...CONNS];const filteredB=selectedBuilding();
+ for(const b of entries){if(b.deleted||interiorSession&&b!==interiorBuilding())continue;if(!belongsToBuilding(b.id,filteredB)&&(isolated||!['outside','unknown'].includes(filteredB)))continue;const isConn=!b.fill,activeFloors=floor==='all'?(mode===2?[b.fs[0]]:b.fs):floor==='unknown'||floor==='0'?[]:floor==='-1'?(b.id==='B'||b.id==='D'?[-1]:[]):floor==='5'?(!isConn?[5]:b.id==='BD'?[5]:[]):b.fs.includes(+floor)?[+floor]:[];
+ const contextLayers=!['all','unknown'].includes(floor)&&!interiorSession;
+ const fls=contextLayers?[...new Set([...b.fs,...(['B','D'].includes(b.id)?[-1]:[]),...(!isConn||b.id==='BD'?[5]:[])])]:activeFloors;
+ if(!fls.length){if(isolated)continue;out+=poly([[b.x,b.y,0],[b.x+b.w,b.y,0],[b.x+b.w,b.y+b.d,0],[b.x,b.y+b.d,0]],'#EAF0F7','#A8B8CE',.8);if($('labels').checked&&!isConn)out+=txt(b.x+b.w/2,b.y+b.d/2,1,NAMES[b.id]+' (윤곽)',10);continue}
+ for(const f of fls){const ghost=!activeFloors.includes(f);const z=mode===2?0:f===-1?-21:f===5?Math.max(...b.fs)*21:(f-1)*21,h=mode===2?0:f===5?2:16;let s=box(b.x,b.y,b.w,b.d,z,h,isConn?'#C6E9FF':f===-1?'#E2E8F0':b.fill);{for(const rf of (!isConn&&floor==='all'&&f===(mode===2?b.fs[0]:Math.max(...b.fs))?[f,5]:[f])){for(const room of [...roomsFor(interiorPartId(b),rf)].sort((a,b)=>(a.type==='door')-(b.type==='door'))){const x=b.x+b.w*room.x/100,y=b.y+b.d*room.y/100,w=b.w*room.w/100,d=b.d*room.d/100,rz=rf===5?(mode===2?0:Math.max(...b.fs)*21+2.2):room.type==='door'?z+.2:z+h+.2;let rs;
+if(room.type==='door'){
+ const door=attachedDoor(room),horizontal=['n','s'].includes(door.wall),low=door.offset-door.span/2,high=door.offset+door.span/2;
+ const point=v=>[b.x+b.w*(horizontal?v:door.wall==='w'?0:100)/100,b.y+b.d*(horizontal?(door.wall==='n'?0:100):v)/100];
+ const a=point(low),c=point(high),base=rf===5?(mode===2?0:Math.max(...b.fs)*21+2):z,top=mode===2?0:base+h+.3;
+ const inset=horizontal?[0,b.d*.012*(door.wall==='n'?1:-1)]:[b.w*.012*(door.wall==='w'?1:-1),0];
+ rs=`<title>${esc(room.name)} · 벽에 부착된 출입문</title><g data-door-surface="true">`;
+ const visible=door.wall==='n'?-Math.cos(angle):door.wall==='s'?Math.cos(angle):door.wall==='w'?-Math.sin(angle):Math.sin(angle);
+ if(mode===3&&visible>0)rs+=poly([[...a,base+.2],[...c,base+.2],[...c,base+12],[...a,base+12]],'#338acb','#286da3');
+ rs+=poly([[...a,top],[...c,top],[c[0]+inset[0],c[1]+inset[1],top],[a[0]+inset[0],a[1]+inset[1],top]],'#338acb','#286da3')+'</g>';
+}else if(rf!==5){rs=`<g data-room-surface="flat">${poly([[x,y,rz],[x+w,y,rz],[x+w,y+d,rz],[x,y+d,rz]],ROOM_TYPES[room.type].color,'#A8B8CE')}</g>`;}
+else rs=box(x,y,w,d,rz,mode===2?0:16,ROOM_TYPES[room.type].color);
+if(!ghost&&$('labels').checked&&(floor!=='all'||rf===5)){rs+=spaceLabel(x,y,w,d,room.type==='door'?(mode===2?1:(rf===5?Math.max(...b.fs)*21+2:z)+h+2):rz+(rf===5&&mode===3?17:1),room.name)}s+=`<g data-room="${esc(room.id)}" data-room-building="${interiorPartId(b)}" data-room-floor="${rf}" style="cursor:${interiorSession&&mode===2?'move':'inherit'}"><title>${esc(room.name)}</title>${rs}</g>`;}}}
+ if(!ghost&&f===-1&&mode===3){s+=`<g data-basement-reference="${b.id}">`;for(const [x,y] of [[b.x,b.y],[b.x+b.w,b.y],[b.x+b.w,b.y+b.d],[b.x,b.y+b.d]]){const a=project(x,y,0),p=project(x,y,-21);s+=`<line x1="${a[0]}" y1="${a[1]}" x2="${p[0]}" y2="${p[1]}" stroke="#547495" stroke-dasharray="3 2"/>`;}s+=poly([[b.x,b.y,0],[b.x+b.w,b.y,0],[b.x+b.w,b.y+b.d,0],[b.x,b.y+b.d,0]],'none','#547495')+'</g>';}
+ s=`<g data-part="${entries.indexOf(b)}" data-building="${b.id}" data-level="${f}" data-ghost="${ghost}" opacity="${ghost?.4:1}"${ghost?' pointer-events="none" aria-hidden="true"':''}>${s}</g>`;bodies.push({ghost,depth:b.x*Math.sin(angle)+b.y*Math.cos(angle)+f*.01,s});}
+ if(activeFloors.length&&$('labels').checked&&!isConn){const z=mode===2?0:(floor==='all'?Math.max(...b.fs):floor==='5'?Math.max(...b.fs)+1:+floor)*21+5;const p=project(b.x+b.w/2,b.y-1,z);badges.push(`<g pointer-events="none"><rect x="${p[0]-28}" y="${p[1]-15}" width="56" height="23" rx="5" fill="white" opacity=".38"/><text x="${p[0]}" y="${p[1]}" text-anchor="middle" font-size="11" font-weight="600" fill="#243B5A" opacity=".72">${esc(NAMES[b.id])}${floor==='-1'?' B1':''}</text></g>`)}
+ }
+ bodies.sort((a,b)=>Number(b.ghost)-Number(a.ghost)||a.depth-b.depth);out+=bodies.map(b=>b.s).join('');out+=badges.join('');
+ if(mode===2&&$('labels').checked){if(floor!=='-1'&&!CONNS[0].deleted){const c=CONNS[0];out+=txt(c.x+c.w/2,c.y+c.d/2,0,'B–D',10);out+=txt(c.x+c.w/2,c.y+c.d/2+3,0,'연결통로',9);}out+=txt(SITE.x+SITE.w/2,SITE.y+2,0,'N · 북',12,'#243B5A',600);out+=txt(SITE.x+SITE.w/2,SITE.y+SITE.d-.5,0,'S · 남',12,'#243B5A',600)}
+ if($('markers').checked||draft){let arr=filtered().filter(c=>c.x!==null&&(floor!=='all'||c.f!==-1));if(draft)arr=arr.filter(c=>c.id!==draft.id);if(draft&&draft.x!==null)arr.push(draft);for(const c of arr){const z=mode===2?0:elevation(c),p=project(c.x,c.y,z),active=draft?.id===c.id,co=cameraColor(c,active);if(($('coverage').checked||active)&&c.angle!==null){const a=c.angle*Math.PI/180,half=(c.fov??70)*Math.PI/360,len=c.range??6,points=[[c.x,c.y,z]];for(let i=0;i<=32;i++){const t=a-half+2*half*i/32;points.push([c.x+len*Math.sin(t),c.y-len*Math.cos(t),z])}out+=`<g data-cone="${esc(c.id)}">${poly(points,co,co,.24)}</g>`;if(active){const h=project(c.x+len*Math.sin(a),c.y-len*Math.cos(a),z);out+=`<g data-aim-handle="true" style="cursor:crosshair"><line x1="${p[0]}" y1="${p[1]}" x2="${h[0]}" y2="${h[1]}" stroke="${co}" stroke-width="2" stroke-dasharray="4 3"/><circle cx="${h[0]}" cy="${h[1]}" r="10" fill="white" stroke="${co}" stroke-width="3"/><title>촬영 방향 손잡이 · 드래그하여 회전</title></g>`}}const r=active?12:($('numbers').checked?9:6);out+=`<g data-camera="${esc(c.id)}" tabindex="0" role="button" aria-label="${c.number}번 ${esc(c.name)} ${floorName(c.f)}" style="cursor:${draft?'move':'pointer'}"><title>${c.number}번 · ${esc(c.name)} · ${floorName(c.f)}</title><circle cx="${p[0]}" cy="${p[1]}" r="${r+3}" fill="white" opacity=".65"/><circle cx="${p[0]}" cy="${p[1]}" r="${r}" fill="${co}" stroke="white" stroke-width="1.5"/>${$('numbers').checked||active?`<text x="${p[0]}" y="${p[1]+3}" text-anchor="middle" fill="white" font-size="8" font-weight="600" pointer-events="none">${c.number}</text>`:''}</g>`}}
+ if(interiorSession&&mode===2){const b=interiorBuilding();out+=poly([[b.x,b.y,0],[b.x+b.w,b.y,0],[b.x+b.w,b.y+b.d,0],[b.x,b.y+b.d,0]],'none',roomDrawing==='door'?'#f59e0b':'#7c9bbb');}
+ if(interiorSession&&interiorSelection){const b=interiorBuilding(),r=roomsFor(interiorPartId(b),+floor).find(r=>r.id===interiorSelection);if(r){const x=b.x+b.w*r.x/100,y=b.y+b.d*r.y/100,w=b.w*r.w/100,d=b.d*r.d/100,z=mode===2?0:(+floor===-1?-2:+floor===5?Math.max(...b.fs)*21+18:(+floor-1)*21+18),h=project(x+w,y+d,z);out+=`<g class="layout-outline" pointer-events="none">${poly([[x,y,z],[x+w,y,z],[x+w,y+d,z],[x,y+d,z]],'none','#176bdf')}</g>`;if(mode===2&&r.type==='door'){const door=attachedDoor(r),horizontal=['n','s'].includes(door.wall);for(const [end,v] of [['start',door.offset-door.span/2],['end',door.offset+door.span/2]]){const px=b.x+b.w*(horizontal?v:door.wall==='w'?0:100)/100,py=b.y+b.d*(horizontal?(door.wall==='n'?0:100):v)/100,p=project(px,py);out+=`<rect data-room-resize="${end}" x="${p[0]-7}" y="${p[1]-7}" width="14" height="14" rx="3" fill="white" stroke="#2563eb" stroke-width="3" style="cursor:${horizontal?'ew':'ns'}-resize"><title>문 폭 조절</title></rect>`;}}else if(mode===2){const a=project(x,y),c=project(x+w,y+d),left=a[0],top=a[1],width=c[0]-left,height=c[1]-top;
+for(const [dir,x1,y1,x2,y2] of [['n',left,top,left+width,top],['s',left,top+height,left+width,top+height],['w',left,top,left,top+height],['e',left+width,top,left+width,top+height]])out+=`<line data-room-resize="${dir}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="transparent" stroke-width="14" style="cursor:${dir==='n'||dir==='s'?'ns':'ew'}-resize"/>`;
+for(const [dir,px,py] of [['nw',left,top],['n',left+width/2,top],['ne',left+width,top],['e',left+width,top+height/2],['se',left+width,top+height],['s',left+width/2,top+height],['sw',left,top+height],['w',left,top+height/2]])out+=`<rect data-room-resize="${dir}" x="${px-6}" y="${py-6}" width="12" height="12" rx="2" fill="white" stroke="#2563eb" stroke-width="2" style="cursor:${dir==='n'||dir==='s'?'ns':dir==='e'||dir==='w'?'ew':dir==='ne'||dir==='sw'?'nesw':'nwse'}-resize"><title>공간 크기 조절</title></rect>`;
+};}}
+ if(layoutSession){const b=[...BLDGS,...CONNS][layoutIndex],z=mode===2?0:Math.max(...b.fs)*21;out+=`<g class="layout-outline" pointer-events="none">${poly([[b.x,b.y,z],[b.x+b.w,b.y,z],[b.x+b.w,b.y+b.d,z],[b.x,b.y+b.d,z]],'none','#176bdf')}</g>`;if(mode===2)out+=layoutHandles(b);}
+ if(siteSession&&typeof drawSiteHandles==='function')out+=drawSiteHandles();
+ $('scene').innerHTML=out;$('northArrow').style.transform=`rotate(${mode===2?0:Math.atan2(Math.sin(angle),Math.cos(angle)*.63)*180/Math.PI}deg)`;$('scene').querySelectorAll('[data-camera]').forEach(g=>{g.onclick=e=>{if(draft||layoutSession||interiorSession||siteSession||clickBlocked)return;e.stopPropagation();edit(g.dataset.camera)};g.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();if(!layoutSession&&!interiorSession&&!siteSession)edit(g.dataset.camera)}}});
+}
+function getDraft(){const old=cameras.find(c=>c.id===$('cid').value);const n=old?.number??Math.max(0,...cameras.map(c=>c.number))+1;const f=$('cf').value===''?null:+$('cf').value;return {...(old||{id:'CCTV-'+makeId(),number:n,sourceLocation:'',sourceRow:null,sourceSheet:'사용자 추가'}),name:$('cname').value.trim(),monitor:$('cm').value.trim(),channel:$('cc').value===''?null:+$('cc').value,b:$('cb').value,f,x:$('cx').value===''?null:+$('cx').value,y:$('cy').value===''?null:+$('cy').value,angle:$('ca').value===''?null:+$('ca').value,fov:+$('cFov').value,range:+$('cRange').value,installationType:$('cInstallation').value,positionStatus:$('cp').value,status:$('cs').value,checkedAt:$('cd').value,note:$('cn').value,photo:editorPhoto,updatedAt:new Date().toISOString()}}
+function validateForm(c,forMap=false){if(photoBusy){$('formError').textContent='사진을 처리하는 중입니다. 잠시 기다려 주세요.';return false;}if(!$('cameraForm').reportValidity())return false;if(c.f===-1&&!['B','D'].includes(c.b)){$('formError').textContent='지하층은 B동과 D동에만 있습니다. 건물 또는 층을 수정하세요.';return false}if(!c.name||!c.monitor){$('formError').textContent='이름과 모니터를 입력하세요.';return false}if(forMap&&(c.b==='unknown'||c.f===null)){$('formError').textContent='지도에 배치할 건물·구역과 층을 먼저 지정하세요.';return false}if(c.positionStatus==='미배치'){c.x=null;c.y=null}if(forMap){if(c.x===null||c.y===null){c.x=null;c.y=null;c.positionStatus='미배치'}}if(!valid([c])){$('formError').textContent='위치가 있는 기록에는 건물·층과 X/Y 좌표가 필요합니다. 위치를 모르면 미배치를 선택하세요.';return false}return true}
+function edit(id){if(draft||layoutSession||interiorSession||siteSession)return toast('현재 편집을 저장하거나 취소해 주세요.');selected=id;const c=cameras.find(c=>c.id===id)||{id:'',number:Math.max(0,...cameras.map(c=>c.number))+1,name:'',monitor:'숙직실',channel:null,b:'unknown',f:null,x:null,y:null,angle:null,positionStatus:'미배치',status:'미확인',checkedAt:'',note:''};photoGeneration++;photoBusy=false;editorPhoto=c.photo||'';$('photoFile').value='';$('photoStatus').textContent='';renderPhoto();$('cm').innerHTML=[...new Set(['서버실','숙직실','평가실','2학년실','교무실',c.monitor])].filter(Boolean).map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('');$('cid').value=c.id;$('editTitle').textContent=c.id?`${c.number}번 · CCTV 상세${authState.authenticated?'':' (조회)'}`:'CCTV 기록 추가';const source=SEED.find(s=>s.id===id);$('original').textContent=source?`원본: 전체목록 ${source.sourceRow}행 / 연번 ${source.number}\n${source.sourceLocation}\n모니터: ${source.monitor} · 채널: ${source.channel??'미기재'}`:'사용자가 추가하는 기록입니다.';for(const [field,val]of Object.entries({cInstallation:c.installationType??'installed',cname:c.name,cm:c.monitor,cc:c.channel,cb:c.b,cf:c.f,cs:c.status,cp:placementLabel(c)==='배치'?'사용자 확인':'미배치',cx:c.x,cy:c.y,ca:c.angle,cFov:c.fov??70,cRange:c.range??6,cd:c.checkedAt,cn:c.note}))$(field).value=val??'';$('delete').hidden=!c.id;$('formError').textContent='';syncAccessUI();$('editor').showModal()}
+function upsert(c){const next=clone(cameras),i=next.findIndex(v=>v.id===c.id);if(i>=0)next[i]=c;else next.push(c);return next}
+function closeMove(){draft=null;draftOriginal=null;drag=null;$('building').disabled=false;['search','monitorFilter','positionFilter','statusFilter'].forEach(id=>$(id).disabled=false);render()}
+function beginMove(c,kind='move',options={}){if(!requireEditor())return;draftOriginal=clone(options.original??c);editKind=kind;draft=clone(c);draft.angle??=0;draft.fov??=70;draft.range??=6;if(!options.keepView){floor=String(c.f);$('building').value='all';}$('markers').checked=true;$('building').disabled=true;['search','monitorFilter','positionFilter','statusFilter'].forEach(id=>$(id).disabled=true);$('editor').close();render();document.querySelector('.viewer').scrollIntoView({behavior:'smooth',block:'start'});toast('번호를 끌어 위치를, 원형 방향 손잡이를 끌어 촬영 방향을 조절하세요. 한 번에 저장합니다.')}
+function syncRecallSelection(){
+ const c=cameras.find(c=>c.number===Number($('recallNumber').value));
+ $('recallInfo').textContent=c?`${c.number}번 · ${c.name} · 현재 ${NAMES[c.b]} ${floorName(c.f)}`:'불러올 CCTV 번호를 입력하세요.';
+ const viewBuilding=selectedBuilding(),bid=viewBuilding!=='all'&&viewBuilding!=='unknown'?viewBuilding:c?.b??'unknown';
+ $('recallBuilding').innerHTML=Object.entries(NAMES).filter(([id])=>id!=='unknown'&&(![...BLDGS,...CONNS].some(b=>b.id===id)||[...BLDGS,...CONNS].some(b=>b.id===id&&!b.deleted))).map(([id,name])=>`<option value="${id}">${esc(name)}</option>`).join('');
+ $('recallBuilding').value=bid;const selectedFloor=!['all','unknown'].includes(floor)?Number(floor):c?.f;
+ $('recallFloor').value=selectedFloor===null||selectedFloor===undefined?'':String(selectedFloor);
+}
+function recallCamera(){
+ if(!requireEditor())return false;
+ if(editBusy())return toast('현재 편집을 저장하거나 취소한 후 불러오세요.');
+ const c=cameras.find(c=>c.number===Number($('recallNumber').value));
+ if(!c){$('recallInfo').textContent='해당 번호의 CCTV가 없습니다. 목록의 번호를 확인하세요.';return false;}
+ const b=$('recallBuilding').value,f=$('recallFloor').value===''?null:Number($('recallFloor').value);
+ if(!b||b==='unknown'||f===null||![-1,0,1,2,3,4,5].includes(f)||f===-1&&!['B','D'].includes(b)){$('recallInfo').textContent='배치할 건물·구역과 층을 선택하세요. 지하는 B·D동만 가능합니다.';return false;}
+ beginMove({...c,b,f,x:null,y:null,positionStatus:'미배치'},'move',{keepView:true,original:c});
+ $('recallInfo').textContent=`${c.number}번을 불러왔습니다. 지도에서 배치할 위치를 클릭하고 위치·방향 저장을 누르세요.`;
+ toast('현재 화면에서 설치 위치를 클릭하세요. 저장 전까지 기존 CCTV는 변경되지 않습니다.');return true;
+}
+$('recallNumber').oninput=syncRecallSelection;
+$('cameraRecallForm').onsubmit=e=>{e.preventDefault();recallCamera()};
+function syncAim(){$('cameraMoveMode').setAttribute('aria-pressed',String(editKind==='move'));$('cameraAimMode').setAttribute('aria-pressed',String(editKind==='aim'));for(const [id,key] of [['aimAngle','angle'],['aimFov','fov'],['aimRange','range']])$(id).value=draft[key];$('aimFovValue').textContent=draft.fov+'°';$('aimRangeValue').textContent=draft.range;}
+function pointAim(e){const p=pointerWorld(e),dx=p.x-draft.x,dy=p.y-draft.y;if(Math.hypot(dx,dy)<.1)return;draft.angle=Math.round(((Math.atan2(dx,-dy)*180/Math.PI+360)%360)*100)/100;if(draft.angle>=360)draft.angle=0;syncAim();draw()}
+function pointerWorld(e){const p=new DOMPoint(e.clientX,e.clientY).matrixTransform($('scene').getScreenCTM().inverse());if(interiorSession&&mode===2){const b=interiorBuilding();return{x:b.x+(p.x-80)/840*b.w,y:b.y+(p.y-170)/420*b.d}}const pan=viewingOffset(),q=zoom*siteScale();let x,y;
+if(mode===3){const z=draft?elevation(draft):0,X=(p.x-500-pan.x)/q,Y=((p.y-400-pan.y)/q+z)/.63;x=SITE.x+SITE.w/2+(X*Math.cos(angle)+Y*Math.sin(angle))/7;y=SITE.y+SITE.d/2+(-X*Math.sin(angle)+Y*Math.cos(angle))/6;}
+else{x=SITE.x+SITE.w/2+(p.x-500-pan.x)/(7.3*q);y=SITE.y+SITE.d/2+(p.y-380-pan.y)/(6.6*q);}
+return{x:Math.round(Math.max(SITE.x,Math.min(SITE.x+SITE.w,x))*100)/100,y:Math.round(Math.max(SITE.y,Math.min(SITE.y+SITE.d,y))*100)/100}}
+
+$('scene').onpointerdown=e=>{if(e.button!==0&&e.button!==1)return;if(!layoutSession&&!interiorSession&&!siteSession&&!e.target.closest('[data-camera]')&&(panTool||e.shiftKey||e.button===1||!draft&&mode===2)){const p=screenPoint(e);drag={kind:'pan',start:p,base:{...viewPan}};$('scene').setPointerCapture(e.pointerId);e.preventDefault();return}if(e.button!==0)return;if(siteSession){sitePointerDown(e);return}const target=e.target.closest('[data-camera]');if(interiorSession&&mode===2){startRoomDrag(e);return}if(layoutSession&&mode===2){const handle=e.target.closest('[data-layout-resize]'),part=e.target.closest('[data-part]');if(!part&&!handle)return;if(part)layoutIndex=+part.dataset.part;syncLayoutFields();drag={kind:'layout',dir:handle?.dataset.layoutResize,start:pointerWorld(e),base:snapshot(),box:clone([...BLDGS,...CONNS][layoutIndex])};draw();$('scene').setPointerCapture(e.pointerId);return}if(draft){if(target&&target.dataset.camera!==draft.id)return;const aiming=!!e.target.closest('[data-aim-handle]')||editKind==='aim'&&!target;if(aiming&&draft.x===null)return;drag={kind:aiming?'aim':'place',oldX:draft.x,oldY:draft.y,oldAngle:draft.angle};if(aiming)pointAim(e);else{Object.assign(draft,pointerWorld(e));draw();}$('saveMove').disabled=false}else{if(target)return;drag={kind:'rotate',x:e.clientX,a:angle}}$('scene').setPointerCapture(e.pointerId)};
+$('scene').onpointermove=e=>{if(siteSession){sitePointerMove(e);return}if(!drag)return;if(drag.kind==='pan'){const p=screenPoint(e);viewPan={x:drag.base.x+p.x-drag.start.x,y:drag.base.y+p.y-drag.start.y};draw();return}if(drag.kind==='room'||drag.kind==='roomResize'){moveRoomDrag(e);return}if(drag.kind==='layout'){const p=pointerWorld(e),b=drag.box;restoreSnapshot(drag.base);let next=layoutDragRect(b,drag.dir,p.x-drag.start.x,p.y-drag.start.y);if(!e.altKey)next=snapRect(next,drag.dir,[...BLDGS,...CONNS].filter((o,i)=>i!==layoutIndex&&!o.deleted),SITE,1/(zoom*siteScale()));const ok=applyLayout(next);const error=$('layoutError').textContent;syncLayoutFields();if(!ok){$('layoutError').textContent=error;draw();}return}if(drag.kind==='aim'){pointAim(e)}else if(drag.kind==='place'){Object.assign(draft,pointerWorld(e));draw()}else if(mode===3){angle=drag.a+(e.clientX-drag.x)*.005;draw()}};
+$('scene').onpointerup=()=>{if(siteSession){sitePointerEnd(false);return}if(drag?.kind==='place'){clickBlocked=true;setTimeout(()=>clickBlocked=false,0)}drag=null};$('scene').onpointercancel=()=>{if(drag?.kind==='pan'){viewPan=drag.base;draw();}if(siteSession){sitePointerEnd(true);return}if(drag?.kind==='room'||drag?.kind==='roomResize'){INTERIORS=drag.base;syncRoomFields();draw()}if(drag?.kind==='layout'){restoreSnapshot(drag.base);syncLayoutFields();draw()}if(drag?.kind==='aim'){draft.angle=drag.oldAngle;syncAim();draw()}if(drag?.kind==='place'){draft.x=drag.oldX;draft.y=drag.oldY;draw()}drag=null};
+function scale(v){if(interiorSession&&mode===2)return toast('실내 편집 평면은 화면에 맞춰 확대되어 있습니다.');zoom=Math.max(.5,Math.min(2.5,zoom*v));draw()}$('scene').onwheel=e=>{e.preventDefault();if(siteSession&&siteWheel(e))return;const p=screenPoint(e),old=zoom,canPan=!layoutSession&&!interiorSession&&!siteSession;scale(e.deltaY>0?.94:1.06);if(canPan){const ratio=zoom/old;viewPan={x:p.x-500-(p.x-500-viewPan.x)*ratio,y:p.y-(mode===3?400:380)-(p.y-(mode===3?400:380)-viewPan.y)*ratio};draw()}};
+let editorPhoto='',photoBusy=false,photoGeneration=0;
+function renderPhoto(){const img=$('photoPreview');img.hidden=!editorPhoto;if(editorPhoto)img.src=editorPhoto;else img.removeAttribute('src');$('photoEmpty').hidden=!!editorPhoto;}
+$('photoRemove').onclick=()=>{if(!requireEditor())return;photoGeneration++;photoBusy=false;editorPhoto='';$('photoFile').value='';$('photoStatus').textContent='사진 삭제 예정 · 저장하면 반영됩니다.';renderPhoto()};
+$('photoFile').onchange=async e=>{
+ if(!requireEditor())return;const file=e.target.files[0];if(!file)return;
+ const generation=++photoGeneration;photoBusy=true;$('photoStatus').textContent='사진을 축소하는 중…';
+ let bitmap;
+ try{
+  if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>10*1024*1024)throw Error('JPG·PNG·WebP 형식의 10MB 이하 사진을 선택하세요.');
+  bitmap=await createImageBitmap(file);if(bitmap.width*bitmap.height>40000000)throw Error('사진 해상도가 너무 큽니다. 4천만 화소 이하로 줄여 주세요.');
+  const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');let scale=Math.min(1,960/Math.max(bitmap.width,bitmap.height)),result='';
+  for(let i=0;i<8;i++){canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);result=canvas.toDataURL('image/jpeg',0.78);if(result.length<=160000)break;scale*=0.8;}
+  if(!validPhoto(result))throw Error('사진 용량을 줄일 수 없습니다. 더 작은 사진을 선택하세요.');
+  if(generation!==photoGeneration)return;editorPhoto=result;renderPhoto();$('photoStatus').textContent='첨부 준비 완료 · 저장하면 반영됩니다.';
+ }catch(err){if(generation===photoGeneration)$('photoStatus').textContent=err.message||'사진을 읽을 수 없습니다.';}
+ finally{bitmap?.close();if(generation===photoGeneration){photoBusy=false;e.target.value='';}}
+};
+
+$('cameraForm').onsubmit=e=>{e.preventDefault();if(!requireEditor())return;const c=getDraft();if(!validateForm(c))return;$('editor').close();commit(upsert(c))};$('pick').onclick=()=>{const c=getDraft();if(validateForm(c,true))beginMove(c)};$('saveMove').onclick=()=>{if(!draft||draft.x===null||!requireEditor())return;const c={...draft,positionStatus:draft.x!==draftOriginal?.x||draft.y!==draftOriginal?.y?'사용자 확인':draft.positionStatus,updatedAt:new Date().toISOString()};const next=upsert(c);closeMove();commit(next,'CCTV 위치와 촬영 방향을 함께 저장했습니다.')};$('cancelMove').onclick=()=>{closeMove();toast('편집을 취소했습니다.')};$('undo').onclick=()=>{if(!requireEditor()||!history.length||editBusy())return;const old=history[history.length-1];commit(old.cameras,'직전 편집을 서버에서 되돌렸습니다.',old.structure,old.interiors,{undo:true})};$('delete').onclick=()=>{if(!requireEditor())return;if(confirm('이 기록을 목록에서 삭제할까요? 편집 취소로 되돌릴 수 있습니다.')){const id=$('cid').value;$('editor').close();commit(cameras.filter(c=>c.id!==id),'기록을 삭제했습니다.')}};
+$('add').onclick=()=>edit();document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.closest('dialog').close());$('building').onchange=render;['monitorFilter','positionFilter','statusFilter'].forEach(id=>$(id).onchange=render);$('search').oninput=render;['markers','coverage','labels','numbers'].forEach(id=>$(id).onchange=draw);$('clearFilters').onclick=()=>{if(draft||layoutSession||interiorSession||siteSession)return toast('현재 편집을 먼저 저장하거나 취소하세요.');floor='all';$('building').value='all';$('search').value='';['monitorFilter','positionFilter','statusFilter'].forEach(id=>$(id).value='all');render()};
+$('view3').onclick=()=>{if(siteSession)return toast('현재 편집을 먼저 저장하거나 취소하세요.');mode=3;render()};$('view2').onclick=()=>{mode=2;render()};$('panView').onclick=()=>{panTool=!panTool;$('panView').setAttribute('aria-pressed',String(panTool));$('panView').classList.toggle('selected',panTool);render()};$('reset').onclick=()=>{if(layoutSession||interiorSession||siteSession){angle=-Math.PI/4;zoom=1;viewPan={x:0,y:0};}else fitDefaultView();draw()};$('plus').onclick=()=>scale(1.15);$('minus').onclick=()=>scale(1/1.15);$('sceneNav').onclick=()=>document.querySelector('.viewer').scrollIntoView({behavior:'smooth'});$('cameraNav').onclick=()=>document.querySelector('.list-section').scrollIntoView({behavior:'smooth'});$('planNav').onclick=()=>$('plan').showModal();$('sourceNav').onclick=()=>$('sources').showModal();
+$('export').onclick=()=>{if(layoutSession||interiorSession||draft||siteSession)return toast('편집을 저장하거나 취소한 후 백업하세요.');const a=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify({schema:'geoje-jungang-v2',school:SCHOOL.name,sourceDate:SCHOOL.sourceDate,exportedAt:new Date().toISOString(),cameras,structure:structure(),interiors:clone(INTERIORS)},null,2)],{type:'application/json'}));a.href=url;a.download=SCHOOL.shortName+'_CCTV_편집백업.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};$('import').onclick=()=>{if(!requireEditor())return;if(draft||layoutSession||interiorSession||siteSession)return toast('편집을 저장하거나 취소한 후 불러오세요.');$('jsonFile').click()};$('jsonFile').onchange=async e=>{if(!requireEditor())return;const f=e.target.files[0];if(!f)return;try{if(f.size>48*1024*1024)throw Error('size');const d=JSON.parse(await f.text());if(d.schema!=='geoje-jungang-v2'||!valid(d.cameras)||(d.structure!==undefined&&!validStructure(d.structure))||(d.interiors!==undefined&&!validInteriors(d.interiors)))throw Error('schema');if(confirm(`현재 목록을 백업의 ${d.cameras.length}개 기록으로 교체할까요? ${d.structure?'건물 구조도 함께 불러옵니다.':'구조 없는 이전 백업: 현재 건물 구조는 유지합니다.'}`))commit(d.cameras,'백업을 불러왔습니다.',d.structure??structure(),d.interiors??INTERIORS)}catch{toast('유효한 '+SCHOOL.shortName+' CCTV 백업 JSON이 아닙니다.')}e.target.value=''};
+window.addEventListener('beforeunload',e=>{if(draft||layoutSession||interiorSession||siteSession||$('siteDialog').open||pendingSave||saving){e.preventDefault();e.returnValue=''}});
+function deleteCorridorPreview(){
+ if(!layoutSession||!requireEditor())return false;const index=layoutIndex-BLDGS.length,part=CONNS[index];if(!part||part.deleted)return false;
+ const siblings=CONNS.filter(c=>c.id===part.id&&!c.deleted);
+ const affected=new Set(cameras.filter(c=>{if(c.b!==part.id)return false;if(siblings.length===1)return true;if(c.x===null)return false;const inside=siblings.filter(b=>c.x>=b.x&&c.x<=b.x+b.w&&c.y>=b.y&&c.y<=b.y+b.d);return (inside.length?inside:siblings).slice().sort((a,b)=>Math.hypot(c.x-a.x-a.w/2,c.y-a.y-a.d/2)-Math.hypot(c.x-b.x-b.w/2,c.y-b.y-b.d/2))[0]===part;}).map(c=>c.id));
+ const segment=CONNS.slice(0,index+1).filter(c=>c.id===part.id).length;
+ if(!confirm(`${NAMES[part.id]} · 구간 ${segment}만 삭제할까요? 건물과 다른 구간은 유지합니다. 위치 기준으로 이 구간에 속하는 CCTV ${affected.size}개는 기록을 유지하고 미배치로 전환합니다.`))return false;
+ part.deleted=true;cameras=cameras.map(c=>affected.has(c.id)?{...c,b:'unknown',f:null,x:null,y:null,positionStatus:'미배치',updatedAt:new Date().toISOString()}:c);
+ layoutIndex=BLDGS.findIndex(b=>!b.deleted);syncBuildingNames();$('layoutPart').innerHTML=[...BLDGS,...CONNS].map((b,i)=>b.deleted?'':`<option value="${i}">${esc(NAMES[b.id])}${i>=BLDGS.length?' · 구간 '+CONNS.slice(0,i-BLDGS.length+1).filter(c=>c.id===b.id).length:''}</option>`).join('');syncLayoutFields();render();toast('통로 구간을 삭제했습니다. 구조 저장을 눌러 확정하세요.');return true;
+}
+function deleteBuildingPreview(){
+ if(!layoutSession||!requireEditor())return false;const b=BLDGS[layoutIndex];if(!b||b.deleted)return false;
+ if(BLDGS.filter(b=>!b.deleted).length<=1){toast('최소 한 개의 건물은 남겨 주세요.');return false;}
+ const links={B:['BD','BC','BH'],D:['BD'],C:['BC'],hall:['BH','HA'],A:['HA']}[b.id]??[],ids=new Set([b.id,...links]),count=cameras.filter(c=>ids.has(c.b)).length;
+ if(!confirm(`${NAMES[b.id]}을 삭제할까요? 연결통로 ${CONNS.filter(c=>!c.deleted&&links.includes(c.id)).length}개 구간도 삭제됩니다. 해당 CCTV ${count}개는 기록을 유지하고 미배치로 전환됩니다. 실내 배치는 보존됩니다. 구조 저장 전 취소하거나 저장 후 편집 취소로 복원할 수 있습니다.`))return false;
+ b.deleted=true;for(const c of CONNS)if(links.includes(c.id))c.deleted=true;
+ cameras=cameras.map(c=>ids.has(c.b)?{...c,b:'unknown',f:null,x:null,y:null,positionStatus:'미배치',updatedAt:new Date().toISOString()}:c);
+ layoutIndex=BLDGS.findIndex(b=>!b.deleted);syncBuildingNames();$('layoutPart').innerHTML=[...BLDGS,...CONNS].map((b,i)=>b.deleted?'':`<option value="${i}">${esc(NAMES[b.id])}</option>`).join('');syncLayoutFields();render();toast('삭제를 미리보기에 반영했습니다. 구조 저장을 눌러 확정하세요.');return true;
+}
+function layoutDragRect(b,dir,dx,dy){let x=b.x,y=b.y,right=x+b.w,bottom=y+b.d;const clamp=(n,a,z)=>Math.max(a,Math.min(z,n));if(!dir){x=clamp(x+dx,SITE.x,SITE.x+SITE.w-b.w);y=clamp(y+dy,SITE.y,SITE.y+SITE.d-b.d);right=x+b.w;bottom=y+b.d;}else{if(dir.includes('w'))x=clamp(x+dx,SITE.x,right-1);if(dir.includes('e'))right=clamp(right+dx,x+1,SITE.x+SITE.w);if(dir.includes('n'))y=clamp(y+dy,SITE.y,bottom-1);if(dir.includes('s'))bottom=clamp(bottom+dy,y+1,SITE.y+SITE.d);}return {...b,x,y,w:right-x,d:bottom-y};}
+function layoutHandles(b){const [x,y]=project(b.x,b.y),[r,t]=project(b.x+b.w,b.y+b.d),w=r-x,h=t-y;let out='';for(const [dir,a,c,d,e] of [['n',x,y,r,y],['s',x,t,r,t],['w',x,y,x,t],['e',r,y,r,t]])out+=`<line data-layout-resize="${dir}" x1="${a}" y1="${c}" x2="${d}" y2="${e}" stroke="transparent" stroke-width="14" style="cursor:${dir==='n'||dir==='s'?'ns':'ew'}-resize"/>`;for(const [dir,a,c] of [['nw',x,y],['n',x+w/2,y],['ne',r,y],['e',r,y+h/2],['se',r,t],['s',x+w/2,t],['sw',x,t],['w',x,y+h/2]])out+=`<rect data-layout-resize="${dir}" x="${a-6}" y="${c-6}" width="12" height="12" rx="2" fill="white" stroke="#2563eb" stroke-width="2" style="cursor:${dir==='n'||dir==='s'?'ns':dir==='e'||dir==='w'?'ew':dir==='ne'||dir==='sw'?'nesw':'nwse'}-resize"><title>건물 크기 조절</title></rect>`;return out;}
+function syncLayoutUI(){
+ syncInteriorUI();$('layoutPanel').hidden=!layoutSession;$('editLayout').disabled=!!draft||!!layoutSession||!!interiorSession||!!siteSession;
+ if(layoutSession){$('hint').textContent=mode===2?'건물 안쪽: 이동 · 테두리·모서리: 크기 조절':'드래그: 회전 · 입력값 변경: 구조 수정';$('building').disabled=true;}
+ if(siteSession)$('building').disabled=true;
+}
+function syncLayoutFields(){const b=[...BLDGS,...CONNS][layoutIndex];$('layoutPart').value=layoutIndex;for(const k of ['x','y','w','d'])$('layout'+k).value=Math.round(b[k]*100)/100;$('layoutFirst').value=Math.min(...b.fs);$('layoutLast').value=Math.max(...b.fs);$('layoutFirst').disabled=$('layoutLast').disabled=false;$('layoutFollow').disabled=layoutIndex>=BLDGS.length;$('buildingDelete').textContent=layoutIndex>=BLDGS.length?'선택 통로 구간 삭제':'선택 건물 삭제';$('buildingDelete').disabled=layoutIndex<BLDGS.length&&BLDGS.filter(b=>!b.deleted).length<=1;$('layoutError').textContent='';}
+function transformCameras(records,old,b){return records.map(c=>{if(c.b!==old.id||c.x===null)return c;const x=b.x+(c.x-old.x)*b.w/old.w,y=b.y+(c.y-old.y)*b.d/old.d;return {...c,x:Math.round(x*100)/100,y:Math.round(y*100)/100,updatedAt:new Date().toISOString()}})}
+function followCorridors(v,old,next){
+ const moved=[];
+ for(let i=0;i<v.connections.length;i++){
+  const c=v.connections[i],northId=c.id==='BD'?'D':c.id==='BC'?'C':null;
+  if(c.deleted||!northId||![northId,'B'].includes(old.id))continue;
+  const n=v.buildings.find(b=>b.id===northId),south=v.buildings.find(b=>b.id==='B');
+  const left=Math.max(n.x,south.x),right=Math.min(n.x+n.w,south.x+south.w),y=n.y+n.d,d=south.y-y;
+  const fs=[...c.fs];
+  if(right-left<1||d<1||!fs.length)throw Error('B–C·B–D 복도가 연결될 공간이 부족합니다. 건물이 동서로 겹치는 구간과 남북 간격을 유지하세요.');
+  const w=Math.min(c.w*next.w/old.w,right-left),center=next.x+(c.x+c.w/2-old.x)*next.w/old.w;
+  const updated={...c,x:Math.max(left,Math.min(right-w,center-w/2)),y,w:Math.max(1,w),d,fs};
+  updated.x=Math.max(left,Math.min(right-updated.w,updated.x));
+  v.connections[i]=updated;moved.push({old:c,next:updated});
+ }
+ return moved;
+}
+function moveCorridorCameras(records,moved){return records.map(c=>{
+ if(c.x===null)return c;
+ const candidates=moved.filter(m=>m.old.id===c.b);if(!candidates.length)return c;
+ const containing=candidates.filter(m=>c.x>=m.old.x&&c.x<=m.old.x+m.old.w&&c.y>=m.old.y&&c.y<=m.old.y+m.old.d);
+ const best=(containing.length?containing:candidates).slice().sort((a,b)=>Math.hypot(c.x-a.old.x-a.old.w/2,c.y-a.old.y-a.old.d/2)-Math.hypot(c.x-b.old.x-b.old.w/2,c.y-b.old.y-b.old.d/2))[0];
+ return transformCameras([c],best.old,best.next)[0];
+})}
+function applyLayout(b){const entries=[...BLDGS,...CONNS],old=entries[layoutIndex],v=structure();const key=layoutIndex<BLDGS.length?'buildings':'connections',i=key==='buildings'?layoutIndex:layoutIndex-BLDGS.length;v[key][i]=b;
+ let moved=[];
+ if(key==='buildings'){try{moved=followCorridors(v,old,b)}catch(e){$('layoutError').textContent=e.message;return false}}
+
+ if(!validStructure(v)){$('layoutError').textContent='건물과 통로는 현재 부지 안에 있어야 합니다. 크기는 1 이상, 시작층은 마지막층 이하여야 합니다.';return false}
+ let next=key==='buildings'&&$('layoutFollow').checked?transformCameras(cameras,old,b):cameras;
+ if(key==='buildings'&&$('layoutFollow').checked)next=moveCorridorCameras(next,moved);
+ if(!valid(next)){$('layoutError').textContent='함께 이동하는 CCTV가 지도 밖으로 나갑니다. 이동 폭을 줄이거나 CCTV 함께 이동을 해제하세요.';return false}
+ cameras=next;setStructure(v);$('layoutError').textContent='';draw();return true;
+}
+function finishLayout(save){if(!layoutSession||save&&!requireEditor())return;const before=layoutSession,next=snapshot();layoutSession=null;drag=null;restoreSnapshot(before);$('building').disabled=false;if(save)return commit(next.cameras,'건물 구조와 CCTV 위치를 저장했습니다.',next.structure,next.interiors);else{render();toast('구조 편집을 취소했습니다.')} }
+$('editLayout').onclick=()=>{if(!requireEditor())return;if(draft||layoutSession||interiorSession||siteSession)return;layoutSession=snapshot();layoutIndex=BLDGS.findIndex(b=>!b.deleted);floor='all';mode=2;zoom=1;$('building').value='all';$('layoutPart').innerHTML=[...BLDGS,...CONNS].map((b,i)=>b.deleted?'':`<option value="${i}">${esc(NAMES[b.id])}${i>=BLDGS.length?' · 구간 '+(CONNS.slice(0,i-BLDGS.length+1).filter(c=>c.id===b.id).length):''}</option>`).join('');render();syncLayoutFields();document.querySelector('.viewer').scrollIntoView({behavior:'smooth',block:'start'});};
+$('buildingAdd').onclick=()=>{if(!requireEditor()||!layoutSession)return;if(BLDGS.length>=55)return toast('추가 건물은 최대 50개입니다.');const name=prompt('새 건물 이름을 입력하세요.');if(!name?.trim())return;if(name.trim().length>60)return toast('이름은 60자 이내로 입력하세요.');const b={id:'custom-'+makeId(),name:name.trim(),x:SITE.x+SITE.w/2-8,y:SITE.y+SITE.d/2-5,w:16,d:10,fs:[1],fill:'#E5EFFB'};BLDGS.push(b);syncBuildingNames();layoutIndex=BLDGS.length-1;$('layoutPart').innerHTML=[...BLDGS,...CONNS].map((b,i)=>b.deleted?'':`<option value="${i}">${esc(NAMES[b.id])}${i>=BLDGS.length?' · 통로':''}</option>`).join('');syncLayoutFields();render();toast('새 건물을 끌어 배치하고 테두리로 크기를 조절한 뒤 구조 저장을 누르세요.');};
+$('buildingDelete').onclick=()=>layoutIndex>=BLDGS.length?deleteCorridorPreview():deleteBuildingPreview();
+$('layoutPart').onchange=()=>{layoutIndex=+$('layoutPart').value;syncLayoutFields();draw()};
+function applyLayoutInputs(){if(!$('layoutForm').reportValidity())return false;const old=[...BLDGS,...CONNS][layoutIndex],first=+$('layoutFirst').value,last=+$('layoutLast').value;if(first>last){$('layoutError').textContent='시작층은 마지막층 이하여야 합니다.';return}const b={...old,fs:Array.from({length:last-first+1},(_,i)=>first+i)};for(const k of ['x','y','w','d'])b[k]=+$('layout'+k).value;return applyLayout(b)}
+$('layoutApply').onclick=()=>{if(applyLayoutInputs())toast('미리보기에 반영했습니다. 완료 후 구조 저장을 누르세요.')};
+$('layoutCancel').onclick=()=>finishLayout(false);$('layoutSave').onclick=()=>{if(applyLayoutInputs())finishLayout(true)};
+$('layoutReset').onclick=()=>{if(confirm('건물과 연결통로를 최초 구조로 복원할까요? CCTV 좌표는 유지되며, 구조 편집 취소로 되돌릴 수 있습니다.')){setStructure({...DEFAULT_STRUCTURE,buildings:[...DEFAULT_STRUCTURE.buildings,...BLDGS.slice(5)],site:SITE,facilities:FACILITIES});$('layoutPart').innerHTML=[...BLDGS,...CONNS].map((b,i)=>b.deleted?'':`<option value="${i}">${esc(NAMES[b.id])}</option>`).join('');syncLayoutFields();render();toast('최초 구조를 미리보기에 반영했습니다. 저장 전까지 취소할 수 있습니다.')}};
+let interiorDirty=false,roomDrawing=false;
+function interiorBuilding(){return interiorTarget?.startsWith('conn-')?interiorPart(interiorTarget):BLDGS.find(b=>b.id===$('building').value)}
+function currentRooms(){const b=interiorBuilding();return b?roomsFor(interiorPartId(b),+floor):[]}
+function syncInteriorUI(){
+ $('interiorPanel').hidden=!interiorSession;$('editInterior').disabled=!!draft||!!layoutSession||!!interiorSession||!!siteSession;
+ if(interiorSession){$('building').disabled=true;$('hint').textContent=mode===2?'공간 안쪽: 이동 · 테두리·모서리: 크기 조절':'3D 미리보기 · 이동·크기 조절은 2D에서';$('sceneNote').textContent=mode===2?'실내 편집용 확대 평면 · 위 북 / 아래 남 · 가로·세로 확대 비율이 다릅니다.':'층별 실내 구조 미리보기';}
+}
+function syncRoomFields(){
+ const rs=currentRooms();if(!rs.some(r=>r.id===interiorSelection))interiorSelection=rs[0]?.id??null;
+ $('roomSelect').innerHTML=rs.length?rs.map(r=>`<option value="${esc(r.id)}">${esc(r.name)} · ${ROOM_TYPES[r.type].name}</option>`).join(''):'<option value="">공간 없음 — 새 공간을 추가하세요</option>';
+ $('roomSelect').value=interiorSelection??'';const r=rs.find(r=>r.id===interiorSelection);
+ for(const id of ['roomName','roomType','roomx','roomy','roomw','roomd','roomApply','roomDelete'])$(id).disabled=!r;
+ $('roomName').value=r?.name??'';$('roomType').value=r?.type??'classroom';for(const k of ['x','y','w','d'])$('room'+k).value=r?Math.round(r[k]*100)/100:'';
+ $('doorControls').hidden=r?.type!=='door';if(r?.type==='door'){const d=attachedDoor(r);$('doorWall').value=d.wall;$('doorSpan').value=d.span;$('doorSpanValue').textContent=Math.round(d.span*10)/10+'% (벽 길이 기준)';for(const k of ['x','y','w','d'])$('room'+k).disabled=true;}
+ $('roomError').textContent='';interiorDirty=false;
+}
+function enterRoomFloor(bid,f){
+ roomDrawing=false;
+ const b=interiorPart(bid);if(!b||b.deleted)return;interiorTarget=bid;const fs=['B','D'].includes(bid)?[-1,...b.fs,5]:b.fs;
+ const chosen=fs.includes(+f)?+f:b.fs[0];$('building').value=b.id;$('roomBuilding').value=bid;floor=String(chosen);
+ $('roomFloor').innerHTML=fs.map(v=>`<option value="${v}">${floorName(v)}</option>`).join('');$('roomFloor').value=floor;interiorSelection=null;syncRoomFields();render();
+}
+function updateRoom(next){
+ if(next.type==='door')next=attachedDoor(next);else{delete next.wall;delete next.offset;delete next.span;}
+ if(!validRoom(next)){$('roomError').textContent='공간 이름과 종류를 확인하세요. 크기는 1% 이상이어야 하며 건물 경계(0~100%)를 벗어날 수 없습니다.';return false}
+ const rs=clone(currentRooms()),i=rs.findIndex(r=>r.id===next.id);if(i<0)return false;rs[i]=next;
+ INTERIORS[roomKey(currentInteriorId(),+floor)]=rs;for(const opt of Array.from($('roomSelect').options??[]))if(opt.value===next.id)opt.textContent=next.name+' · '+ROOM_TYPES[next.type].name;
+ const overlap=next.type!=='door'&&rs.some(r=>r.id!==next.id&&Math.min(r.x+r.w,next.x+next.w)-Math.max(r.x,next.x)>.05&&Math.min(r.y+r.d,next.y+next.d)-Math.max(r.y,next.y)>.05);
+ $('roomError').textContent=overlap?'다른 공간과 겹칩니다. 의도한 배치인지 확인하세요.':' ';interiorDirty=false;draw();return true;
+}
+function applyRoomInputs(){
+ if(!interiorDirty)return true;if(!$('roomForm').reportValidity())return false;
+ const old=currentRooms().find(r=>r.id===interiorSelection);if(!old)return true;
+ const r={...old,name:$('roomName').value.trim(),type:$('roomType').value};if(r.type==='door')return updateRoom(attachedDoor({...r,...(old.type==='door'?{wall:$('doorWall').value,span:+$('doorSpan').value}:{})}));for(const k of ['x','y','w','d'])r[k]=+$('room'+k).value;return updateRoom(r);
+}
+function roomPoint(e){const b=interiorBuilding(),p=pointerWorld(e);return {x:(p.x-b.x)/b.w*100,y:(p.y-b.y)/b.d*100}}
+function startRoomDrag(e){
+ if(!applyRoomInputs())return;
+ if(roomDrawing==='door'){const p=roomPoint(e),nearest=[['w',Math.abs(p.x)],['e',Math.abs(100-p.x)],['n',Math.abs(p.y)],['s',Math.abs(100-p.y)]].sort((a,b)=>a[1]-b[1])[0];if(p.x< -5||p.y< -5||p.x>105||p.y>105||nearest[1]>5){toast('건물 외곽선을 클릭해 출입구를 부착하세요.');return;}const rs=clone(currentRooms()),r=attachedDoor({id:'door-'+makeId(),name:'출입구',type:'door',wall:nearest[0],offset:['n','s'].includes(nearest[0])?p.x:p.y,span:10});rs.push(r);INTERIORS[roomKey(currentInteriorId(),+floor)]=rs;interiorSelection=r.id;roomDrawing=false;syncRoomFields();draw();return;}
+ if(roomDrawing){const p=roomPoint(e);if(p.x<0||p.y<0||p.x>99||p.y>99)return;const base=clone(INTERIORS),rs=clone(currentRooms()),type=$('roomAddType').value,r={id:'space-'+makeId(),name:ROOM_TYPES[type].name,type,x:p.x,y:p.y,w:1,d:1};rs.push(r);INTERIORS[roomKey(currentInteriorId(),+floor)]=rs;interiorSelection=r.id;roomDrawing=false;drag={kind:'roomResize',dir:'se',drawing:true,start:p,base,room:clone(r)};syncRoomFields();draw();$('scene').setPointerCapture(e.pointerId);return;}
+const resize=e.target.closest('[data-room-resize]'),el=e.target.closest('[data-room]');if(!resize&&!el)return;
+ if(el){interiorSelection=el.dataset.room;syncRoomFields();}
+ const r=currentRooms().find(r=>r.id===interiorSelection);if(!r)return;
+ drag={kind:resize?'roomResize':'room',dir:resize?.dataset.roomResize??'se',start:roomPoint(e),base:clone(INTERIORS),room:clone(r)};draw();$('scene').setPointerCapture(e.pointerId);
+}
+function moveRoomDrag(e){
+ const p=roomPoint(e),r=drag.room,next={...r},round=v=>Math.round(v*100)/100;
+ if(r.type==='door'){if(updateRoom(moveAttachedDoor(r,p,drag.start,drag.kind==='roomResize'?drag.dir:null)))syncRoomFields();return;}
+ if(drag.kind==='room'){next.x=round(Math.max(0,Math.min(100-r.w,r.x+p.x-drag.start.x)));next.y=round(Math.max(0,Math.min(100-r.d,r.y+p.y-drag.start.y)))}
+ else {const dx=p.x-drag.start.x,dy=p.y-drag.start.y,dir=drag.dir??'se';let l=r.x,t=r.y,right=r.x+r.w,bottom=r.y+r.d;
+if(drag.drawing){l=Math.max(0,Math.min(r.x,p.x));t=Math.max(0,Math.min(r.y,p.y));right=Math.min(100,Math.max(r.x+1,p.x));bottom=Math.min(100,Math.max(r.y+1,p.y));}
+else {if(dir.includes('w'))l=Math.max(0,Math.min(right-1,l+dx));if(dir.includes('e'))right=Math.min(100,Math.max(l+1,right+dx));if(dir.includes('n'))t=Math.max(0,Math.min(bottom-1,t+dy));if(dir.includes('s'))bottom=Math.min(100,Math.max(t+1,bottom+dy));}
+Object.assign(next,{x:round(l),y:round(t),w:round(right-l),d:round(bottom-t)});}
+ if(!e.altKey&&!drag.drawing)Object.assign(next,snapRect(next,drag.kind==='room'?null:drag.dir,currentRooms().filter(o=>o.id!==r.id&&o.type!=='door'),{x:0,y:0,w:100,d:100},.8));if(updateRoom(next)){const warning=$('roomError').textContent;syncRoomFields();$('roomError').textContent=warning;}
+}
+function finishInterior(save){
+ if(!interiorSession||save&&(!requireEditor()||!applyRoomInputs()))return;
+ const before=interiorSession,next=snapshot();interiorSession=null;interiorTarget=null;interiorSelection=null;interiorDirty=false;roomDrawing=false;drag=null;
+ restoreSnapshot(before);$('building').disabled=false;$('markers').checked=before.markerVisible;
+ if(save)return commit(next.cameras,'층별 실내 구조를 저장했습니다.',next.structure,next.interiors);else{render();toast('실내 편집을 취소했습니다.')}
+}
+$('editInterior').onclick=()=>{if(!requireEditor())return;
+ if(draft||layoutSession||interiorSession||siteSession)return;interiorSession={...snapshot(),markerVisible:$('markers').checked};mode=2;zoom=1;$('markers').checked=false;
+ $('roomBuilding').innerHTML=[...BLDGS,...CONNS].filter(b=>!b.deleted).map(b=>`<option value="${interiorPartId(b)}">${esc(interiorPartName(b))}</option>`).join('');
+ const opts=Object.entries(ROOM_TYPES).map(([k,t])=>`<option value="${k}">${t.name}</option>`).join('');$('roomType').innerHTML=opts;$('roomAddType').innerHTML=opts;
+ $('roomLegend').innerHTML=Object.values(ROOM_TYPES).map(t=>`<span><i style="background:${t.color}"></i>${t.name}</span>`).join('');
+ enterRoomFloor(interiorPartId([...BLDGS,...CONNS].find(b=>!b.deleted&&b.id===selectedBuilding())??BLDGS.find(b=>!b.deleted)),floor==='all'?1:floor);document.querySelector('.viewer').scrollIntoView({behavior:'smooth',block:'start'});
+};
+$('roomBuilding').onchange=()=>{const bid=$('roomBuilding').value;if(!applyRoomInputs()){$('roomBuilding').value=currentInteriorId();return}enterRoomFloor(bid,floor)};
+$('roomFloor').onchange=()=>{const f=$('roomFloor').value;if(!applyRoomInputs()){$('roomFloor').value=floor;return}enterRoomFloor(currentInteriorId(),f)};
+$('roomSelect').onchange=()=>{const id=$('roomSelect').value;if(!applyRoomInputs()){$('roomSelect').value=interiorSelection;return}interiorSelection=id;syncRoomFields();draw()};
+for(const id of ['roomName','roomType','roomx','roomy','roomw','roomd'])$(id).oninput=()=>{interiorDirty=true};
+$('roomApply').onclick=()=>{if(applyRoomInputs()){syncRoomFields();toast('실내 미리보기에 반영했습니다.')}};
+$('roomAdd').onclick=()=>{if(!applyRoomInputs())return;if(currentRooms().length>=100)return toast('한 층에 최대 100개 공간을 추가할 수 있습니다.');roomDrawing=$('roomAddType').value==='door'?'door':true;mode=2;render();$('hint').textContent=roomDrawing==='door'?'출입구를 부착할 건물 외곽선을 클릭하세요.':'건물 안에서 대각선으로 드래그해 새 공간을 그리세요.';};
+$('attachDoor').onclick=()=>{if(!interiorSession||!requireEditor()||!applyRoomInputs())return;if(currentRooms().length>=100)return toast('한 층에 최대 100개 공간을 추가할 수 있습니다.');roomDrawing='door';mode=2;render();$('hint').textContent='출입구를 부착할 건물 외곽선을 클릭하세요.';};
+for(const id of ['doorWall','doorSpan'])$(id).oninput=()=>{interiorDirty=true;if(applyRoomInputs())syncRoomFields();};
+$('roomMove').onclick=()=>{roomDrawing=false;render()};
+$('roomDelete').onclick=()=>{if(!interiorSelection)return;INTERIORS[roomKey(currentInteriorId(),+floor)]=currentRooms().filter(r=>r.id!==interiorSelection);interiorSelection=null;syncRoomFields();draw();toast('선택 공간을 미리보기에서 삭제했습니다. 전체 취소로 복원할 수 있습니다.')};
+$('roomReset').onclick=()=>{if(confirm('이 층의 공간을 안내도 기반 초기 배치로 되돌릴까요? 저장 전까지 실내 편집 취소로 되돌릴 수 있습니다.')){delete INTERIORS[roomKey(currentInteriorId(),+floor)];interiorSelection=null;syncRoomFields();draw()}};
+$('roomCancel').onclick=()=>finishInterior(false);$('roomSave').onclick=()=>finishInterior(true);
+
+function editBusy(){return !!(draft||layoutSession||interiorSession||siteSession||$('editor').open||$('siteDialog').open)}
+function requireEditor(){if(!authState.authenticated){toast('관리자 메뉴에서 로그인한 후 수정할 수 있습니다.');return false}if(!serverReady||saving||pendingSave){toast('서버 연결과 미저장 편집 상태를 먼저 확인하세요.');return false}return true}
+function syncAccessUI(){
+ const admin=authState.authenticated;document.body.classList.toggle('is-admin',admin);
+ $('accessBadge').textContent=admin?authState.username+' · 관리자':'일반 조회';
+ $('adminLoginArea').hidden=admin;$('adminTools').hidden=!admin;
+ $('adminTitle').textContent=admin?'관리자 메뉴':authState.canSetup?'최초 관리자 등록':'관리자 로그인';
+ $('adminSubmit').textContent=authState.canSetup?'관리자 계정 만들기':'로그인';
+ $('adminPassword').autocomplete=authState.canSetup?'new-password':'current-password';
+ $('adminSetupNote').textContent=authState.needsSetup?(authState.canSetup?'이 서버의 첫 관리자 계정을 등록하세요. 아이디는 영문·숫자·._- 3~40자, 비밀번호는 12자 이상입니다.':'관리자가 아직 없습니다. 서버 컴퓨터에서 localhost로 접속해 최초 계정을 등록하세요.'):'일반 사용자는 로그인 없이 조회할 수 있습니다.';
+ $('adminSubmit').disabled=!serverReady||authState.needsSetup&&!authState.canSetup;
+ for(const el of document.querySelectorAll('#cameraForm input,#cameraForm select,#cameraForm textarea'))el.disabled=!admin||saving||!!pendingSave;
+ for(const id of ['add','editLayout','editInterior','undo','import','migrateLegacy'])$(id).disabled=$(id).disabled||!admin||!serverReady||saving||!!pendingSave;
+ for(const id of ['recallNumber','recallBuilding','recallFloor','recallCamera'])$(id).disabled=!admin||!serverReady||saving||!!pendingSave||editBusy();
+ $('editSite').disabled=!admin||!serverReady||saving||!!pendingSave||editBusy();
+ $('add').disabled=!admin||!serverReady||saving||!!pendingSave;
+ $('import').disabled=!admin||!serverReady||saving||!!pendingSave||editBusy();
+ $('migrateLegacy').disabled=!admin||!serverReady||saving||!!pendingSave||editBusy();
+ $('saveState').textContent=saving?'서버에 저장 중…':pendingSave?'미저장 편집본 보존 중':serverReady?'서버 공동 저장 · 버전 '+serverRevision:'서버 연결 확인 필요';
+ $('connectionNotice').textContent=connectionMessage;
+ $('connectionNotice').hidden=!connectionMessage;
+ $('saveRecovery').hidden=!pendingSave;
+ $('retrySave').disabled=saving||!admin||!serverReady;
+ $('recoveryText').textContent=pendingSave?(pendingSave.error||'서버 저장이 완료되지 않았습니다.')+' 편집본을 백업하거나 다시 저장할 수 있습니다.':'';
+ $('view2').textContent='▦ 2D 평면도';
+}
+function validServerState(s){return s&&Number.isInteger(s.revision)&&valid(s.cameras)&&validStructure(s.structure)&&validInteriors(s.interiors)}
+function acceptServerState(s){if(!validServerState(s))throw new Error('서버 데이터 형식을 확인할 수 없습니다.');const firstLoad=serverRevision===0;restoreSnapshot(s);if(firstLoad&&!editBusy())fitDefaultView();serverRevision=s.revision;serverReady=true;connectionMessage='';render()}
+async function persist(next,revision){return window.CampusAPI.save(next,revision,authState.csrfToken)}
+async function sendPending(){
+ if(!pendingSave||saving)return false;
+ if(!authState.authenticated){toast('다시 로그인한 후 저장을 재시도하세요.');return false}
+ const attempt=pendingSave;saving=true;syncAccessUI();
+ try{
+  const saved=await persist(attempt.state,attempt.revision);
+  if(!validServerState(saved))throw new Error('저장 응답을 확인할 수 없습니다.');
+  if(attempt.undo)history.pop();else{history.push(attempt.before);if(history.length>20)history.shift()}
+  pendingSave=null;acceptServerState(saved);toast(attempt.message||'서버에 저장했습니다. 다른 사용자에게도 반영됩니다.');return true;
+ }catch(error){
+  attempt.error=error.message;
+  if(error.status===401){authState={...authState,authenticated:false,csrfToken:null};}
+  if(error.status===409){connectionMessage='다른 창에서 저장된 새 버전이 있습니다. 편집본을 백업한 뒤 최신 자료와 비교하세요.';}
+  else if(!error.status){serverReady=false;connectionMessage='서버에 연결할 수 없습니다. 현재 편집본은 이 화면에 보존되어 있습니다.';}
+  toast(error.message);return false;
+ }finally{saving=false;render()}
+}
+async function commit(next,message,nextStructure=structure(),nextInteriors=INTERIORS,options={}){
+ if(!requireEditor())return false;
+ if(!valid(next)||!validStructure(nextStructure)||!validInteriors(nextInteriors))throw new Error('잘못된 기록 형식');
+ pendingSave={state:clone({cameras:next,structure:nextStructure,interiors:nextInteriors}),before:snapshot(),revision:serverRevision,message,undo:!!options.undo};
+ return sendPending();
+}
+function downloadJSON(data,name){const a=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify({schema:'geoje-jungang-v2',...data},null,2)],{type:'application/json'}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+async function pollShared(force=false){
+ if(syncBusy||saving)return;syncBusy=true;const startedRevision=serverRevision,startedAuth=authState;
+ try{
+  const session=await window.CampusAPI.session();
+  const s=await window.CampusAPI.state(force?undefined:startedRevision);
+  if(saving||serverRevision!==startedRevision||authState!==startedAuth)return;
+  authState=session;serverReady=true;
+  if(s){
+   if(!validServerState(s))throw new Error('서버 데이터 형식이 올바르지 않습니다.');
+   if(editBusy()||pendingSave){if(s.revision!==serverRevision)connectionMessage='새 서버 버전이 있습니다. 현재 편집은 유지되며, 저장 시 버전 충돌을 확인합니다.';}
+   else {if(s.revision!==serverRevision)history=[];acceptServerState(s);}
+  }else if(!pendingSave){connectionMessage='';}
+ }catch{if(saving||serverRevision!==startedRevision||authState!==startedAuth)return;serverReady=false;connectionMessage=serverRevision?'서버 연결이 끊겼습니다. 마지막으로 받은 자료를 표시합니다.':'공동 저장 서버에 연결할 수 없습니다. 현재 화면은 초기 참고 자료입니다.';}
+ finally{syncBusy=false;render()}
+}
+async function loadServerBackups(){
+ try{const data=await window.CampusAPI.request('/api/backups');$('serverBackupList').innerHTML=data.backups.map(b=>`<option value="${b.revision}">버전 ${b.revision} · ${esc(new Date(b.updated_at).toLocaleString())} · ${esc(b.updated_by)}</option>`).join('')||'<option value="">저장 이력 없음</option>';}catch(e){$('adminError').textContent=e.message;}
+}
+$('adminMenu').onclick=async()=>{await pollShared();syncAccessUI();$('adminError').textContent='';$('adminDialog').showModal();if(authState.authenticated)loadServerBackups()};
+$('adminForm').onsubmit=async e=>{
+ e.preventDefault();$('adminSubmit').disabled=true;$('adminError').textContent='';
+ try{
+  authState=await window.CampusAPI.auth(authState.canSetup?'setup':'login',{username:$('adminUsername').value.trim(),password:$('adminPassword').value});
+  $('adminPassword').value='';await pollShared(true);render();loadServerBackups();toast('관리자로 로그인했습니다.');
+ }catch(e){$('adminError').textContent=e.message;}finally{syncAccessUI()}
+};
+$('adminLogout').onclick=async()=>{
+ if(editBusy()||pendingSave||saving){$('adminError').textContent='편집을 저장하거나 취소한 뒤 로그아웃하세요.';return}
+ try{await window.CampusAPI.auth('logout',{},authState.csrfToken);authState={authenticated:false};history=[];render();$('adminDialog').close();toast('로그아웃했습니다. 일반 조회 모드입니다.');}catch(e){$('adminError').textContent=e.message;}
+};
+$('passwordForm').onsubmit=async e=>{
+ e.preventDefault();$('passwordSubmit').disabled=true;
+ try{authState=await window.CampusAPI.auth('password',{currentPassword:$('currentPassword').value,newPassword:$('newPassword').value},authState.csrfToken);$('currentPassword').value='';$('newPassword').value='';$('adminError').textContent='비밀번호를 변경했습니다. 다른 로그인 세션은 종료되었습니다.';syncAccessUI();}catch(e){$('adminError').textContent=e.message;}finally{$('passwordSubmit').disabled=false;}
+};
+$('migrateLegacy').onclick=()=>{
+ if(!requireEditor())return;
+ try{const old=JSON.parse(localStorage.getItem(KEY)||'null');if(!old||old.schema!=='geoje-jungang-v2'||!valid(old.cameras)||(old.structure&&!validStructure(old.structure))||(old.interiors&&!validInteriors(old.interiors)))throw Error();
+ if(confirm('이 주소에서 사용하던 브라우저 저장 데이터를 서버의 공용 데이터로 가져올까요? 서버의 현재 자료는 저장 이력으로 보관됩니다.')){commit(old.cameras,'이전 브라우저 데이터를 서버로 가져왔습니다.',old.structure??structure(),old.interiors??INTERIORS);$('adminDialog').close();}
+ }catch{$('adminError').textContent='이 주소에 이전 브라우저 저장 데이터가 없습니다. 기존 화면에서 JSON을 백업한 뒤 「백업 데이터 불러오기」를 사용하세요.';}
+};
+$('downloadServerBackup').onclick=async()=>{const revision=$('serverBackupList').value;if(!revision)return;try{downloadJSON(await window.CampusAPI.request('/api/backups/'+revision),'서버백업_버전'+revision+'.json')}catch(e){$('adminError').textContent=e.message;}};
+$('retrySave').onclick=()=>sendPending();
+$('downloadPending').onclick=()=>{if(pendingSave)downloadJSON(pendingSave.state,'CCTV_미저장편집본.json')};
+$('discardPending').onclick=async()=>{if(!pendingSave||saving)return;if(!confirm('보존 중인 미저장 편집본을 버리고 서버의 최신 자료를 불러올까요? 필요한 경우 먼저 편집본을 백업하세요.'))return;
+ try{const s=await window.CampusAPI.state();if(!validServerState(s))throw Error('서버 데이터 오류');pendingSave=null;history=[];acceptServerState(s)}catch(e){toast(e.message)}
+};
+for(const form of ['layoutForm','roomForm'])$(form).onsubmit=e=>e.preventDefault();
+
+$('building').innerHTML='<option value="all">전체 캠퍼스</option>'+Object.entries(NAMES).filter(([v])=>(![...BLDGS,...CONNS].some(b=>b.id===v)||[...BLDGS,...CONNS].some(b=>b.id===v&&!b.deleted))).map(([v,t])=>`<option value="${v}">${t}</option>`).join('');$('cb').innerHTML=Object.entries(NAMES).filter(([v])=>(![...BLDGS,...CONNS].some(b=>b.id===v)||[...BLDGS,...CONNS].some(b=>b.id===v&&!b.deleted))).map(([v,t])=>`<option value="${v}">${t}</option>`).join('');$('cf').innerHTML='<option value="">층 미확인</option>'+[-1,0,1,2,3,4,5].map(f=>`<option value="${f}">${floorName(f)}</option>`).join('');render();if(storageError)toast('저장 데이터 형식을 읽지 못해 원본 목록을 표시합니다. 기존 저장값은 아직 덮어쓰지 않았습니다.');
+
+$('cameraMoveMode').onclick=()=>{if(draft){editKind='move';render()}};
+$('cameraAimMode').onclick=()=>{if(draft){editKind='aim';render()}};
+
+for(const [id,key,min,max] of [['aimAngle','angle',0,359.99],['aimFov','fov',10,170],['aimRange','range',1,25]])$(id).oninput=()=>{const n=Number($(id).value);if(!draft||$(id).value===''||!Number.isFinite(n)||n<min||n>max)return;draft[key]=n;if(key==='fov')$('aimFovValue').textContent=n+'°';if(key==='range')$('aimRangeValue').textContent=n;draw()};
+
+fitDefaultView();draw();syncRecallSelection();pollShared(true);setInterval(()=>pollShared(),3000);window.addEventListener('focus',()=>pollShared());
