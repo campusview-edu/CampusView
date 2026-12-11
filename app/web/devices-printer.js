@@ -112,7 +112,7 @@
     el('dvRows').innerHTML = list.length ? list.map(p => `<tr>
       <td><b>${h(p.name)}</b>${p.note ? `<br><span class="dv-muted">${h(p.note)}</span>` : ''}</td>
       <td>${h(p.model)}${p.driver ? `<br><span class="dv-muted">드라이버: ${h(p.driver)}</span>` : ''}</td>
-      <td>${h(where(p))}</td><td>${h(p.ip)}</td><td><span class="dv-pill">${h(p.status)}</span></td>
+      <td>${h(where(p))}</td><td>${p.ip ? h(p.ip) : '<span class="dv-muted" title="관리자만 볼 수 있습니다">비공개</span>'}</td><td><span class="dv-pill">${h(p.status)}</span></td>
       <td><a class="dv-connect" href="/api/devices/printers/${h(p.id)}/connect.cmd" download data-connect="${h(p.id)}">연결하기</a>
        ${typeof p.x === 'number' && window.CampusDeviceMap ? `<button data-locate="${h(p.id)}">지도</button>` : ''}
        ${admin() ? `<button data-edit="${h(p.id)}">수정</button>` : ''}</td></tr>`).join('')
@@ -180,7 +180,7 @@
     if (!el('dvTargets').value) {
       // 서버 PC의 대역 + 이미 등록된 프린터들의 대역(프린터는 다른 대역에 있는 경우가 많음)
       const nets = new Set((await api('/networks')).networks);
-      printers.forEach(p => nets.add(p.ip.split('.').slice(0, 3).join('.') + '.0/24'));
+      printers.filter(p => p.ip).forEach(p => nets.add(p.ip.split('.').slice(0, 3).join('.') + '.0/24'));
       el('dvTargets').value = [...nets].join(', ');
     }
   });

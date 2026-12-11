@@ -31,7 +31,7 @@ $('planApply').onclick=()=>{if(!requireEditor()||!planDraft||editBusy()||pending
 function applyBranding(brand){brand={...brand,name:brand.name||(window.CAMPUS_SCHOOL&&window.CAMPUS_SCHOOL.name)||'학교'};
  $('schoolBrandText').textContent=brand.name;$('schoolBrandText').hidden=!!brand.logo;
  $('schoolLogo').hidden=!brand.logo;if(brand.logo&&$('schoolLogo').getAttribute('src')!==brand.logo)$('schoolLogo').src=brand.logo;
- $('schoolLogo').alt=brand.name+' 교표 및 로고';$('sceneSchoolName').textContent=brand.name;document.title=brand.name+' CCTV 설치 현황';
+ $('schoolLogo').alt=brand.name+' 교표 및 로고';$('sceneSchoolName').textContent=brand.name;document.title=brand.name+' 현황판';
 }
 $('schoolLogo').onerror=()=>{$('schoolLogo').hidden=true;$('schoolBrandText').hidden=false};
 $('brandSave').onclick=()=>{if(!requireEditor())return;planAction(async()=>{const file=$('brandFile').files[0],data={name:$('brandName').value.trim(),removeLogo:$('brandTextOnly').checked};if(file&&!data.removeLogo){if(file.size>2*1024*1024)throw Error('로고는 2MB 이하 이미지를 선택하세요.');const url=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('이미지를 읽을 수 없습니다.'));r.readAsDataURL(file)});data.base64=url.split(',')[1];data.mime=file.type;}applyBranding(await planRequest('/branding',data));$('brandFile').value='';$('planStatus').textContent='학교 이름·로고를 저장했습니다.'})};

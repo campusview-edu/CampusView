@@ -3,12 +3,12 @@
 학교 건물을 3D·2D 구조도로 보여 주고, CCTV 설치 위치·방향·상태를 학교 내부망에서 함께 관리하는 오프라인 웹 현황판입니다.
 
 - 설치 없이 동작하는 내장 Python 서버(외부 라이브러리·인터넷 불필요)
-- 일반 사용자는 조회, 관리자는 로그인 후 편집
+- 일반 사용자는 조회, 관리자는 로그인 후 편집. 선택적으로 조회 비밀번호를 걸 수 있고, IP·시리얼은 관리자에게만 보임
 - 학교 이름·교표·학교안내도는 화면에서 등록(구조도 메뉴)
 - 자료는 설치 폴더의 `runtime\campus.sqlite3`에만 저장(외부 전송 없음)
 - 선택 기능: 도면 이미지로 AI 3D 구조도 초안 만들기(OpenAI API 키 필요, 기본 꺼짐)
 - 프린터 현황: 위치·모델 관리, 네트워크 자동 찾기(SNMP), [연결하기]로 PC에 프린터 추가
-- 정보화기기·보관: 종류·수량·상태·위치 기록, 엑셀 일괄 등록, 지도 표시(보관 장소는 📦)
+- 정보화기기·보관: 종류·수량·상태·위치·관리번호·도입일자·IP 기록, 변경 이력, 엑셀 일괄 등록, 학교 관리대장 형식으로 내보내기·올리기, 지도 표시(보관 장소는 📦)
 - 실 배치도: 실별 선생님 자리 설정, 지도 표시, 이름으로 자리 찾기
 
 ## 내려받기
@@ -32,7 +32,9 @@ app/
   server/devices.py    프린터·정보화기기·자리 API, 네트워크 찾기(SNMP/IPP), 연결 스크립트
   web/                 화면(HTML·JS·CSS), school-ui.js가 학교별 기본 문구를 적용
   web/devices-printer.js  프린터 메뉴·창(원본 화면 파일과 분리)
-  web/devices-map.js      지도 표시층, 정보화기기·보관, 실 배치도·자리 찾기
+  web/devices-map.js      지도 표시층, 정보화기기·보관, 관리대장 엑셀, 실 배치도·자리 찾기
+  web/access.js           조회 비밀번호 설정(관리자 메뉴)·조회 끝내기
+  web/lock.html, lock.js  조회 비밀번호 입력 화면
   tools/backup.py      SQLite 백업
   launchers/           00~03 실행 파일, INSTALL-KO.txt, MANUAL-KO.html(사용설명서)
 schools/
@@ -72,7 +74,7 @@ docs/                  GitHub Pages 다운로드 안내 페이지·사용설명�
 .\build\build.ps1 -Test
 
 # 학교 자료를 넣은 설치파일(로컬 전용)
-.\build\build.ps1 -School <학교폴더> -Version 1.2.0 -Test
+.\build\build.ps1 -School <학교폴더> -Version 1.2.1 -Test
 ```
 
 - 결과물은 `out\`에 생깁니다.
@@ -85,8 +87,8 @@ docs/                  GitHub Pages 다운로드 안내 페이지·사용설명�
 2. 태그를 올립니다.
 
 ```powershell
-git tag v1.2.0
-git push origin v1.2.0
+git tag v1.2.1
+git push origin v1.2.1
 ```
 
 GitHub Actions가 Windows에서 빌드·시험한 뒤 Releases에 `setup.exe`와 ZIP을 올립니다. 다운로드 안내 페이지는 자동으로 최신 파일을 가리킵니다.

@@ -37,6 +37,10 @@ def initialize(db):
     for table in ('printers', 'assets'):
         db.execute(f'''CREATE TABLE IF NOT EXISTS {table}(
             id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL)''')
+    db.execute('''CREATE TABLE IF NOT EXISTS asset_history(
+        seq INTEGER PRIMARY KEY AUTOINCREMENT, asset_id TEXT NOT NULL, at TEXT NOT NULL, by TEXT NOT NULL,
+        action TEXT NOT NULL, changes TEXT NOT NULL)''')
+    db.execute('CREATE INDEX IF NOT EXISTS asset_history_asset ON asset_history(asset_id, seq)')
     db.execute('''CREATE TABLE IF NOT EXISTS seats(
         room TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL)''')
 
@@ -110,7 +114,12 @@ def rows(db, table='printers'):
 # ------------------------------------------------- other IT devices / storage
 ASSET_KINDS = ('데스크톱', '노트북', '태블릿·단말기', '모니터', '전자칠판·TV', '프로젝터', '네트워크 장비', '충전 보관함', '기타')
 ASSET_FIELDS = {'name': 60, 'kind': 20, 'model': 120, 'serial': 300, 'owner': 60, 'b': 20, 'room': 60,
-                'roomId': 100, 'note': 300, 'status': 20}
+                'roomId': 100, 'note': 300, 'status': 20, 'mgmtNo': 60, 'acquired': 10, 'ip': 45, 'spec': 120, 'category': 20}
+ASSET_KEYS = (*ASSET_FIELDS, 'qty', 'f', 'x', 'y')
+# Fields only an administrator receives (network/inventory details).
+PRIVATE = {'printers': ('ip', 'mac', 'serial', 'driverInf'), 'assets': ('ip', 'serial')}
+HISTORY_FIELDS = ('kind', 'name', 'qty', 'status', 'owner', 'mgmtNo', 'acquired', 'model', 'spec', 'serial', 'ip',
+                  'b', 'f', 'room', 'category', 'note')
 _CTRL_TEXT = re.compile(r'[\x00-\x1f\x7f]')
 
 
@@ -128,6 +137,16 @@ def clean_asset(data):
     if out['kind'] not in ASSET_KINDS:
         raise ValueError('기기 종류를 선택하세요.')
     out['name'] = out['name'] or out['kind']
+    if out['acquired'] and not re.fullmatch(r'\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?', out['acquired']):
+        raise ValueError('도입일자는 2023-03-08 또는 2023 형식으로 입력하세요.')
+    if out['ip']:
+        try:
+            ip = ipaddress.ip_address(out['ip'])
+        except ValueError:
+            raise ValueError(f'IP 주소 \'{out["ip"]}\'이(가) 올바르지 않습니다.') from None
+        if ip.version != 4:
+            raise ValueError('IPv4 주소만 적을 수 있습니다.')
+        out['ip'] = str(ip)
     if out['status'] and out['status'] not in STATUSES:
         raise ValueError('상태 값이 올바르지 않습니다.')
     out['status'] = out['status'] or '사용'
@@ -160,6 +179,34 @@ def clean_seats(seats):
                     'x': _num(s.get('x'), 0, 100, '자리 X'), 'y': _num(s.get('y'), 0, 100, '자리 Y'),
                     'w': _num(s.get('w'), 1, 100, '자리 폭'), 'd': _num(s.get('d'), 1, 100, '자리 깊이')})
     return out
+
+
+def _blank(v):
+    return v is None or v == ''
+
+
+def log_change(db, aid, user, action, old, new):
+    """Append one history entry: {field: [before, after]} for the fields that changed."""
+    old, new = old or {}, new or {}
+    changes = {k: [old.get(k), new.get(k)] for k in HISTORY_FIELDS
+               if not (_blank(old.get(k)) and _blank(new.get(k))) and old.get(k) != new.get(k)}
+    if old and new and (old.get('x'), old.get('y')) != (new.get('x'), new.get('y')):
+        changes['map'] = ['', '지도 위치 변경' if new.get('x') is not None else '지도 위치 지움']
+    if action == '수정' and not changes:
+        return
+    db.execute('INSERT INTO asset_history(asset_id, at, by, action, changes) VALUES(?,?,?,?,?)',
+               (aid, now(), user, action, json.dumps(changes, ensure_ascii=False)))
+
+
+def asset_history(db, aid):
+    return [{'at': r['at'], 'by': r['by'], 'action': r['action'], 'changes': json.loads(r['changes'])}
+            for r in db.execute('SELECT * FROM asset_history WHERE asset_id=? ORDER BY seq DESC LIMIT 200', (aid,))]
+
+
+def public(items, table, admin):
+    if admin:
+        return items
+    return [{k: v for k, v in item.items() if k not in PRIVATE[table]} for item in items]
 
 
 def seat_rooms(db):
@@ -630,10 +677,16 @@ def send_file(handler, body, filename, mime='application/octet-stream'):
 
 # -------------------------------------------------------------- routes
 def get(handler, db, path):
+    admin = bool(handler.session(db))
     if path == '/api/devices/printers':
-        return handler.reply(200, {'printers': rows(db), 'statuses': STATUSES})
+        return handler.reply(200, {'printers': public(rows(db), 'printers', admin), 'statuses': STATUSES})
     if path == '/api/devices/assets':
-        return handler.reply(200, {'assets': rows(db, 'assets'), 'kinds': ASSET_KINDS, 'statuses': STATUSES})
+        return handler.reply(200, {'assets': public(rows(db, 'assets'), 'assets', admin), 'kinds': ASSET_KINDS, 'statuses': STATUSES})
+    m = re.fullmatch(r'/api/devices/assets/([0-9a-f]{16})/history', path)
+    if m:
+        if not handler.require_admin(db):
+            return
+        return handler.reply(200, {'history': asset_history(db, m[1])})
     if path == '/api/devices/seats':
         return handler.reply(200, {'rooms': seat_rooms(db)})
     if path == '/api/devices/collect.cmd':
@@ -677,7 +730,10 @@ def mutate(handler, db, path, data, session):
                 return handler.fail(404, '수정할 기기가 없습니다.')
             if db.execute('SELECT COUNT(*) FROM assets').fetchone()[0] >= 5000 and aid is None:
                 return handler.fail(400, '기기 기록은 5000개까지 저장할 수 있습니다.')
-            aid = save(db, user, clean_asset(data), aid, 'assets')
+            old = next((r for r in rows(db, 'assets') if r['id'] == aid), None) if aid else None
+            item = clean_asset(data)
+            aid = save(db, user, item, aid, 'assets')
+            log_change(db, aid, user, '수정' if old else '등록', old, item)
             db.commit()
             return handler.reply(200, {'id': aid, 'assets': rows(db, 'assets')})
         if path == '/api/devices/assets/import':
@@ -685,6 +741,10 @@ def mutate(handler, db, path, data, session):
             if not isinstance(items, list) or not 0 < len(items) <= XLSX_MAX_ROWS:
                 return handler.fail(400, '가져올 기기 목록이 비어 있거나 너무 많습니다.')
             known = {r['id']: r for r in rows(db, 'assets')}
+            by_mgmt = {}
+            for r in known.values():
+                if r.get('mgmtNo'):
+                    by_mgmt.setdefault(r['mgmtNo'], []).append(r)
             if len(known) + sum(1 for r in items if not (isinstance(r, dict) and r.get('id') in known)) > 5000:
                 return handler.fail(400, '기기 기록은 5000개까지 저장할 수 있습니다.')
             added = updated = 0
@@ -694,24 +754,39 @@ def mutate(handler, db, path, data, session):
                     skipped.append('?: 형식 오류')
                     continue
                 old = known.get(raw.get('id'))
+                same = by_mgmt.get(raw.get('mgmtNo')) if not old and isinstance(raw.get('mgmtNo'), str) else None
+                if same and len(same) == 1:  # ledger rows are matched by their 관리번호
+                    old = same[0]
                 try:
                     if old:  # spreadsheet wins; blank cells keep the current value
-                        given = {k: v for k, v in raw.items() if v not in ('', None) and k in (*ASSET_FIELDS, 'qty', 'f', 'x', 'y')}
-                        merged = {**{k: v for k, v in old.items() if k in (*ASSET_FIELDS, 'qty', 'f', 'x', 'y')}, **given}
+                        given = {k: v for k, v in raw.items() if v not in ('', None) and k in ASSET_KEYS}
+                        merged = {**{k: v for k, v in old.items() if k in ASSET_KEYS}, **given}
                         moved = any(k in given and given[k] != old.get(k) for k in ('b', 'f', 'room'))
                         if moved and 'x' not in given:  # the old map point belongs to the old place
                             merged.update(x=None, y=None, roomId='')
-                        save(db, user, clean_asset(merged), old['id'], 'assets')
+                        item = clean_asset(merged)
+                        save(db, user, item, old['id'], 'assets')
+                        log_change(db, old['id'], user, '수정', old, item)
+                        known[old['id']] = {**item, 'id': old['id']}
                         updated += 1
                     else:
-                        save(db, user, clean_asset({k: v for k, v in raw.items() if k != 'id'}), None, 'assets')
+                        item = clean_asset({k: v for k, v in raw.items() if k != 'id'})
+                        aid = save(db, user, item, None, 'assets')
+                        log_change(db, aid, user, '등록', None, item)
+                        known[aid] = {**item, 'id': aid}
+                        if item.get('mgmtNo'):
+                            by_mgmt.setdefault(item['mgmtNo'], []).append(known[aid])
                         added += 1
                 except ValueError as e:
                     skipped.append(f'{raw.get("name") or raw.get("kind") or "?"}: {e}')
             db.commit()
             return handler.reply(200, {'added': added, 'updated': updated, 'skipped': skipped[:20], 'assets': rows(db, 'assets')})
         if path == '/api/devices/assets/delete':
-            db.execute('DELETE FROM assets WHERE id=?', (str(data.get('id', '')),))
+            aid = str(data.get('id', ''))
+            old = next((r for r in rows(db, 'assets') if r['id'] == aid), None)
+            if old:
+                log_change(db, aid, user, '삭제', old, None)
+            db.execute('DELETE FROM assets WHERE id=?', (aid,))
             db.commit()
             return handler.reply(200, {'assets': rows(db, 'assets')})
         if path == '/api/devices/seats':

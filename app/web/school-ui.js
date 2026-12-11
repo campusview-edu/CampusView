@@ -4,7 +4,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const s = window.CAMPUS_SCHOOL || {};
   const name = s.name || '학교';
   const set = (id, value) => { const el = document.getElementById(id); if (el && value) el.textContent = value; };
-  document.title = name + ' CCTV 설치 현황';
+  document.title = name + ' 현황판';
   const logo = document.querySelector('.school-logo');
   if (logo) logo.alt = name + ' 로고';
   const scene = document.getElementById('scene');

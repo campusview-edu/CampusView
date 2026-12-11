@@ -34,6 +34,9 @@ MAX_BODY = 48 * 1024 * 1024
 SESSION_SECONDS = 8 * 3600
 HASH_ROUNDS = 600_000
 COOKIE = 'campus_session'
+VIEW_COOKIE = 'campus_view'   # shared viewing password session (read-only, never admin)
+OPEN_PATHS = {'/api/session', '/api/plans/branding', '/api/plans/logo'}
+LOCKED_FILES = {'/data.js', '/school-plan.png'}
 BIDS = ['D', 'B', 'C', 'hall', 'A']
 CIDS = ['BD', 'BC', 'BC', 'BH', 'BH', 'BH', 'HA']
 NAMES = set(BIDS + CIDS + ['outside', 'unknown'])
@@ -193,6 +196,8 @@ class Store:
                 CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, username TEXT NOT NULL, csrf TEXT NOT NULL, expires REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL, payload TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS history(revision INTEGER PRIMARY KEY, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL, payload TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS viewer_sessions(token_hash TEXT PRIMARY KEY, expires REAL NOT NULL);
             ''')
             plans.initialize(db)
             devices.initialize(db)
@@ -309,6 +314,33 @@ class Handler(BaseHTTPRequestHandler):
             token = ''
         return db.execute('SELECT * FROM sessions WHERE token_hash=? AND expires>?', (hashlib.sha256(token.encode()).hexdigest(), time.time())).fetchone()
 
+    def view_lock(self, db):
+        row = db.execute("SELECT value FROM settings WHERE key='viewLock'").fetchone()
+        lock = json.loads(row['value']) if row else None
+        return lock if lock and lock.get('enabled') else None
+
+    def viewer(self, db):
+        try:
+            cookie = SimpleCookie(self.headers.get('Cookie', ''))
+            token = cookie[VIEW_COOKIE].value if VIEW_COOKIE in cookie else ''
+        except Exception:
+            token = ''
+        return bool(token) and db.execute('SELECT 1 FROM viewer_sessions WHERE token_hash=? AND expires>?',
+                                          (hashlib.sha256(token.encode()).hexdigest(), time.time())).fetchone() is not None
+
+    def can_view(self, db):
+        return not self.view_lock(db) or bool(self.session(db)) or self.viewer(db)
+
+    def view_cookie(self, token, age=SESSION_SECONDS):
+        return f'{VIEW_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}' + ('; Secure' if self.server.tls else '')
+
+    def send_static(self, name):
+        file = ROOT / 'dist' / name
+        body = file.read_bytes()
+        self.send_response(200); self.headers_common()
+        self.send_header('Content-Type', (mimetypes.guess_type(file.name)[0] or 'application/octet-stream') + ('; charset=utf-8' if file.suffix in ('.html', '.js', '.css') else ''))
+        self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+
     def require_admin(self, db, mutation=False):
         session = self.session(db)
         if not session:
@@ -325,6 +357,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path.startswith('/api/'):
             with self.store.connect() as db:
+                if path not in OPEN_PATHS and not self.can_view(db):
+                    return self.fail(401, '조회 비밀번호를 입력해야 볼 수 있습니다.')
                 if path.startswith('/api/plans'):
                     return plans.get(self, db, path)
                 if path.startswith('/api/devices/'):
@@ -332,7 +366,8 @@ class Handler(BaseHTTPRequestHandler):
                 if path == '/api/session':
                     session = self.session(db)
                     needs_setup = db.execute('SELECT COUNT(*) FROM admins').fetchone()[0] == 0
-                    return self.reply(200, {'authenticated': bool(session), 'username': session['username'] if session else None, 'csrfToken': session['csrf'] if session else None, 'needsSetup': needs_setup, 'canSetup': needs_setup and self.local_setup()})
+                    return self.reply(200, {'authenticated': bool(session), 'username': session['username'] if session else None, 'csrfToken': session['csrf'] if session else None, 'needsSetup': needs_setup, 'canSetup': needs_setup and self.local_setup(),
+                                            'viewLocked': bool(self.view_lock(db)), 'viewer': not session and self.viewer(db)})
                 if path == '/api/state':
                     row = db.execute('SELECT * FROM state WHERE id=1').fetchone()
                     if parse_qs(urlsplit(self.path).query).get('since') == [str(row['revision'])]:
@@ -346,14 +381,17 @@ class Handler(BaseHTTPRequestHandler):
                     row = db.execute('SELECT * FROM history WHERE revision=?', (int(path.rsplit('/', 1)[1]),)).fetchone()
                     return self.reply(200, json.loads(row['payload'])) if row else self.fail(404, '백업이 없습니다.')
             return self.fail(404, '요청한 기능이 없습니다.')
-        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
+        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
         if path not in allowed:
             return self.fail(404, '파일이 없습니다.')
-        file = ROOT / 'dist' / allowed[path]
-        body = file.read_bytes()
-        self.send_response(200); self.headers_common()
-        self.send_header('Content-Type', (mimetypes.guess_type(file.name)[0] or 'application/octet-stream') + ('; charset=utf-8' if file.suffix in ('.html', '.js', '.css') else ''))
-        self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+        if path in ('/', '/index.html') or path in LOCKED_FILES:
+            with self.store.connect() as db:
+                allowed_view = self.can_view(db)
+            if not allowed_view:
+                if path in LOCKED_FILES:
+                    return self.fail(401, '조회 비밀번호를 입력해야 볼 수 있습니다.')
+                return self.send_static('lock.html')
+        return self.send_static(allowed[path])
 
     def do_POST(self):
         self.mutate()
@@ -394,10 +432,52 @@ class Handler(BaseHTTPRequestHandler):
                 token, csrf = self.store.issue_session(db, username)
                 db.commit()
             return self.reply(200, {'authenticated': True, 'username': username, 'csrfToken': csrf, 'needsSetup': False, 'canSetup': False}, self.session_cookie(token))
+        if path == '/api/view-login' and self.command == 'POST':
+            if not self.store.allowed_attempt(self.client_address[0]):
+                return self.fail(429, '시도가 많습니다. 15분 뒤 다시 시도하세요.')
+            password = data.get('password')
+            with self.store.connect() as db:
+                lock = self.view_lock(db)
+                if not lock:
+                    return self.reply(200, {'ok': True})
+                if not isinstance(password, str) or len(password) > 128 or not hmac.compare_digest(password_hash(password, lock['salt']), lock['hash']):
+                    return self.fail(401, '조회 비밀번호가 일치하지 않습니다.')
+                token = secrets.token_urlsafe(32)
+                db.execute('DELETE FROM viewer_sessions WHERE expires <= ?', (time.time(),))
+                db.execute('INSERT INTO viewer_sessions VALUES(?,?)', (hashlib.sha256(token.encode()).hexdigest(), time.time() + SESSION_SECONDS))
+                db.commit()
+            return self.reply(200, {'ok': True}, self.view_cookie(token))
+        if path == '/api/view-logout' and self.command == 'POST':
+            try:
+                token = SimpleCookie(self.headers.get('Cookie', ''))[VIEW_COOKIE].value
+            except Exception:
+                token = ''
+            with self.store.connect() as db:
+                db.execute('DELETE FROM viewer_sessions WHERE token_hash=?', (hashlib.sha256(token.encode()).hexdigest(),)); db.commit()
+            return self.reply(200, {'ok': True}, self.view_cookie('', 0))
         with self.store.connect() as db:
             session = self.require_admin(db, mutation=True)
             if not session:
                 return
+            if path == '/api/view-lock' and self.command == 'POST':
+                enabled, password = data.get('enabled'), data.get('password')
+                if not isinstance(enabled, bool) or password is not None and not isinstance(password, str):
+                    return self.fail(400, '설정 형식이 올바르지 않습니다.')
+                row = db.execute("SELECT value FROM settings WHERE key='viewLock'").fetchone()
+                lock = json.loads(row['value']) if row else {}
+                if password:
+                    if not 8 <= len(password) <= 128:
+                        return self.fail(400, '조회 비밀번호는 8~128자로 정하세요.')
+                    salt = secrets.token_hex(16)
+                    lock = {'salt': salt, 'hash': password_hash(password, salt)}
+                if enabled and not lock.get('hash'):
+                    return self.fail(400, '조회 비밀번호를 먼저 입력하세요.')
+                lock['enabled'] = enabled
+                db.execute("INSERT OR REPLACE INTO settings VALUES('viewLock',?)", (json.dumps(lock),))
+                if password or not enabled:
+                    db.execute('DELETE FROM viewer_sessions')  # new password: everyone signs in again
+                db.commit()
+                return self.reply(200, {'viewLocked': enabled})
             if path.startswith('/api/plans'):
                 return plans.mutate(self, db, path, data, validate_state)
             if path.startswith('/api/devices/'):
