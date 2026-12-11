@@ -29,6 +29,9 @@ _plan_spec.loader.exec_module(plans)
 _device_spec = importlib.util.spec_from_file_location('campus_devices', ROOT / 'server/devices.py')
 devices = importlib.util.module_from_spec(_device_spec)
 _device_spec.loader.exec_module(devices)
+_update_spec = importlib.util.spec_from_file_location('campus_updates', ROOT / 'server/updates.py')
+updates = importlib.util.module_from_spec(_update_spec)
+_update_spec.loader.exec_module(updates)
 SCHEMA = 'geoje-jungang-v2'
 MAX_BODY = 48 * 1024 * 1024
 SESSION_SECONDS = 8 * 3600
@@ -363,6 +366,11 @@ class Handler(BaseHTTPRequestHandler):
                     return plans.get(self, db, path)
                 if path.startswith('/api/devices/'):
                     return devices.get(self, db, path)
+                if path == '/api/update':
+                    if not self.require_admin(db):
+                        return
+                    force = parse_qs(urlsplit(self.path).query).get('force') == ['1']
+                    return self.reply(200, updates.status(self.store, ROOT, force))
                 if path == '/api/session':
                     session = self.session(db)
                     needs_setup = db.execute('SELECT COUNT(*) FROM admins').fetchone()[0] == 0
@@ -459,6 +467,11 @@ class Handler(BaseHTTPRequestHandler):
             session = self.require_admin(db, mutation=True)
             if not session:
                 return
+            if path == '/api/update-settings' and self.command == 'POST':
+                if not isinstance(data.get('enabled'), bool):
+                    return self.fail(400, '설정 형식이 올바르지 않습니다.')
+                updates.set_enabled(self.store, data['enabled'])
+                return self.reply(200, {'enabled': data['enabled']})
             if path == '/api/view-lock' and self.command == 'POST':
                 enabled, password = data.get('enabled'), data.get('password')
                 if not isinstance(enabled, bool) or password is not None and not isinstance(password, str):
