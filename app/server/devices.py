@@ -22,7 +22,7 @@ SNMP_TIMEOUT = 0.8
 
 FIELDS = {  # name: max length
     'name': 60, 'model': 120, 'maker': 60, 'ip': 45, 'mac': 17, 'serial': 60,
-    'b': 20, 'room': 60, 'driver': 120, 'driverInf': 260, 'note': 300, 'status': 20,
+    'b': 20, 'room': 60, 'roomId': 100, 'driver': 120, 'driverInf': 260, 'note': 300, 'status': 20,
 }
 STATUSES = ('사용', '점검 필요', '고장', '보관', '폐기 예정')
 SAFE_NAME = re.compile(r'[^0-9A-Za-z가-힣ㄱ-ㅎㅏ-ㅣ _\-.()\[\]#+]')
@@ -34,8 +34,35 @@ def now():
 
 
 def initialize(db):
-    db.execute('''CREATE TABLE IF NOT EXISTS printers(
-        id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL)''')
+    for table in ('printers', 'assets'):
+        db.execute(f'''CREATE TABLE IF NOT EXISTS {table}(
+            id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL)''')
+    db.execute('''CREATE TABLE IF NOT EXISTS seats(
+        room TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL)''')
+
+
+def _num(v, lo, hi, what):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or not lo <= v <= hi:
+        raise ValueError(f'{what} 값이 올바르지 않습니다.')
+    return round(float(v), 2)
+
+
+def clean_place(data, out):
+    """Floor and optional map point (site coordinates, same space as the CCTV markers)."""
+    f = data.get('f')
+    if f in ('', None):
+        out['f'] = None
+    elif isinstance(f, int) and not isinstance(f, bool) and -1 <= f <= 5:
+        out['f'] = f
+    else:
+        raise ValueError('층 값이 올바르지 않습니다.')
+    x, y = data.get('x'), data.get('y')
+    if x is None and y is None:
+        out['x'] = out['y'] = None
+    else:
+        out['x'], out['y'] = _num(x, -200, 400, '지도 X'), _num(y, -200, 400, '지도 Y')
+        if out['f'] is None:
+            raise ValueError('지도 위치를 저장하려면 층도 필요합니다.')
 
 
 # ---------------------------------------------------------------- validation
@@ -70,20 +97,73 @@ def clean(data):
     if out['status'] and out['status'] not in STATUSES:
         raise ValueError('상태 값이 올바르지 않습니다.')
     out['status'] = out['status'] or '사용'
-    f = data.get('f')
-    if f in ('', None):
-        out['f'] = None
-    elif isinstance(f, int) and not isinstance(f, bool) and -1 <= f <= 5:
-        out['f'] = f
-    else:
-        raise ValueError('층 값이 올바르지 않습니다.')
+    clean_place(data, out)
     out['ipp'] = data.get('ipp') is True
     return out
 
 
-def rows(db):
+def rows(db, table='printers'):
     return [{**json.loads(r['payload']), 'id': r['id'], 'updatedAt': r['updated_at'], 'updatedBy': r['updated_by']}
-            for r in db.execute('SELECT * FROM printers')]
+            for r in db.execute(f'SELECT * FROM {table}')]
+
+
+# ------------------------------------------------- other IT devices / storage
+ASSET_KINDS = ('데스크톱', '노트북', '태블릿·단말기', '모니터', '전자칠판·TV', '프로젝터', '네트워크 장비', '충전 보관함', '기타')
+ASSET_FIELDS = {'name': 60, 'kind': 20, 'model': 120, 'serial': 300, 'owner': 60, 'b': 20, 'room': 60,
+                'roomId': 100, 'note': 300, 'status': 20}
+_CTRL_TEXT = re.compile(r'[\x00-\x1f\x7f]')
+
+
+def clean_asset(data):
+    if not isinstance(data, dict):
+        raise ValueError('기기 정보 형식이 올바르지 않습니다.')
+    out = {}
+    for key, limit in ASSET_FIELDS.items():
+        v = data.get(key, '')
+        if v is None:
+            v = ''
+        if not isinstance(v, str) or len(v) > limit:
+            raise ValueError(f'{key} 값이 너무 길거나 올바르지 않습니다.')
+        out[key] = _CTRL_TEXT.sub(' ', v).strip()
+    if out['kind'] not in ASSET_KINDS:
+        raise ValueError('기기 종류를 선택하세요.')
+    out['name'] = out['name'] or out['kind']
+    if out['status'] and out['status'] not in STATUSES:
+        raise ValueError('상태 값이 올바르지 않습니다.')
+    out['status'] = out['status'] or '사용'
+    qty = data.get('qty', 1)
+    if isinstance(qty, bool) or not isinstance(qty, int) or not 1 <= qty <= 9999:
+        raise ValueError('수량은 1~9999 사이의 정수로 입력하세요.')
+    out['qty'] = qty
+    clean_place(data, out)
+    return out
+
+
+SEAT_ROOM = re.compile(r'[A-Za-z0-9_\-]{1,40}\|-?[0-5]\|[^|\x00-\x1f]{1,100}')
+SEAT_LIMIT = 200
+
+
+def clean_seats(seats):
+    if not isinstance(seats, list) or len(seats) > SEAT_LIMIT:
+        raise ValueError(f'자리는 한 실에 {SEAT_LIMIT}개까지 둘 수 있습니다.')
+    out, ids = [], set()
+    for s in seats:
+        if not isinstance(s, dict):
+            raise ValueError('자리 정보 형식이 올바르지 않습니다.')
+        sid, name, note = s.get('id'), s.get('name', ''), s.get('note', '')
+        if not isinstance(sid, str) or not re.fullmatch(r'[0-9a-z]{1,24}', sid) or sid in ids:
+            raise ValueError('자리 번호가 올바르지 않습니다.')
+        if not isinstance(name, str) or len(name) > 40 or not isinstance(note, str) or len(note) > 80:
+            raise ValueError('자리 이름은 40자, 메모는 80자까지 입력할 수 있습니다.')
+        ids.add(sid)
+        out.append({'id': sid, 'name': _CTRL_TEXT.sub(' ', name).strip(), 'note': _CTRL_TEXT.sub(' ', note).strip(),
+                    'x': _num(s.get('x'), 0, 100, '자리 X'), 'y': _num(s.get('y'), 0, 100, '자리 Y'),
+                    'w': _num(s.get('w'), 1, 100, '자리 폭'), 'd': _num(s.get('d'), 1, 100, '자리 깊이')})
+    return out
+
+
+def seat_rooms(db):
+    return {r['room']: json.loads(r['payload']) for r in db.execute('SELECT * FROM seats')}
 
 
 def find(db, pid):
@@ -552,6 +632,10 @@ def send_file(handler, body, filename, mime='application/octet-stream'):
 def get(handler, db, path):
     if path == '/api/devices/printers':
         return handler.reply(200, {'printers': rows(db), 'statuses': STATUSES})
+    if path == '/api/devices/assets':
+        return handler.reply(200, {'assets': rows(db, 'assets'), 'kinds': ASSET_KINDS, 'statuses': STATUSES})
+    if path == '/api/devices/seats':
+        return handler.reply(200, {'rooms': seat_rooms(db)})
     if path == '/api/devices/collect.cmd':
         return send_file(handler, collect_script(), '프린터정보수집.cmd')
     m = re.fullmatch(r'/api/devices/printers/([0-9a-f]{16})/connect\.cmd', path)
@@ -567,9 +651,9 @@ def get(handler, db, path):
     return handler.fail(404, '요청한 기능이 없습니다.')
 
 
-def save(db, user, item, pid=None):
+def save(db, user, item, pid=None, table='printers'):
     pid = pid or secrets.token_hex(8)
-    db.execute('INSERT OR REPLACE INTO printers VALUES(?,?,?,?)', (pid, json.dumps(item, ensure_ascii=False), now(), user))
+    db.execute(f'INSERT OR REPLACE INTO {table} VALUES(?,?,?,?)', (pid, json.dumps(item, ensure_ascii=False), now(), user))
     return pid
 
 
@@ -586,6 +670,64 @@ def mutate(handler, db, path, data, session):
             pid = save(db, user, item, pid)
             db.commit()
             return handler.reply(200, {'id': pid, 'printers': rows(db)})
+        if path == '/api/devices/assets':
+            aid = data.get('id')
+            if aid is not None and (not isinstance(aid, str) or not re.fullmatch(r'[0-9a-f]{16}', aid)
+                                    or not db.execute('SELECT 1 FROM assets WHERE id=?', (aid,)).fetchone()):
+                return handler.fail(404, '수정할 기기가 없습니다.')
+            if db.execute('SELECT COUNT(*) FROM assets').fetchone()[0] >= 5000 and aid is None:
+                return handler.fail(400, '기기 기록은 5000개까지 저장할 수 있습니다.')
+            aid = save(db, user, clean_asset(data), aid, 'assets')
+            db.commit()
+            return handler.reply(200, {'id': aid, 'assets': rows(db, 'assets')})
+        if path == '/api/devices/assets/import':
+            items = data.get('items')
+            if not isinstance(items, list) or not 0 < len(items) <= XLSX_MAX_ROWS:
+                return handler.fail(400, '가져올 기기 목록이 비어 있거나 너무 많습니다.')
+            known = {r['id']: r for r in rows(db, 'assets')}
+            if len(known) + sum(1 for r in items if not (isinstance(r, dict) and r.get('id') in known)) > 5000:
+                return handler.fail(400, '기기 기록은 5000개까지 저장할 수 있습니다.')
+            added = updated = 0
+            skipped = []
+            for raw in items:
+                if not isinstance(raw, dict):
+                    skipped.append('?: 형식 오류')
+                    continue
+                old = known.get(raw.get('id'))
+                try:
+                    if old:  # spreadsheet wins; blank cells keep the current value
+                        given = {k: v for k, v in raw.items() if v not in ('', None) and k in (*ASSET_FIELDS, 'qty', 'f', 'x', 'y')}
+                        merged = {**{k: v for k, v in old.items() if k in (*ASSET_FIELDS, 'qty', 'f', 'x', 'y')}, **given}
+                        moved = any(k in given and given[k] != old.get(k) for k in ('b', 'f', 'room'))
+                        if moved and 'x' not in given:  # the old map point belongs to the old place
+                            merged.update(x=None, y=None, roomId='')
+                        save(db, user, clean_asset(merged), old['id'], 'assets')
+                        updated += 1
+                    else:
+                        save(db, user, clean_asset({k: v for k, v in raw.items() if k != 'id'}), None, 'assets')
+                        added += 1
+                except ValueError as e:
+                    skipped.append(f'{raw.get("name") or raw.get("kind") or "?"}: {e}')
+            db.commit()
+            return handler.reply(200, {'added': added, 'updated': updated, 'skipped': skipped[:20], 'assets': rows(db, 'assets')})
+        if path == '/api/devices/assets/delete':
+            db.execute('DELETE FROM assets WHERE id=?', (str(data.get('id', '')),))
+            db.commit()
+            return handler.reply(200, {'assets': rows(db, 'assets')})
+        if path == '/api/devices/seats':
+            room = data.get('room')
+            if not isinstance(room, str) or not SEAT_ROOM.fullmatch(room):
+                return handler.fail(400, '실 정보가 올바르지 않습니다.')
+            seats = clean_seats(data.get('seats'))
+            if seats:
+                if db.execute('SELECT COUNT(*) FROM seats WHERE room<>?', (room,)).fetchone()[0] >= 1000:
+                    return handler.fail(400, '자리 배치는 1000개 실까지 저장할 수 있습니다.')
+                db.execute('INSERT OR REPLACE INTO seats VALUES(?,?,?,?)',
+                           (room, json.dumps(seats, ensure_ascii=False), now(), user))
+            else:
+                db.execute('DELETE FROM seats WHERE room=?', (room,))
+            db.commit()
+            return handler.reply(200, {'rooms': seat_rooms(db)})
         if path == '/api/devices/printers/delete':
             db.execute('DELETE FROM printers WHERE id=?', (str(data.get('id', '')),))
             db.commit()
@@ -600,7 +742,7 @@ def mutate(handler, db, path, data, session):
             skipped = []
             for raw in items:
                 try:
-                    item = clean({k: raw.get(k) for k in (*FIELDS, 'f', 'ipp') if k in raw} if isinstance(raw, dict) else raw)
+                    item = clean({k: raw.get(k) for k in (*FIELDS, 'f', 'x', 'y', 'ipp') if k in raw} if isinstance(raw, dict) else raw)
                 except ValueError as e:
                     skipped.append(f'{raw.get("name", "?") if isinstance(raw, dict) else "?"}: {e}')
                     continue
@@ -609,6 +751,8 @@ def mutate(handler, db, path, data, session):
                     given = {k for k, v in raw.items() if v not in ('', None)}
                     merged = {**{k: v for k, v in old.items() if k in item}, **{k: v for k, v in item.items() if k in given}}
                     merged['ipp'] = old.get('ipp') or item['ipp']
+                    if merged.get('f') != old.get('f'):  # moved to another floor: the old map point no longer applies
+                        merged.update(x=None, y=None, roomId='')
                 elif old:  # scan / PC collection: keep admin-entered fields, fill blanks only
                     merged = {**item, **{k: v for k, v in old.items() if k in item and v not in ('', None)}}
                     merged['ipp'] = old.get('ipp') or item['ipp']

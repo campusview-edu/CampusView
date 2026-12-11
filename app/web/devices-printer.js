@@ -45,7 +45,7 @@
   document.head.insertAdjacentHTML('beforeend', `<style>${css}</style>`);
 
   const nav = document.createElement('button');
-  nav.className = 'nav'; nav.id = 'printerNav'; nav.textContent = '⎙　프린터·정보화기기';
+  nav.className = 'nav'; nav.id = 'printerNav'; nav.textContent = '⎙　프린터';
   (el('planNav') || el('cameraNav')).after(nav);
 
   document.body.insertAdjacentHTML('beforeend', `
@@ -76,6 +76,7 @@
     <label>건물<select id="dvB"></select></label>
     <label>층<select id="dvF"><option value="">-</option><option value="-1">지하</option><option value="1">1층</option><option value="2">2층</option><option value="3">3층</option><option value="4">4층</option><option value="5">옥상</option><option value="0">실외</option></select></label>
     <label>실 이름<input id="dvRoom" maxlength="60" placeholder="예: 교무실"></label>
+    <label class="dv-loc">지도 위치 <output id="dvLoc"></output><button type="button" id="dvPick">📍 지도에서 지정</button><button type="button" id="dvUnpick">지우기</button></label>
     <label>상태<select id="dvState"></select></label>
     <label>Windows 드라이버 이름<input id="dvDriver" maxlength="120" placeholder="예: Samsung Universal Print Driver 3"></label>
     <label>드라이버 INF 경로(선택)<input id="dvInf" maxlength="260" placeholder="\\\\서버\\drivers\\samsung\\x.inf"></label>
@@ -113,17 +114,21 @@
       <td>${h(p.model)}${p.driver ? `<br><span class="dv-muted">드라이버: ${h(p.driver)}</span>` : ''}</td>
       <td>${h(where(p))}</td><td>${h(p.ip)}</td><td><span class="dv-pill">${h(p.status)}</span></td>
       <td><a class="dv-connect" href="/api/devices/printers/${h(p.id)}/connect.cmd" download data-connect="${h(p.id)}">연결하기</a>
+       ${typeof p.x === 'number' && window.CampusDeviceMap ? `<button data-locate="${h(p.id)}">지도</button>` : ''}
        ${admin() ? `<button data-edit="${h(p.id)}">수정</button>` : ''}</td></tr>`).join('')
       : `<tr><td colspan="6" class="dv-muted">${printers.length ? '조건에 맞는 프린터가 없습니다.' : '등록된 프린터가 없습니다. 관리자 메뉴에서 로그인한 뒤 등록하거나 찾아 주세요.'}</td></tr>`;
   }
   el('dvRows').onclick = e => {
     const c = e.target.closest('[data-connect]');
     if (c) return say('연결 파일을 내려받았습니다. 브라우저 아래쪽(또는 다운로드 폴더)에서 파일을 열고, 권한 확인 창에서 [예]를 누르세요. "흔히 다운로드되지 않는 파일" 경고가 나오면 [유지]를 누릅니다.');
+    const lo = e.target.closest('[data-locate]');
+    if (lo) { el('printerDialog').close(); return window.CampusDeviceMap.locate(printers.find(p => p.id === lo.dataset.locate)); }
     const ed = e.target.closest('[data-edit]');
     if (ed) openForm(printers.find(p => p.id === ed.dataset.edit));
   };
   el('dvSearch').oninput = draw; el('dvBuilding').onchange = draw;
 
+  const changed = () => window.dispatchEvent(new Event('campus-devices-changed'));
   async function load() { const r = await api('/printers'); printers = r.printers; statuses = r.statuses; fillSelects(); draw(); }
   function fillSelects() {
     const opts = buildings().map(id => `<option value="${h(id)}">${h(bname(id))}</option>`).join('');
@@ -140,18 +145,33 @@
     el('dvForm').hidden = false; el('dvFormTitle').textContent = p ? '프린터 수정' : '프린터 등록'; el('dvDelete').hidden = !p;
     for (const [k, id] of Object.entries(formFields)) el(id).value = p?.[k] ?? (k === 'status' ? '사용' : '');
     el('dvF').value = p?.f ?? ''; el('dvIpp').checked = !!p?.ipp; el('dvName').focus();
+    loc = p && typeof p.x === 'number' ? { f: p.f, x: p.x, y: p.y, roomId: p.roomId || '' } : null; showLoc();
   }
+  let loc = null;
+  function showLoc() { el('dvLoc').textContent = loc ? `${fname(loc.f)} (${loc.x}, ${loc.y})` : '지정 안 됨'; el('dvUnpick').hidden = !loc; el('dvPick').hidden = !window.CampusDeviceMap; }
+  el('dvUnpick').onclick = () => { loc = null; showLoc(); };
+  el('dvPick').onclick = async () => {
+    el('printerDialog').close();
+    const r = await window.CampusDeviceMap.pick(el('dvName').value || '프린터', el('dvF').value === '' ? undefined : +el('dvF').value);
+    el('printerDialog').showModal();
+    if (!r) return;
+    loc = { f: r.f, x: r.x, y: r.y, roomId: r.roomId || '' }; el('dvF').value = r.f; el('dvB').value = r.b;
+    if (r.room) el('dvRoom').value = r.room;
+    showLoc();
+  };
   el('dvAdd').onclick = () => openForm();
   el('dvCancel').onclick = () => { el('dvForm').hidden = true; editing = null; };
   el('dvSave').onclick = () => act(async () => {
     const data = { ipp: el('dvIpp').checked, f: el('dvF').value === '' ? null : +el('dvF').value };
     for (const [k, id] of Object.entries(formFields)) data[k] = el(id).value.trim();
+    if (loc && loc.f === data.f) Object.assign(data, { x: loc.x, y: loc.y, roomId: loc.roomId });
+    else if (loc) return say('층을 바꿨다면 지도 위치도 다시 지정하거나 지우세요.', true);
     if (editing) data.id = editing.id;
-    printers = (await api('/printers', data)).printers; el('dvForm').hidden = true; editing = null; draw(); say('저장했습니다.');
+    printers = (await api('/printers', data)).printers; el('dvForm').hidden = true; editing = null; draw(); changed(); say('저장했습니다.');
   });
   el('dvDelete').onclick = () => act(async () => {
     if (!editing || !confirm(`'${editing.name}' 프린터를 목록에서 삭제할까요?`)) return;
-    printers = (await api('/printers/delete', { id: editing.id })).printers; el('dvForm').hidden = true; editing = null; draw(); say('삭제했습니다.');
+    printers = (await api('/printers/delete', { id: editing.id })).printers; el('dvForm').hidden = true; editing = null; draw(); changed(); say('삭제했습니다.');
   });
 
   // ---------- scan ----------
@@ -181,7 +201,7 @@
         note: f.sysLocation ? '장치에 적힌 위치: ' + f.sysLocation : ''
       }));
       if (!items.length) return say('등록할 항목을 선택하세요.', true);
-      const r2 = await api('/printers/import', { items }); printers = r2.printers; draw();
+      const r2 = await api('/printers/import', { items }); printers = r2.printers; draw(); changed();
       say(`새로 ${r2.added}대 등록, ${r2.updated}대 갱신했습니다. 위치(건물·층·실)를 [수정]에서 지정해 주세요.`);
     });
   });
@@ -195,7 +215,7 @@
     list = (Array.isArray(list) ? list : [list]).filter(x => x && x.ip && x.name);
     if (!list.length) throw Error('가져올 프린터가 없습니다.');
     const items = list.map(x => ({ name: String(x.name).slice(0, 60), ip: String(x.ip), driver: String(x.driver || '').slice(0, 120), note: x.location ? String(x.location).slice(0, 300) : (x.pc ? '수집 PC: ' + String(x.pc).slice(0, 40) : '') }));
-    const r = await api('/printers/import', { items }); printers = r.printers; draw(); el('dvPasteText').value = '';
+    const r = await api('/printers/import', { items }); printers = r.printers; draw(); changed(); el('dvPasteText').value = '';
     say(`새로 ${r.added}대 등록, ${r.updated}대 갱신했습니다.` + (r.skipped.length ? ` 제외 ${r.skipped.length}대: ${r.skipped.join(" / ")}` : ""), r.skipped.length > 0);
   });
 
@@ -286,10 +306,11 @@
      <div class="dv-bar"><button class="primary" id="dvXlsxApply" ${good.length ? '' : 'disabled'}>${good.length}대 반영하기</button></div>`;
     el('dvXlsxApply').onclick = () => act(async () => {
       const r = await api('/printers/import', { items: good.map(c => c.item), mode: 'overwrite' });
-      printers = r.printers; draw(); el('dvXlsx').hidden = true;
+      printers = r.printers; draw(); changed(); el('dvXlsx').hidden = true;
       say(`엑셀을 반영했습니다. 새로 ${r.added}대, 수정 ${r.updated}대` + (r.skipped.length ? `, 제외 ${r.skipped.length}대: ${r.skipped.join(' / ')}` : '.'), r.skipped.length > 0);
     });
   });
 
   nav.onclick = () => { el('printerDialog').showModal(); say(''); act(load); };
+  window.CampusPrinters = { open: id => { el('printerDialog').showModal(); say(''); act(async () => { await load(); const p = printers.find(p => p.id === id); if (p) openForm(p); }); } };
 })();
