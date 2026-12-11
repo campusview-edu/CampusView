@@ -8,6 +8,8 @@
 - 자료는 설치 폴더의 `runtime\campus.sqlite3`에만 저장(외부 전송 없음)
 - 선택 기능: 도면 이미지로 AI 3D 구조도 초안 만들기(OpenAI API 키 필요, 기본 꺼짐)
 - 프린터 현황: 위치·모델 관리, 네트워크 자동 찾기(SNMP), [연결하기]로 PC에 프린터 추가
+- 정보화기기·보관: 종류·수량·상태·위치 기록, 엑셀 일괄 등록, 지도 표시(보관 장소는 📦)
+- 실 배치도: 실별 선생님 자리 설정, 지도 표시, 이름으로 자리 찾기
 
 ## 내려받기
 
@@ -27,9 +29,10 @@
 app/
   server/server.py     공동 저장 서버(Python 표준 라이브러리만 사용)
   server/plans.py      도면 보관·학교 이름/로고·AI 구조도 초안 API
-  server/devices.py    프린터 목록·네트워크 찾기(SNMP/IPP)·연결 스크립트 API
+  server/devices.py    프린터·정보화기기·자리 API, 네트워크 찾기(SNMP/IPP), 연결 스크립트
   web/                 화면(HTML·JS·CSS), school-ui.js가 학교별 기본 문구를 적용
   web/devices-printer.js  프린터 메뉴·창(원본 화면 파일과 분리)
+  web/devices-map.js      지도 표시층, 정보화기기·보관, 실 배치도·자리 찾기
   tools/backup.py      SQLite 백업
   launchers/           00~03 실행 파일, INSTALL-KO.txt, MANUAL-KO.html(사용설명서)
 schools/
@@ -69,7 +72,7 @@ docs/                  GitHub Pages 다운로드 안내 페이지·사용설명�
 .\build\build.ps1 -Test
 
 # 학교 자료를 넣은 설치파일(로컬 전용)
-.\build\build.ps1 -School <학교폴더> -Version 1.1.0 -Test
+.\build\build.ps1 -School <학교폴더> -Version 1.2.0 -Test
 ```
 
 - 결과물은 `out\`에 생깁니다.
@@ -82,8 +85,8 @@ docs/                  GitHub Pages 다운로드 안내 페이지·사용설명�
 2. 태그를 올립니다.
 
 ```powershell
-git tag v1.1.0
-git push origin v1.1.0
+git tag v1.2.0
+git push origin v1.2.0
 ```
 
 GitHub Actions가 Windows에서 빌드·시험한 뒤 Releases에 `setup.exe`와 ZIP을 올립니다. 다운로드 안내 페이지는 자동으로 최신 파일을 가리킵니다.
