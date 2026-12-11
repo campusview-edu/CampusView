@@ -1,0 +1,613 @@
+'use strict';
+// 지도 위 정보화기기·프린터·보관 장소 표시, 정보화기기 현황 창, 실 배치도(선생님 자리).
+// app.js의 전역 함수(draw, project, elevation, roomsFor …)를 읽기만 하고, draw() 뒤에 표시층을 덧그립니다.
+(function () {
+  const KIND_ICON = { '프린터': '🖨', '데스크톱': '🖥', '노트북': '💻', '태블릿·단말기': '📱', '모니터': '▭', '전자칠판·TV': '📺', '프로젝터': '📽', '네트워크 장비': '📶', '충전 보관함': '🔋', '기타': '▪' };
+  let printers = [], assets = [], kinds = [], statuses = [], seatRooms = {}, busy = false, editing = null, focusKey = null, picking = null, down = null;
+  const admin = () => typeof authState !== 'undefined' && !!authState.authenticated;
+  const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const el = id => document.getElementById(id);
+  const note = text => (typeof toast === 'function' ? toast(text) : alert(text));
+  const bname = id => (typeof NAMES === 'object' && NAMES[id]) || id || '';
+  const fname = f => f === null || f === undefined || f === '' ? '' : floorName(f);
+  const where = d => [bname(d.b), fname(d.f), d.room].filter(Boolean).join(' ') || '위치 미지정';
+  const placed = d => typeof d.x === 'number' && typeof d.y === 'number' && typeof d.f === 'number';
+  const session = () => !!(draft || layoutSession || interiorSession || siteSession);
+  const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), v => v.toString(36).padStart(2, '0')).join('').slice(0, 12);
+  const parts = () => [...BLDGS, ...CONNS].filter(b => !b.deleted);
+
+  async function api(path, data) {
+    const res = await fetch('/api/devices' + path, {
+      method: data === undefined ? 'GET' : 'POST', credentials: 'same-origin',
+      headers: data === undefined ? {} : { 'Content-Type': 'application/json', 'X-CSRF-Token': authState.csrfToken },
+      body: data === undefined ? undefined : JSON.stringify(data)
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw Error(body.error || '서버 요청에 실패했습니다.');
+    return body;
+  }
+  async function act(dialog, fn) {
+    if (busy) return; busy = true; dialog.classList.add('dv-busy');
+    try { await fn(); } catch (e) { say(dialog, e.message, true); } finally { busy = false; dialog.classList.remove('dv-busy'); }
+  }
+  function say(dialog, text, error) { const s = dialog.querySelector('[role=status]'); if (s) { s.textContent = text || ''; s.classList.toggle('dv-error', !!error); } }
+  async function load() {
+    const [p, a, s] = await Promise.all([api('/printers'), api('/assets'), api('/seats')]);
+    printers = p.printers; assets = a.assets; kinds = a.kinds; statuses = a.statuses; seatRooms = s.rooms;
+    fillSeatNames(); redraw();
+  }
+  function redraw() { if (typeof draw === 'function') draw(); }
+
+  // ---------------------------------------------------------------- geometry
+  function unproject(px, py, z) {
+    const o = project(0, 0, z), a = project(1, 0, z), c = project(0, 1, z);
+    const ax = a[0] - o[0], ay = a[1] - o[1], cx = c[0] - o[0], cy = c[1] - o[1], det = ax * cy - ay * cx, dx = px - o[0], dy = py - o[1];
+    return { x: (dx * cy - dy * cx) / det, y: (ax * dy - ay * dx) / det };
+  }
+  const inside = (r, x, y) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.d;
+  function roomRect(part, room) { return { x: part.x + part.w * room.x / 100, y: part.y + part.d * room.y / 100, w: part.w * room.w / 100, d: part.d * room.d / 100 }; }
+  function rooms(part, f) { try { return roomsFor(interiorPartId(part), f).filter(r => r.type !== 'door'); } catch { return []; } }
+  function hitTest(x, y, f) {
+    if (f === 0) return { b: 'outside' };
+    const hits = parts().filter(p => inside(p, x, y) && (f === 5 || f === -1 || p.fs.includes(f))).sort((a, b) => !!a.fill === !!b.fill ? 0 : a.fill ? -1 : 1);
+    for (const p of hits) {
+      const room = rooms(p, f).find(r => inside(roomRect(p, r), x, y));
+      if (room) return { b: p.id, roomId: room.id, room: room.name };
+    }
+    return hits.length ? { b: hits[0].id } : { b: 'outside' };
+  }
+  function findRoom(b, f, roomId) {
+    for (const p of parts().filter(p => p.id === b)) { const r = rooms(p, f).find(r => r.id === roomId); if (r) return { part: p, room: r }; }
+    return null;
+  }
+  const z = (b, f, lift = 0) => mode === 2 ? 0 : elevation({ b, f }) + lift;
+  const roomKey = (part, f, room) => `${interiorPartId(part)}|${f}|${room.id}`;
+  function roomFromKey(key) {
+    const [pid, f, rid] = key.split('|'), part = interiorPart(pid), room = part && !part.deleted && rooms(part, +f).find(r => r.id === rid);
+    return room ? { part, f: +f, room } : null;
+  }
+
+  // ---------------------------------------------------------------- map layer
+  function items() {
+    return [...printers.map(p => ({ ...p, kind: '프린터', qty: 1, type: 'printer' })), ...assets.map(a => ({ ...a, type: 'asset' }))];
+  }
+  function shown(d) {
+    if (!placed(d)) return false;
+    if (floor === 'all' ? d.f === -1 : floor !== String(d.f)) return false;
+    return belongsToBuilding(d.b || 'unknown', selectedBuilding());
+  }
+  function groupKey(d) { return d.roomId ? `${d.b}|${d.f}|${d.roomId}` : `${d.b}|${d.f}|@${Math.round(d.x / 2)},${Math.round(d.y / 2)}`; }
+  function groups(list) {
+    const map = new Map();
+    for (const d of list) { const k = groupKey(d); if (!map.has(k)) map.set(k, []); map.get(k).push(d); }
+    return [...map].map(([key, list]) => ({ key, list, x: list.reduce((n, d) => n + d.x, 0) / list.length, y: list.reduce((n, d) => n + d.y, 0) / list.length, b: list[0].b, f: list[0].f }));
+  }
+  function summary(list) {
+    const count = {};
+    for (const d of list) count[d.kind] = (count[d.kind] || 0) + d.qty;
+    return Object.entries(count).sort((a, b) => b[1] - a[1]);
+  }
+  function layer() {
+    let out = '';
+    if (el('dvLayerToggle').checked) {
+      for (const g of groups(items().filter(shown))) {
+        const p = project(g.x, g.y, z(g.b, g.f, 2)), storage = g.list.every(d => d.status === '보관');
+        const parts = summary(g.list), label = (storage ? '📦 ' : '') + parts.slice(0, 3).map(([k, n]) => `${KIND_ICON[k] || '▪'}${n}`).join(' ') + (parts.length > 3 ? ' …' : '');
+        const width = Array.from(label).reduce((n, c) => n + (/[\x20-\x7e]/.test(c) ? 6.4 : 13), 12), top = p[1] - 30;
+        const title = `${where(g.list[0])}\n` + g.list.slice(0, 12).map(d => `${d.kind} · ${d.name}${d.qty > 1 ? ` ${d.qty}대` : ''} · ${d.status}`).join('\n') + (g.list.length > 12 ? `\n외 ${g.list.length - 12}건` : '');
+        const focused = focusKey === g.key;
+        out += `<g data-dv-group="${h(g.key)}" style="cursor:pointer" role="button" tabindex="0" aria-label="${h(title)}"><title>${h(title)}</title>
+          ${focused ? `<circle cx="${p[0]}" cy="${p[1]}" r="22" fill="none" stroke="#f59e0b" stroke-width="4"><animate attributeName="r" values="12;30;12" dur="1.4s" repeatCount="indefinite"/></circle>` : ''}
+          <line x1="${p[0]}" y1="${p[1]}" x2="${p[0]}" y2="${top + 20}" stroke="${storage ? '#b45309' : '#0f766e'}" stroke-width="1.5"/>
+          <circle cx="${p[0]}" cy="${p[1]}" r="3" fill="${storage ? '#b45309' : '#0f766e'}"/>
+          <rect x="${p[0] - width / 2}" y="${top}" width="${width}" height="20" rx="6" fill="${storage ? '#fef3c7' : 'white'}" stroke="${storage ? '#b45309' : '#0f766e'}" stroke-width="${focused ? 3 : 1.5}"/>
+          <text x="${p[0]}" y="${top + 14}" text-anchor="middle" font-size="11" font-weight="600" fill="#1f2937" pointer-events="none">${h(label)}</text></g>`;
+      }
+    }
+    if (el('seatLayerToggle').checked && /^-?[0-4]$/.test(floor)) {
+      const f = +floor;
+      for (const [key, seats] of Object.entries(seatRooms)) {
+        const r = roomFromKey(key);
+        if (!r || r.f !== f || !belongsToBuilding(r.part.id, selectedBuilding())) continue;
+        const rect = roomRect(r.part, r.room);
+        for (const s of seats) {
+          const x = rect.x + rect.w * (s.x + s.w / 2) / 100, y = rect.y + rect.d * (s.y + s.d / 2) / 100, p = project(x, y, z(r.part.id, f, -1));
+          out += `<g data-dv-seat="${h(s.id)}" data-dv-room="${h(key)}" style="cursor:pointer"><title>${h((s.name || '빈 자리') + (s.note ? ' · ' + s.note : '') + ' · ' + r.room.name)}</title>
+            <circle cx="${p[0]}" cy="${p[1]}" r="4" fill="${s.name ? '#7c3aed' : '#c4b5fd'}" stroke="white" stroke-width="1"/>
+            ${s.name && el('labels').checked ? `<text x="${p[0]}" y="${p[1] - 6}" text-anchor="middle" font-size="8" fill="#4c1d95" pointer-events="none">${h(s.name)}</text>` : ''}</g>`;
+        }
+      }
+    }
+    return out;
+  }
+  function overlay() {
+    if (session() || !el('dvLayerToggle')) return;
+    el('scene').insertAdjacentHTML('beforeend', `<g id="dvLayer">${layer()}</g>`);
+  }
+  const baseDraw = window.draw;
+  window.draw = function () { baseDraw.apply(this, arguments); try { overlay(); } catch (e) { console.error(e); } };
+
+  // ---------------------------------------------------------------- map clicks
+  const scene = el('scene');
+  scene.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, target: e.target }; }, true);
+  scene.addEventListener('click', e => {
+    const start = down; down = null;
+    if (!start || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 5) return;
+    const t = start.target;
+    if (picking) { e.stopPropagation(); e.preventDefault(); return pickAt(e); }
+    if (session()) return;
+    const g = t.closest?.('[data-dv-group]');
+    if (g) { e.stopPropagation(); return openSpot(g.dataset.dvGroup); }
+    const s = t.closest?.('[data-dv-seat]');
+    if (s) { e.stopPropagation(); return openRoom(s.dataset.dvRoom, s.dataset.dvSeat); }
+    const r = t.closest?.('[data-room]');
+    if (r && !t.closest('[data-camera]') && el('seatLayerToggle').checked && r.dataset.roomFloor !== '5') {
+      const part = interiorPart(r.dataset.roomBuilding), f = +r.dataset.roomFloor, room = part && rooms(part, f).find(x => x.id === r.dataset.room);
+      if (room) { e.stopPropagation(); openRoom(roomKey(part, f, room)); }
+    }
+  }, true);
+  scene.addEventListener('keydown', e => {
+    const g = e.target.closest?.('[data-dv-group]');
+    if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openSpot(g.dataset.dvGroup); }
+  });
+
+  // ---------------------------------------------------------------- pick a point
+  function pick(label, f) {
+    if (picking) picking.resolve(null);
+    if (typeof f === 'number' && floor !== String(f) && !session()) selectFloor(String(f));
+    document.querySelector('.viewer')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    el('dvPickText').textContent = `'${label || '기기'}' 위치를 지도에서 클릭하세요. 층은 왼쪽 층 버튼으로 바꿀 수 있습니다.`;
+    el('dvPickBar').hidden = false;
+    return new Promise(resolve => { picking = { resolve }; });
+  }
+  function endPick(value) { const p = picking; picking = null; el('dvPickBar').hidden = true; p?.resolve(value); }
+  function pickAt(e) {
+    if (!/^-?[0-5]$/.test(floor)) return note('먼저 왼쪽 [층 선택]이나 층별 레이어에서 한 층을 고르세요.');
+    const f = +floor, sp = screenPoint(e), pt = unproject(sp.x, sp.y, z('', f, 2)), hit = hitTest(pt.x, pt.y, f);
+    endPick({ f, x: Math.round(pt.x * 100) / 100, y: Math.round(pt.y * 100) / 100, ...hit });
+  }
+
+  // ---------------------------------------------------------------- markup
+  const css = `
+  #assetDialog,#roomPlanDialog{width:min(1100px,96vw);max-width:none;max-height:94vh}
+  #dvSpot{width:min(560px,94vw)}
+  .dvx .dv-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+  .dvx .dv-bar input,.dvx .dv-bar select{display:inline-block;width:auto;margin:0;padding:6px 8px}
+  .dvx table{width:100%;border-collapse:collapse;font-size:13px}
+  .dvx th,.dvx td{border-bottom:1px solid var(--line,#e2e8f0);padding:7px 6px;text-align:left;vertical-align:middle}
+  .dvx th{background:#f5f7fb;position:sticky;top:0}
+  .dvx .dv-scroll{max-height:44vh;overflow:auto;border:1px solid var(--line,#e2e8f0);border-radius:8px}
+  .dvx fieldset{border:1px solid var(--line,#e2e8f0);border-radius:8px;margin:12px 0;padding:10px 12px}
+  .dvx fieldset label{display:inline-grid;gap:4px;margin:4px 10px 4px 0;font-size:12px;vertical-align:top}
+  .dvx fieldset input,.dvx fieldset select{margin:0;padding:6px 8px}
+  .dvx .dv-muted{color:#78879b;font-size:12px}
+  .dvx .dv-error{color:#b33333}
+  .dvx.dv-busy{cursor:progress}.dvx.dv-busy button{pointer-events:none;opacity:.6}
+  .dvx .dv-pill{display:inline-block;border-radius:10px;padding:1px 8px;font-size:11px;background:#eef2f7}
+  .dvx .dv-pill.store{background:#fef3c7;color:#92400e}
+  .dvx td button,.dvx td a{padding:4px 8px;font-size:12px}
+  .dvx .dv-connect{background:#2563eb;color:#fff;border-radius:6px;text-decoration:none;white-space:nowrap;font-weight:600;display:inline-block}
+  .dvx .dv-chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+  .dvx .dv-chips span{background:#f1f5f9;border-radius:12px;padding:3px 10px;font-size:12px}
+  #rpSvg{width:100%;height:auto;max-height:60vh;background:#f8fafc;border:1px solid var(--line,#e2e8f0);border-radius:8px;touch-action:none;user-select:none}
+  #rpSvg [data-seat]{cursor:pointer}
+  body.is-admin #rpSvg [data-seat]{cursor:move}
+  #dvPickBar{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:5;display:flex;gap:10px;align-items:center;background:#fff7e6;border:2px solid #f59e0b;border-radius:10px;padding:8px 14px;font-size:13px;box-shadow:0 6px 20px #0002}
+  #dvPickBar[hidden]{display:none}
+  .dv-loc{display:inline-flex!important;gap:6px;align-items:center;grid-auto-flow:column}
+  .dv-loc output{font-size:12px;color:#334155;min-width:120px}`;
+  document.head.insertAdjacentHTML('beforeend', `<style>${css}</style>`);
+
+  const nav = document.createElement('button');
+  nav.className = 'nav'; nav.id = 'assetNav'; nav.textContent = '▣　정보화기기·보관';
+  (el('printerNav') || el('planNav') || el('cameraNav')).after(nav);
+  el('numbers').closest('label').insertAdjacentHTML('afterend', `
+    <label class="toggle"><span>정보화기기·프린터</span><input id="dvLayerToggle" type="checkbox" checked></label>
+    <label class="toggle"><span>선생님 자리</span><input id="seatLayerToggle" type="checkbox" checked></label>
+    <label class="field">자리 찾기<input id="seatSearch" list="seatNames" maxlength="40" placeholder="선생님 이름 입력 후 Enter"></label><datalist id="seatNames"></datalist>`);
+  document.querySelector('.canvas-wrap').insertAdjacentHTML('beforeend', `<div id="dvPickBar" hidden>📍 <span id="dvPickText"></span><button id="dvPickCancel">취소</button></div>`);
+
+  document.body.insertAdjacentHTML('beforeend', `
+  <dialog id="assetDialog" class="dvx" aria-labelledby="assetTitle">
+   <div class="modal-title"><h2 id="assetTitle">정보화기기·보관 현황</h2><button class="close" aria-label="닫기">✕</button></div>
+   <p class="dv-muted">컴퓨터·노트북·태블릿 같은 기기를 위치와 함께 기록합니다. 창고·보관함에 여러 대를 모아 두었다면 한 줄에 <b>수량</b>을 적고 상태를 <b>보관</b>으로 두세요. 지도에 📦로 표시됩니다.</p>
+   <div class="dv-chips" id="asChips"></div>
+   <div class="dv-bar">
+    <input id="asSearch" placeholder="이름·모델·사용자·위치 검색" size="22">
+    <select id="asKindFilter"></select><select id="asStatusFilter"></select><select id="asBuildingFilter"></select>
+    <span id="asCount" class="dv-muted"></span>
+    <span style="flex:1"></span>
+    <button data-admin-only class="primary" id="asAdd">＋ 기기 등록</button>
+    <button data-admin-only id="asXlsxDown">▦ 엑셀 양식 내려받기</button>
+    <button data-admin-only id="asXlsxOpen">⇧ 엑셀 올리기</button>
+   </div>
+   <p role="status"></p>
+   <fieldset id="asXlsx" hidden><legend>엑셀로 정보화기기 목록 올리기</legend>
+    <p class="dv-muted">[엑셀 양식 내려받기]로 받은 파일(현재 목록이 들어 있음)을 고쳐서 올립니다. <b>관리번호</b>가 있는 줄은 그 기기를 수정하고, 관리번호가 빈 줄은 새로 등록합니다. 빈 칸은 기존 값을 그대로 둡니다. 실 이름이 지도의 실 이름과 같으면 지도 위치도 자동으로 잡힙니다.</p>
+    <input id="asXlsxFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+    <button id="asXlsxClose">닫기</button>
+    <div id="asXlsxOut"></div>
+   </fieldset>
+   <fieldset id="asForm" hidden><legend id="asFormTitle">기기 등록</legend>
+    <label>종류*<select id="asKind"></select></label>
+    <label>이름<input id="asName" maxlength="60" placeholder="예: 3학년 1반 교사용 PC"></label>
+    <label>수량<input id="asQty" type="number" min="1" max="9999" step="1" value="1" style="width:90px"></label>
+    <label>상태<select id="asStatus"></select></label>
+    <label>사용자·담당<input id="asOwner" maxlength="60" placeholder="예: 홍길동 선생님"></label>
+    <label>모델<input id="asModel" maxlength="120"></label>
+    <label>시리얼·자산번호<input id="asSerial" maxlength="300" placeholder="여러 개면 쉼표로"></label><br>
+    <label>건물<select id="asB"></select></label>
+    <label>층<select id="asF"><option value="">-</option><option value="-1">지하</option><option value="1">1층</option><option value="2">2층</option><option value="3">3층</option><option value="4">4층</option><option value="5">옥상</option><option value="0">실외</option></select></label>
+    <label>실 이름<input id="asRoom" maxlength="60" placeholder="예: 2층 창고"></label>
+    <label class="dv-loc">지도 위치 <output id="asLoc"></output><button type="button" id="asPick">📍 지도에서 지정</button><button type="button" id="asUnpick">지우기</button></label>
+    <label style="display:grid;width:100%">메모<input id="asNote" maxlength="300"></label>
+    <div class="dv-bar"><button class="primary" id="asSave">저장</button><button id="asCancel">취소</button><button id="asDelete">삭제</button></div>
+   </fieldset>
+   <div class="dv-scroll"><table><thead><tr><th>종류</th><th>이름</th><th>수량</th><th>위치</th><th>사용자·담당</th><th>상태</th><th></th></tr></thead><tbody id="asRows"></tbody></table></div>
+  </dialog>
+  <dialog id="dvSpot" class="dvx" aria-labelledby="spotTitle">
+   <div class="modal-title"><h2 id="spotTitle">이 위치의 기기</h2><button class="close" aria-label="닫기">✕</button></div>
+   <p role="status"></p>
+   <div class="dv-scroll"><table><tbody id="spotRows"></tbody></table></div>
+   <div class="dv-bar"><button id="spotRoom">▦ 실 배치도·선생님 자리 보기</button></div>
+  </dialog>
+  <dialog id="roomPlanDialog" class="dvx" aria-labelledby="rpTitle">
+   <div class="modal-title"><h2 id="rpTitle">실 배치도</h2><button class="close" aria-label="닫기">✕</button></div>
+   <p class="dv-muted" id="rpHelp"></p>
+   <div class="dv-bar" data-admin-only>
+    <button id="rpAdd">＋ 자리 추가</button>
+    <span>격자로 추가</span><input id="rpRows" type="number" min="1" max="20" value="2" style="width:60px"> 줄 × <input id="rpCols" type="number" min="1" max="20" value="4" style="width:60px"> 칸 <button id="rpGrid">추가</button>
+    <span style="flex:1"></span><button class="primary" id="rpSave">자리 저장</button>
+   </div>
+   <p role="status"></p>
+   <svg id="rpSvg" aria-label="실 배치도"></svg>
+   <fieldset id="rpSeatForm" hidden data-admin-only><legend>선택한 자리</legend>
+    <label>선생님 이름<input id="rpName" maxlength="40" placeholder="비워 두면 빈 자리"></label>
+    <label>메모<input id="rpNote" maxlength="80" placeholder="예: 3학년 부장, 내선 123"></label>
+    <label>폭 %<input id="rpW" type="number" min="1" max="100" step="0.5" style="width:80px"></label>
+    <label>깊이 %<input id="rpD" type="number" min="1" max="100" step="0.5" style="width:80px"></label>
+    <div class="dv-bar"><button id="rpDelete">자리 삭제</button></div>
+   </fieldset>
+   <div class="dv-scroll"><table><thead><tr><th>자리</th><th>메모</th><th>이 실의 기기</th></tr></thead><tbody id="rpRowsList"></tbody></table></div>
+  </dialog>`);
+  for (const d of ['assetDialog', 'dvSpot']) el(d).querySelector('.close').onclick = () => el(d).close();
+
+  // ---------------------------------------------------------------- asset list
+  const buildingIds = () => [...new Set(parts().map(b => b.id))].concat(['outside']);
+  function fillSelects() {
+    const opts = buildingIds().map(id => `<option value="${h(id)}">${h(bname(id))}</option>`).join('');
+    const keep = { k: el('asKindFilter').value, s: el('asStatusFilter').value, b: el('asBuildingFilter').value };
+    el('asKindFilter').innerHTML = '<option value="">전체 종류</option>' + kinds.map(k => `<option>${h(k)}</option>`).join('');
+    el('asStatusFilter').innerHTML = '<option value="">전체 상태</option>' + statuses.map(k => `<option>${h(k)}</option>`).join('');
+    el('asBuildingFilter').innerHTML = '<option value="">전체 건물</option>' + opts;
+    el('asKindFilter').value = keep.k; el('asStatusFilter').value = keep.s; el('asBuildingFilter').value = keep.b;
+    el('asKind').innerHTML = kinds.map(k => `<option>${h(k)}</option>`).join('');
+    el('asStatus').innerHTML = statuses.map(k => `<option>${h(k)}</option>`).join('');
+    el('asB').innerHTML = '<option value="">-</option>' + opts;
+  }
+  function drawAssets() {
+    const q = el('asSearch').value.trim().toLowerCase(), k = el('asKindFilter').value, s = el('asStatusFilter').value, b = el('asBuildingFilter').value;
+    const list = assets.filter(a => (!k || a.kind === k) && (!s || a.status === s) && (!b || a.b === b)
+      && (!q || [a.name, a.model, a.owner, a.serial, where(a), a.note].join(' ').toLowerCase().includes(q)))
+      .sort((x, y) => x.kind.localeCompare(y.kind, 'ko') || where(x).localeCompare(where(y), 'ko') || x.name.localeCompare(y.name, 'ko'));
+    const total = list.reduce((n, a) => n + a.qty, 0);
+    el('asCount').textContent = `${list.length}줄 · ${total}대`;
+    const byKind = {};
+    for (const a of assets) { const v = byKind[a.kind] ??= { all: 0, store: 0 }; v.all += a.qty; if (a.status === '보관') v.store += a.qty; }
+    el('asChips').innerHTML = Object.entries(byKind).map(([kk, v]) => `<span>${KIND_ICON[kk] || ''} ${h(kk)} ${v.all}대${v.store ? ` (보관 ${v.store})` : ''}</span>`).join('') || '<span>등록된 기기가 없습니다</span>';
+    el('asRows').innerHTML = list.length ? list.map(a => `<tr>
+      <td>${KIND_ICON[a.kind] || ''} ${h(a.kind)}</td>
+      <td><b>${h(a.name)}</b>${a.model ? `<br><span class="dv-muted">${h(a.model)}</span>` : ''}${a.note ? `<br><span class="dv-muted">${h(a.note)}</span>` : ''}</td>
+      <td>${a.qty}</td><td>${h(where(a))}</td><td>${h(a.owner)}</td>
+      <td><span class="dv-pill ${a.status === '보관' ? 'store' : ''}">${h(a.status)}</span></td>
+      <td>${placed(a) ? `<button data-locate="${h(a.id)}">지도</button>` : ''} ${admin() ? `<button data-edit="${h(a.id)}">수정</button>` : ''}</td></tr>`).join('')
+      : `<tr><td colspan="7" class="dv-muted">${assets.length ? '조건에 맞는 기기가 없습니다.' : '등록된 기기가 없습니다. 관리자로 로그인한 뒤 [기기 등록]을 누르세요.'}</td></tr>`;
+  }
+  el('asRows').onclick = e => {
+    const l = e.target.closest('[data-locate]'); if (l) { el('assetDialog').close(); return locate(assets.find(a => a.id === l.dataset.locate)); }
+    const ed = e.target.closest('[data-edit]'); if (ed) openAsset(assets.find(a => a.id === ed.dataset.edit));
+  };
+  for (const id of ['asSearch', 'asKindFilter', 'asStatusFilter', 'asBuildingFilter']) el(id).oninput = drawAssets;
+
+  let asLoc = null;
+  function showLoc() { el('asLoc').textContent = asLoc ? `${fname(asLoc.f)} (${asLoc.x}, ${asLoc.y})` : '지정 안 됨'; el('asUnpick').hidden = !asLoc; }
+  const asFields = { kind: 'asKind', name: 'asName', status: 'asStatus', owner: 'asOwner', model: 'asModel', serial: 'asSerial', b: 'asB', room: 'asRoom', note: 'asNote' };
+  function openAsset(a) {
+    editing = a || null; el('asForm').hidden = false; el('asFormTitle').textContent = a ? '기기 수정' : '기기 등록'; el('asDelete').hidden = !a;
+    for (const [k, id] of Object.entries(asFields)) el(id).value = a?.[k] ?? (k === 'status' ? '사용' : k === 'kind' ? kinds[0] : '');
+    el('asQty').value = a?.qty ?? 1; el('asF').value = a?.f ?? '';
+    asLoc = a && placed(a) ? { f: a.f, x: a.x, y: a.y, roomId: a.roomId } : null; showLoc();
+    el('asForm').scrollIntoView({ block: 'nearest' }); el('asKind').focus();
+  }
+  el('asAdd').onclick = () => { el('asXlsx').hidden = true; openAsset(); };
+  el('asCancel').onclick = () => { el('asForm').hidden = true; editing = null; };
+  el('asUnpick').onclick = () => { asLoc = null; showLoc(); };
+  el('asPick').onclick = async () => {
+    el('assetDialog').close();
+    const r = await pick(el('asName').value || el('asKind').value, el('asF').value === '' ? undefined : +el('asF').value);
+    el('assetDialog').showModal();
+    if (!r) return;
+    asLoc = { f: r.f, x: r.x, y: r.y, roomId: r.roomId || '' }; el('asF').value = r.f; el('asB').value = r.b;
+    if (r.room) el('asRoom').value = r.room;
+    showLoc();
+  };
+  el('asSave').onclick = () => act(el('assetDialog'), async () => {
+    const data = { qty: Math.round(+el('asQty').value || 0), f: el('asF').value === '' ? null : +el('asF').value };
+    for (const [k, id] of Object.entries(asFields)) data[k] = el(id).value.trim();
+    if (asLoc && asLoc.f === data.f) Object.assign(data, { x: asLoc.x, y: asLoc.y, roomId: asLoc.roomId || '' });
+    else if (asLoc) return say(el('assetDialog'), '층을 바꿨다면 지도 위치도 다시 지정하거나 지우세요.', true);
+    if (editing) data.id = editing.id;
+    assets = (await api('/assets', data)).assets; el('asForm').hidden = true; editing = null; drawAssets(); redraw(); say(el('assetDialog'), '저장했습니다.');
+  });
+  el('asDelete').onclick = () => act(el('assetDialog'), async () => {
+    if (!editing || !confirm(`'${editing.name}' 기록을 삭제할까요?`)) return;
+    assets = (await api('/assets/delete', { id: editing.id })).assets; el('asForm').hidden = true; editing = null; drawAssets(); redraw(); say(el('assetDialog'), '삭제했습니다.');
+  });
+  nav.onclick = () => { el('assetDialog').showModal(); say(el('assetDialog'), ''); el('asForm').hidden = el('asXlsx').hidden = true; act(el('assetDialog'), async () => { await load(); fillSelects(); drawAssets(); }); };
+
+  // ---------------------------------------------------------------- asset Excel
+  const AS_COLS = [['id', '관리번호(지우지 마세요)', 18], ['kind', '종류*', 14], ['name', '이름', 24], ['qty', '수량', 7], ['status', '상태', 10],
+    ['owner', '사용자·담당', 16], ['model', '모델', 22], ['serial', '시리얼·자산번호', 24], ['b', '건물', 14], ['f', '층', 8], ['room', '실 이름', 16], ['note', '메모', 30]];
+  const norm = s => String(s ?? '').replace(/[\s*·()]/g, '').toLowerCase();
+  const AS_ALIASES = {
+    id: ['관리번호', '관리번호지우지마세요', 'id'], kind: ['종류', '기기종류', '구분', '품목'], name: ['이름', '기기명', '장비명', '품명'],
+    qty: ['수량', '대수', '개수'], status: ['상태'], owner: ['사용자담당', '사용자', '담당', '담당자', '사용자명'], model: ['모델', '모델명', '기종'],
+    serial: ['시리얼자산번호', '시리얼', '시리얼번호', '자산번호', '일련번호', 's/n'], b: ['건물', '동', '건물명'], f: ['층'],
+    room: ['실이름', '실', '장소', '위치', '설치장소', '보관장소'], note: ['메모', '비고']
+  };
+  const KIND_WORDS = [['데스크톱', ['데스크톱', '데스크탑', 'pc', '컴퓨터', '본체', 'desktop']], ['노트북', ['노트북', '랩탑', '크롬북', 'laptop', 'notebook']],
+    ['태블릿·단말기', ['태블릿단말기', '태블릿', '단말기', '패드', '아이패드', '갤럭시탭', 'tablet']], ['모니터', ['모니터', 'monitor']],
+    ['전자칠판·TV', ['전자칠판tv', '전자칠판', 'tv', '티비', '텔레비전']], ['프로젝터', ['프로젝터', '빔프로젝터', '빔']],
+    ['네트워크 장비', ['네트워크장비', '네트워크', '스위치', '허브', '공유기', 'ap', '무선ap']], ['충전 보관함', ['충전보관함', '충전함', '보관함', '충전카트']], ['기타', ['기타']]];
+  const FLOOR_TEXT = { '-1': '지하', '0': '실외', '5': '옥상' };
+  const floorText = f => f === null || f === undefined || f === '' ? '' : FLOOR_TEXT[f] || f + '층';
+  function parseKind(v) { const s = norm(v); if (!s) return undefined; return KIND_WORDS.find(([, w]) => w.includes(s))?.[0] ?? null; }
+  function parseFloor(v) {
+    const s = norm(v); if (!s) return undefined;
+    if (/^(지하|지하1층|b1|b1f|-1)$/.test(s)) return -1;
+    if (/^(옥상|rf|5)$/.test(s)) return 5;
+    if (/^(실외|외부|0)$/.test(s)) return 0;
+    const m = s.match(/^([1-4])(층|f)?$/); return m ? +m[1] : null;
+  }
+  function parseBuilding(v) {
+    const s = norm(v); if (!s) return undefined;
+    return buildingIds().find(id => norm(id) === s || norm(bname(id)) === s || norm(bname(id)).replace(/동$/, '') === s.replace(/동$/, '')) ?? null;
+  }
+  // 실 이름이 지도와 같으면 그 실 가운데(여러 줄이면 조금씩 비켜서)에 놓습니다.
+  function placeByRoom(b, f, name, n) {
+    if (!b || typeof f !== 'number' || !name) return null;
+    for (const p of parts().filter(p => p.id === b)) {
+      const room = rooms(p, f).find(r => norm(r.name) === norm(name));
+      if (!room) continue;
+      const rect = roomRect(p, room), off = (n % 5 - 2) * Math.min(rect.w, rect.d) * .12;
+      return { x: Math.round((rect.x + rect.w / 2 + off) * 100) / 100, y: Math.round((rect.y + rect.d / 2) * 100) / 100, roomId: room.id };
+    }
+    return null;
+  }
+  async function download(path, body, filename) {
+    const res = await fetch('/api/devices' + path, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': authState.csrfToken }, body: JSON.stringify(body) });
+    if (!res.ok) throw Error((await res.json().catch(() => ({}))).error || '파일을 만들지 못했습니다.');
+    const url = URL.createObjectURL(await res.blob()), a = document.createElement('a');
+    a.href = url; a.download = filename; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+  el('asXlsxDown').onclick = () => act(el('assetDialog'), async () => {
+    const list = assets.slice().sort((x, y) => x.kind.localeCompare(y.kind, 'ko') || where(x).localeCompare(where(y), 'ko'));
+    const rows = [AS_COLS.map(c => c[1]), ...list.map(a => AS_COLS.map(([k]) => k === 'b' ? bname(a.b) : k === 'f' ? floorText(a.f) : k === 'qty' ? a.qty : a[k] ?? ''))];
+    const guide = [['정보화기기 목록 작성 안내'], [''],
+      ['1. 「정보화기기」 시트에 한 줄에 한 기기(또는 같은 곳에 모아 둔 같은 기기 묶음)를 적습니다. 종류는 꼭 적어야 합니다.'],
+      ['2. 창고·보관함에 모아 둔 기기는 한 줄에 수량을 적고 상태를 「보관」으로 고릅니다. 예) 노트북 · 수량 30 · 보관 · 2층 창고'],
+      ['3. 종류·상태·건물·층은 칸을 누르면 나오는 목록에서 고릅니다. 층은 지하, 1층~4층, 옥상, 실외로 적습니다.'],
+      ['4. 관리번호 칸은 현황판이 붙인 번호입니다. 지우거나 고치지 마세요. 새로 추가하는 줄은 관리번호를 비워 둡니다.'],
+      ['5. 관리번호가 있는 줄은 그 기기를 수정합니다. 빈 칸은 기존 값을 유지합니다. 목록에서 지운 줄은 삭제되지 않으니 삭제는 화면에서 하세요.'],
+      ['6. 실 이름을 지도(실내 편집)의 실 이름과 똑같이 적으면 지도 위치가 자동으로 잡힙니다. 다르면 나중에 [지도에서 지정]으로 고칩니다.'],
+      ['7. 다 적었으면 「Excel 통합 문서(*.xlsx)」로 저장하고 [엑셀 올리기]로 올립니다.'], [''],
+      ['※ 기기 목록과 사용자 이름은 학교 내부 자료입니다. 외부로 보내거나 인터넷에 올리지 마세요.']];
+    await download('/xlsx/template', { sheets: [
+      { name: '정보화기기', rows, widths: AS_COLS.map(c => c[2]), lists: { 1: kinds, 4: statuses, 8: buildingIds().map(bname), 9: ['지하', '1층', '2층', '3층', '4층', '옥상', '실외'] } },
+      { name: '작성 안내', rows: guide, widths: [110], header: false }] }, `정보화기기_목록_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    say(el('assetDialog'), `엑셀 양식을 내려받았습니다(현재 ${assets.length}줄 포함). 고친 뒤 [엑셀 올리기]로 올리세요.`);
+  });
+  el('asXlsxOpen').onclick = () => { el('asForm').hidden = true; el('asXlsx').hidden = false; el('asXlsxOut').innerHTML = ''; el('asXlsxFile').value = ''; };
+  el('asXlsxClose').onclick = () => { el('asXlsx').hidden = true; };
+  el('asXlsxFile').onchange = () => act(el('assetDialog'), async () => {
+    const file = el('asXlsxFile').files[0]; if (!file) return;
+    if (file.size > 5 * 1024 * 1024) throw Error('엑셀 파일은 5MB 이하만 올릴 수 있습니다.');
+    const b64 = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(Error('파일을 읽지 못했습니다.')); r.readAsDataURL(file); });
+    const rows = (await api('/xlsx/parse', { file: b64 })).rows;
+    const hi = rows.slice(0, 10).findIndex(r => r.some(c => AS_ALIASES.kind.includes(norm(c))));
+    if (hi < 0) throw Error('머리글 줄(종류)을 찾지 못했습니다. 내려받은 양식을 사용하세요.');
+    const map = {};
+    rows[hi].forEach((c, i) => { const k = Object.keys(AS_ALIASES).find(k => AS_ALIASES[k].includes(norm(c))); if (k && !(k in map)) map[k] = i; });
+    const byId = new Map(assets.map(a => [a.id, a])), seen = new Set(), checked = [], perRoom = {};
+    rows.slice(hi + 1).forEach((r, n) => {
+      const get = k => map[k] === undefined ? '' : String(r[map[k]] ?? '').trim();
+      if (Object.keys(map).every(k => !get(k))) return;
+      const item = {}, warn = [], line = hi + n + 2;
+      let error = '';
+      const id = get('id').toLowerCase(), old = id ? byId.get(id) : null;
+      if (id && !old) warn.push('관리번호가 현재 목록에 없어 새로 등록');
+      if (old) { if (seen.has(id)) error = '엑셀 안에서 관리번호가 중복됨'; seen.add(id); item.id = id; }
+      for (const k of ['name', 'owner', 'model', 'serial', 'room', 'note', 'status']) { const v = get(k); if (v) item[k] = v; }
+      const kind = parseKind(get('kind'));
+      if (kind) item.kind = kind; else if (kind === null) error ||= `종류 '${get('kind')}'을(를) 알 수 없음`; else if (!old) error ||= '종류가 비어 있음';
+      if (get('qty')) { const q = Number(get('qty').replace(/[,대개]/g, '')); if (Number.isInteger(q) && q >= 1 && q <= 9999) item.qty = q; else error ||= `수량 '${get('qty')}'이(가) 올바르지 않음`; }
+      const b = parseBuilding(get('b')); if (b) item.b = b; else if (b === null) warn.push(`건물 '${get('b')}'을(를) 찾지 못해 비워 둠`);
+      const f = parseFloor(get('f')); if (f !== undefined && f !== null) item.f = f; else if (f === null) warn.push(`층 '${get('f')}'을(를) 알 수 없어 비워 둠`);
+      if (item.status && !statuses.includes(item.status)) { warn.push(`상태 '${item.status}'을(를) 알 수 없어 ${old ? '기존 값' : '「사용」'} 유지`); delete item.status; }
+      for (const [k, max] of [['name', 60], ['owner', 60], ['model', 120], ['serial', 300], ['room', 60], ['note', 300]]) if ((item[k] || '').length > max) error ||= `${k === 'serial' ? '시리얼' : k === 'note' ? '메모' : k}이(가) ${max}자보다 김`;
+      // 지도 위치: 새 기기이거나 장소가 바뀌었으면 실 이름으로 자동 배치
+      const fin = { b: item.b ?? old?.b, f: item.f ?? old?.f, room: item.room ?? old?.room };
+      const moved = old && ['b', 'f', 'room'].some(k => k in item && item[k] !== old[k]);
+      let mapNote = old && placed(old) && !moved ? '지도 위치 유지' : '';
+      if (!error && (!old || moved || !placed(old))) {
+        const k = `${fin.b}|${fin.f}|${norm(fin.room)}`, pos = placeByRoom(fin.b, fin.f, fin.room, perRoom[k] = (perRoom[k] ?? -1) + 1);
+        if (pos) { Object.assign(item, pos); mapNote = '지도 위치 자동'; }
+        else if (fin.room && typeof fin.f === 'number') mapNote = '지도에서 실을 찾지 못함';
+      }
+      if (!old && !error && assets.some(a => a.kind === item.kind && a.name === (item.name || item.kind) && a.b === (item.b ?? '') && a.f === (item.f ?? null) && a.room === (item.room ?? '')))
+        warn.push('⚠ 같은 기기가 이미 있음 — 같은 파일을 두 번 올렸다면 이 줄을 지우거나 관리번호를 적으세요');
+      checked.push({ line, item, warn, error, mapNote, fin, kind: error ? '오류' : old ? '수정' : '신규' });
+    });
+    if (!checked.length) throw Error('엑셀에 기기 줄이 없습니다.');
+    const good = checked.filter(c => !c.error), cnt = k => checked.filter(c => c.kind === k).length;
+    el('asXlsxOut').innerHTML = `<p>신규 <b>${cnt('신규')}</b>줄 · 수정 <b>${cnt('수정')}</b>줄 · 오류 <b class="${cnt('오류') ? 'dv-error' : ''}">${cnt('오류')}</b>줄 (오류 줄은 제외하고 반영합니다)</p>
+     <div class="dv-scroll" style="max-height:30vh"><table><thead><tr><th>줄</th><th>구분</th><th>종류</th><th>이름</th><th>수량</th><th>위치</th><th>확인</th></tr></thead><tbody>${
+      checked.map(c => `<tr><td>${c.line}</td><td>${c.kind === '오류' ? '<span class="dv-error">오류</span>' : h(c.kind)}</td><td>${h(c.item.kind ?? byId.get(c.item.id)?.kind)}</td><td>${h(c.item.name)}</td><td>${h(c.item.qty)}</td>
+       <td>${h([bname(c.fin.b), floorText(c.fin.f), c.fin.room].filter(Boolean).join(' '))}</td><td class="${c.error ? 'dv-error' : 'dv-muted'}">${h(c.error || [c.mapNote, ...c.warn].filter(Boolean).join(', '))}</td></tr>`).join('')
+    }</tbody></table></div>
+     <div class="dv-bar"><button class="primary" id="asXlsxApply" ${good.length ? '' : 'disabled'}>${good.length}줄 반영하기</button></div>`;
+    el('asXlsxApply').onclick = () => act(el('assetDialog'), async () => {
+      const r = await api('/assets/import', { items: good.map(c => c.item) });
+      assets = r.assets; drawAssets(); redraw(); el('asXlsx').hidden = true;
+      say(el('assetDialog'), `엑셀을 반영했습니다. 새로 ${r.added}줄, 수정 ${r.updated}줄` + (r.skipped.length ? `, 제외 ${r.skipped.length}줄: ${r.skipped.join(' / ')}` : '.')
+        + (r.added ? ' 더 고칠 때는 양식을 다시 내려받아 쓰세요(새 줄에 관리번호가 붙습니다).' : ''), r.skipped.length > 0);
+    });
+  });
+
+  // ---------------------------------------------------------------- locate / spot
+  function locate(d) {
+    if (!d || !placed(d)) return;
+    if (session()) return note('현재 편집을 먼저 저장하거나 취소해 주세요.');
+    if (!belongsToBuilding(d.b || 'unknown', selectedBuilding())) el('building').value = 'all';
+    focusKey = groupKey(d); if (floor !== String(d.f)) selectFloor(String(d.f)); else redraw();
+    document.querySelector('.viewer')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    clearTimeout(locate.t); locate.t = setTimeout(() => { focusKey = null; redraw(); }, 6000);
+  }
+  let spotRoomKey = null;
+  function openSpot(key) {
+    const list = items().filter(d => placed(d) && groupKey(d) === key);
+    if (!list.length) return;
+    el('spotTitle').textContent = where(list[0]);
+    el('spotRows').innerHTML = list.map(d => `<tr><td>${KIND_ICON[d.kind] || ''} ${h(d.kind)}</td><td><b>${h(d.name)}</b>${d.qty > 1 ? ` · ${d.qty}대` : ''}${d.owner ? `<br><span class="dv-muted">${h(d.owner)}</span>` : ''}${d.ip ? `<br><span class="dv-muted">${h(d.ip)}</span>` : ''}</td>
+      <td><span class="dv-pill ${d.status === '보관' ? 'store' : ''}">${h(d.status)}</span></td>
+      <td>${d.type === 'printer' ? `<a class="dv-connect" href="/api/devices/printers/${h(d.id)}/connect.cmd" download data-connect>연결하기</a>` : ''}
+       ${admin() ? `<button data-spot-edit="${d.type}:${h(d.id)}">수정</button>` : ''}</td></tr>`).join('');
+    const found = list[0].roomId && findRoom(list[0].b, list[0].f, list[0].roomId);
+    spotRoomKey = found ? roomKey(found.part, list[0].f, found.room) : null;
+    el('spotRoom').hidden = !spotRoomKey; say(el('dvSpot'), ''); el('dvSpot').showModal();
+  }
+  el('spotRows').onclick = e => {
+    if (e.target.closest('[data-connect]')) return say(el('dvSpot'), '연결 파일을 내려받았습니다. 파일을 열고 권한 확인 창에서 [예]를 누르세요.');
+    const ed = e.target.closest('[data-spot-edit]'); if (!ed) return;
+    const [type, id] = ed.dataset.spotEdit.split(':'); el('dvSpot').close();
+    if (type === 'printer') return window.CampusPrinters?.open(id);
+    nav.onclick(); setTimeout(() => openAsset(assets.find(a => a.id === id)), 0);
+  };
+  el('spotRoom').onclick = () => { el('dvSpot').close(); openRoom(spotRoomKey); };
+
+  // ---------------------------------------------------------------- room plan & seats
+  let rp = null; // {key, part, f, room, seats, selected, dirty, W, H}
+  const PAD = 16;
+  function openRoom(key, seatId) {
+    const r = roomFromKey(key);
+    if (!r) return note('실 정보를 찾지 못했습니다. 실내 편집에서 실이 바뀌었는지 확인하세요.');
+    const rect = roomRect(r.part, r.room), sx = rect.w * 7.3, sy = rect.d * 6.6, s = Math.min(900 / sx, 520 / sy);
+    // 복도처럼 길쭉한 실도 자리를 놓을 수 있게 짧은 쪽을 최소 크기로 늘립니다(비율은 다소 달라짐).
+    rp = { key, ...r, rect, seats: JSON.parse(JSON.stringify(seatRooms[key] || [])), selected: seatId || null, dirty: false, W: Math.max(320, sx * s), H: Math.max(220, sy * s) };
+    el('rpTitle').textContent = `${bname(r.part.id)} ${floorName(r.f)} · ${r.room.name}`;
+    el('rpHelp').textContent = admin() ? '자리를 끌어 옮기고, 클릭해 선생님 이름을 적은 뒤 [자리 저장]을 누르세요. 위쪽이 북쪽입니다.' : '위쪽이 북쪽입니다. 자리를 누르면 이름과 메모를 볼 수 있습니다.';
+    say(el('roomPlanDialog'), seatId ? `'${rp.seats.find(s => s.id === seatId)?.name || ''}' 자리를 표시했습니다.` : '');
+    drawRoom(); el('roomPlanDialog').showModal();
+  }
+  function roomDevices() {
+    return items().filter(d => placed(d) && d.f === rp.f && (d.roomId ? d.roomId === rp.room.id && d.b === rp.part.id : inside(rp.rect, d.x, d.y)));
+  }
+  function drawRoom() {
+    const { W, H } = rp, svg = el('rpSvg');
+    svg.setAttribute('viewBox', `0 0 ${W + PAD * 2} ${H + PAD * 2}`);
+    let out = `<rect x="${PAD}" y="${PAD}" width="${W}" height="${H}" fill="white" stroke="#64748b" stroke-width="2"/>`;
+    for (const s of rp.seats) {
+      const x = PAD + W * s.x / 100, y = PAD + H * s.y / 100, w = W * s.w / 100, d = H * s.d / 100, sel = s.id === rp.selected;
+      const fs = Math.max(8, Math.min(14, w / Math.max(3, Array.from(s.name || '빈 자리').length) * 1.1, d / 2.6));
+      out += `<g data-seat="${h(s.id)}"><title>${h((s.name || '빈 자리') + (s.note ? ' · ' + s.note : ''))}</title>
+        <rect x="${x}" y="${y}" width="${w}" height="${d}" rx="4" fill="${s.name ? '#ede9fe' : '#f8fafc'}" stroke="${sel ? '#f59e0b' : '#7c3aed'}" stroke-width="${sel ? 3 : 1.2}" ${s.name ? '' : 'stroke-dasharray="4 3"'}/>
+        <text x="${x + w / 2}" y="${y + d / 2 + (s.note ? -1 : fs * .35)}" text-anchor="middle" font-size="${fs}" font-weight="600" fill="${s.name ? '#3b0764' : '#94a3b8'}" pointer-events="none">${h(s.name || '빈 자리')}</text>
+        ${s.note ? `<text x="${x + w / 2}" y="${y + d / 2 + fs}" text-anchor="middle" font-size="${fs * .75}" fill="#6b7280" pointer-events="none">${h(s.note)}</text>` : ''}</g>`;
+    }
+    const devs = roomDevices();
+    for (const d of devs) {
+      const x = PAD + W * Math.max(0, Math.min(1, (d.x - rp.rect.x) / rp.rect.w)), y = PAD + H * Math.max(0, Math.min(1, (d.y - rp.rect.y) / rp.rect.d));
+      out += `<g pointer-events="visible"><title>${h(`${d.kind} · ${d.name}${d.qty > 1 ? ` ${d.qty}대` : ''} · ${d.status}`)}</title><circle cx="${x}" cy="${y}" r="11" fill="${d.status === '보관' ? '#fef3c7' : '#ccfbf1'}" stroke="#0f766e"/><text x="${x}" y="${y + 5}" text-anchor="middle" font-size="13" pointer-events="none">${KIND_ICON[d.kind] || '▪'}</text></g>`;
+    }
+    out += `<text x="${PAD + W / 2}" y="${PAD - 4}" text-anchor="middle" font-size="10" fill="#64748b">N · 북</text>`;
+    svg.innerHTML = out;
+    const sel = rp.seats.find(s => s.id === rp.selected);
+    el('rpSeatForm').hidden = !sel || !admin();
+    if (sel) { el('rpName').value = sel.name; el('rpNote').value = sel.note; el('rpW').value = sel.w; el('rpD').value = sel.d; }
+    const devText = devs.map(d => `${KIND_ICON[d.kind] || ''}${h(d.name)}${d.qty > 1 ? ` ${d.qty}대` : ''}`).join(', ');
+    el('rpRowsList').innerHTML = rp.seats.length || devs.length
+      ? rp.seats.slice().sort((a, b) => a.y - b.y || a.x - b.x).map((s, i) => `<tr><td>${h(s.name || '빈 자리')}</td><td>${h(s.note)}</td><td>${i === 0 ? devText : ''}</td></tr>`).join('') || `<tr><td colspan="2" class="dv-muted">등록된 자리가 없습니다.</td><td>${devText}</td></tr>`
+      : `<tr><td colspan="3" class="dv-muted">등록된 자리와 기기가 없습니다.${admin() ? ' [＋ 자리 추가]나 [격자로 추가]를 누르세요.' : ''}</td></tr>`;
+  }
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  function svgPoint(e) { const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(el('rpSvg').getScreenCTM().inverse()); return { x: (p.x - PAD) / rp.W * 100, y: (p.y - PAD) / rp.H * 100 }; }
+  function defaultSize() { return { w: clamp(78 / rp.W * 100, 3, 40), d: clamp(46 / rp.H * 100, 3, 40) }; }
+  let seatDrag = null;
+  el('rpSvg').onpointerdown = e => {
+    const g = e.target.closest('[data-seat]');
+    rp.selected = g ? g.dataset.seat : null;
+    if (g && admin()) { const s = rp.seats.find(s => s.id === g.dataset.seat), p = svgPoint(e); seatDrag = { s, dx: p.x - s.x, dy: p.y - s.y }; el('rpSvg').setPointerCapture(e.pointerId); }
+    drawRoom();
+  };
+  el('rpSvg').onpointermove = e => {
+    if (!seatDrag) return;
+    const p = svgPoint(e), s = seatDrag.s;
+    s.x = Math.round(clamp(p.x - seatDrag.dx, 0, 100 - s.w) * 100) / 100; s.y = Math.round(clamp(p.y - seatDrag.dy, 0, 100 - s.d) * 100) / 100;
+    rp.dirty = true; drawRoom();
+  };
+  el('rpSvg').onpointerup = el('rpSvg').onpointercancel = () => { seatDrag = null; };
+  const selSeat = () => rp.seats.find(s => s.id === rp.selected);
+  el('rpName').oninput = () => { const s = selSeat(); if (s) { s.name = el('rpName').value; rp.dirty = true; drawRoom(); el('rpName').focus(); } };
+  el('rpNote').oninput = () => { const s = selSeat(); if (s) { s.note = el('rpNote').value; rp.dirty = true; drawRoom(); el('rpNote').focus(); } };
+  for (const [id, k] of [['rpW', 'w'], ['rpD', 'd']]) el(id).onchange = () => {
+    const s = selSeat(); if (!s) return; s[k] = clamp(+el(id).value || s[k], 1, 100); s[k === 'w' ? 'x' : 'y'] = clamp(s[k === 'w' ? 'x' : 'y'], 0, 100 - s[k]); rp.dirty = true; drawRoom();
+  };
+  el('rpDelete').onclick = () => { rp.seats = rp.seats.filter(s => s.id !== rp.selected); rp.selected = null; rp.dirty = true; drawRoom(); };
+  el('rpAdd').onclick = () => {
+    if (rp.seats.length >= 200) return say(el('roomPlanDialog'), '한 실에 200자리까지 둘 수 있습니다.', true);
+    const { w, d } = defaultSize(), n = rp.seats.length % 10;
+    const s = { id: newId(), name: '', note: '', w, d, x: clamp(50 - w / 2 + n * 2, 0, 100 - w), y: clamp(50 - d / 2 + n * 2, 0, 100 - d) };
+    rp.seats.push(s); rp.selected = s.id; rp.dirty = true; drawRoom(); el('rpName').focus();
+  };
+  el('rpGrid').onclick = () => {
+    const R = clamp(Math.round(+el('rpRows').value || 1), 1, 20), C = clamp(Math.round(+el('rpCols').value || 1), 1, 20);
+    if (rp.seats.length + R * C > 200) return say(el('roomPlanDialog'), '한 실에 200자리까지 둘 수 있습니다.', true);
+    const cw = 84 / C, cd = 84 / R;
+    for (let i = 0; i < R; i++) for (let j = 0; j < C; j++)
+      rp.seats.push({ id: newId(), name: '', note: '', x: Math.round((8 + j * cw + cw * .08) * 100) / 100, y: Math.round((8 + i * cd + cd * .12) * 100) / 100, w: Math.round(cw * .84 * 100) / 100, d: Math.round(cd * .7 * 100) / 100 });
+    rp.dirty = true; rp.selected = null; drawRoom(); say(el('roomPlanDialog'), `${R * C}자리를 추가했습니다. 자리를 눌러 이름을 적으세요.`);
+  };
+  el('rpSave').onclick = () => act(el('roomPlanDialog'), async () => {
+    seatRooms = (await api('/seats', { room: rp.key, seats: rp.seats.map(({ id, name, note, x, y, w, d }) => ({ id, name: name.trim(), note: note.trim(), x, y, w, d })) })).rooms;
+    rp.dirty = false; fillSeatNames(); redraw(); say(el('roomPlanDialog'), '자리 배치를 저장했습니다.');
+  });
+  el('roomPlanDialog').querySelector('.close').onclick = () => { if (rp?.dirty && admin() && !confirm('저장하지 않은 자리 변경이 있습니다. 닫을까요?')) return; el('roomPlanDialog').close(); };
+  el('roomPlanDialog').addEventListener('cancel', e => { if (rp?.dirty && admin() && !confirm('저장하지 않은 자리 변경이 있습니다. 닫을까요?')) e.preventDefault(); });
+
+  // ---------------------------------------------------------------- seat search
+  function fillSeatNames() {
+    const names = new Set(); for (const seats of Object.values(seatRooms)) for (const s of seats) if (s.name) names.add(s.name);
+    el('seatNames').innerHTML = [...names].sort((a, b) => a.localeCompare(b, 'ko')).map(n => `<option value="${h(n)}">`).join('');
+  }
+  function findSeat(q) {
+    q = q.trim().toLowerCase(); if (!q) return;
+    const hits = [];
+    for (const [key, seats] of Object.entries(seatRooms)) for (const s of seats) if (s.name && (s.name.toLowerCase().includes(q) || s.note.toLowerCase().includes(q))) hits.push({ key, s, exact: s.name.toLowerCase() === q });
+    hits.sort((a, b) => b.exact - a.exact);
+    const hit = hits.find(x => roomFromKey(x.key));
+    if (!hit) return note(`'${q}' 자리를 찾지 못했습니다.`);
+    const r = roomFromKey(hit.key);
+    if (!session()) { if (!belongsToBuilding(r.part.id, selectedBuilding())) el('building').value = 'all'; el('seatLayerToggle').checked = true; if (floor !== String(r.f)) selectFloor(String(r.f)); }
+    openRoom(hit.key, hit.s.id);
+    if (hits.length > 1) say(el('roomPlanDialog'), `${hits.length}곳이 검색되어 첫 번째를 표시했습니다: ` + hits.slice(0, 5).map(x => x.s.name).join(', '));
+  }
+  el('seatSearch').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); findSeat(el('seatSearch').value); } });
+  el('seatSearch').addEventListener('change', () => { if (el('seatNames').querySelector(`option[value="${CSS.escape(el('seatSearch').value)}"]`)) findSeat(el('seatSearch').value); });
+  el('dvLayerToggle').onchange = el('seatLayerToggle').onchange = redraw;
+  el('dvPickCancel').onclick = () => endPick(null);
+  document.addEventListener('keydown', e => { if (picking && e.key === 'Escape') endPick(null); });
+
+  window.addEventListener('campus-devices-changed', () => { load().catch(() => {}); });
+  window.CampusDeviceMap = { pick, locate, reload: load };
+  load().catch(e => console.warn('기기 정보를 불러오지 못했습니다:', e.message));
+})();
