@@ -1,0 +1,684 @@
+{
+ "staff": [
+  {
+   "id": "T001",
+   "name": "김가람",
+   "dept": "교무기획부",
+   "position": "부장",
+   "subject": "국어",
+   "homeroom": "",
+   "extension": "201",
+   "shoe": "A-01",
+   "workplace": "2층 교무실",
+   "active": true,
+   "mobile": "010-0000-0001",
+   "birthDate": "1975-03-14",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    },
+    {
+     "year": "2025",
+     "title": "개인정보 보호 연수(샘플)",
+     "hours": "2",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "id": "T002",
+   "name": "이나래",
+   "dept": "교무기획부",
+   "position": "교사",
+   "subject": "수학",
+   "homeroom": "1-1",
+   "extension": "202",
+   "shoe": "A-02",
+   "workplace": "2층 교무실",
+   "active": true,
+   "mobile": "010-0000-0002",
+   "birthDate": "1988-07-02",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "id": "T003",
+   "name": "박다온",
+   "dept": "학생안전부",
+   "position": "부장",
+   "subject": "체육",
+   "homeroom": "",
+   "extension": "211",
+   "shoe": "A-03",
+   "workplace": "1층 학생안전부실",
+   "active": true,
+   "mobile": "010-0000-0003",
+   "birthDate": "1979-11-20",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    },
+    {
+     "year": "2025",
+     "title": "개인정보 보호 연수(샘플)",
+     "hours": "2",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "id": "T004",
+   "name": "최라온",
+   "dept": "학생안전부",
+   "position": "교사",
+   "subject": "영어",
+   "homeroom": "1-2",
+   "extension": "212",
+   "shoe": "A-04",
+   "workplace": "1층 학생안전부실",
+   "active": true,
+   "mobile": "010-0000-0004",
+   "birthDate": "1991-01-09",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "id": "T005",
+   "name": "정마루",
+   "dept": "연구정보부",
+   "position": "부장",
+   "subject": "정보",
+   "homeroom": "",
+   "extension": "221",
+   "shoe": "A-05",
+   "workplace": "3층 연구정보부실",
+   "active": true,
+   "mobile": "010-0000-0005",
+   "birthDate": "1983-05-30",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    },
+    {
+     "year": "2025",
+     "title": "개인정보 보호 연수(샘플)",
+     "hours": "2",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "id": "T006",
+   "name": "강바다",
+   "dept": "연구정보부",
+   "position": "교사",
+   "subject": "과학",
+   "homeroom": "2-1",
+   "extension": "222",
+   "shoe": "A-06",
+   "workplace": "3층 연구정보부실",
+   "active": true,
+   "mobile": "010-0000-0006",
+   "birthDate": "1994-09-17",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "id": "T007",
+   "name": "조새봄",
+   "dept": "1학년부",
+   "position": "부장",
+   "subject": "사회",
+   "homeroom": "",
+   "extension": "231",
+   "shoe": "B-01",
+   "workplace": "1학년 교무실",
+   "active": true,
+   "mobile": "010-0000-0007",
+   "birthDate": "1981-02-25",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    },
+    {
+     "year": "2025",
+     "title": "개인정보 보호 연수(샘플)",
+     "hours": "2",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "id": "T008",
+   "name": "윤아라",
+   "dept": "2학년부",
+   "position": "부장",
+   "subject": "국어",
+   "homeroom": "",
+   "extension": "241",
+   "shoe": "B-02",
+   "workplace": "2학년 교무실",
+   "active": true,
+   "mobile": "010-0000-0008",
+   "birthDate": "1977-12-03",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "id": "T009",
+   "name": "장하늘",
+   "dept": "2학년부",
+   "position": "교사",
+   "subject": "수학",
+   "homeroom": "2-2",
+   "extension": "242",
+   "shoe": "B-03",
+   "workplace": "2학년 교무실",
+   "active": true,
+   "mobile": "010-0000-0009",
+   "birthDate": "1996-04-11",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    },
+    {
+     "year": "2025",
+     "title": "개인정보 보호 연수(샘플)",
+     "hours": "2",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "id": "T010",
+   "name": "임도담",
+   "dept": "행정실",
+   "position": "실장",
+   "subject": "",
+   "homeroom": "",
+   "extension": "101",
+   "shoe": "C-01",
+   "workplace": "행정실",
+   "active": true,
+   "mobile": "010-0000-0010",
+   "birthDate": "1972-08-08",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "id": "T011",
+   "name": "한여름",
+   "dept": "행정실",
+   "position": "주무관",
+   "subject": "",
+   "homeroom": "",
+   "extension": "102",
+   "shoe": "C-02",
+   "workplace": "행정실",
+   "active": true,
+   "mobile": "010-0000-0011",
+   "birthDate": "1990-06-21",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    },
+    {
+     "year": "2025",
+     "title": "개인정보 보호 연수(샘플)",
+     "hours": "2",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "id": "T012",
+   "name": "이나래",
+   "dept": "1학년부",
+   "position": "교사",
+   "subject": "음악",
+   "homeroom": "1-3",
+   "extension": "232",
+   "shoe": "B-04",
+   "workplace": "1학년 교무실",
+   "active": true,
+   "mobile": "010-0000-0012",
+   "birthDate": "1993-10-05",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    }
+   ]
+  }
+ ],
+ "duty": [
+  {
+   "title": "교육과정 편성·운영",
+   "team": "교무기획부",
+   "staffId": "T001",
+   "year": "2026",
+   "order": 1
+  },
+  {
+   "title": "학적·성적 관리",
+   "team": "교무기획부",
+   "staffId": "T002",
+   "year": "2026",
+   "order": 2
+  },
+  {
+   "title": "생활지도 총괄",
+   "team": "학생안전부",
+   "staffId": "T003",
+   "year": "2026",
+   "order": 3
+  },
+  {
+   "title": "학교폭력 예방",
+   "team": "학생안전부",
+   "staffId": "T004",
+   "year": "2026",
+   "order": 4
+  },
+  {
+   "title": "정보화 기기·네트워크",
+   "team": "연구정보부",
+   "staffId": "T005",
+   "year": "2026",
+   "order": 5
+  },
+  {
+   "title": "전자칠판·프린터 관리",
+   "team": "연구정보부",
+   "staffId": "T006",
+   "year": "2026",
+   "order": 6
+  },
+  {
+   "title": "1학년 교육과정",
+   "team": "1학년부",
+   "staffId": "T007",
+   "year": "2026",
+   "order": 7
+  },
+  {
+   "title": "2학년 진로 지도",
+   "team": "2학년부",
+   "staffId": "T008",
+   "year": "2026",
+   "order": 8
+  },
+  {
+   "title": "예산·회계",
+   "team": "행정실",
+   "staffId": "T010",
+   "year": "2026",
+   "order": 9
+  },
+  {
+   "title": "물품 구매",
+   "team": "행정실",
+   "staffId": "T011",
+   "year": "2026",
+   "order": 10
+  },
+  {
+   "title": "방과후 학교",
+   "team": "교무기획부",
+   "staffId": "",
+   "year": "2026",
+   "note": "담당자 미정(샘플)",
+   "order": 11
+  }
+ ],
+ "guide": [
+  {
+   "category": "공문 양식",
+   "title": "공문 작성 기본 규칙",
+   "order": 1,
+   "tags": "공문 들여쓰기 항목 끝",
+   "body": "1. 항목 기호는 1. → 가. → 1) → 가) → (1) → (가) 순서로 씁니다.\n2. 하위 항목은 상위 항목보다 두 글자씩 들여 씁니다.\n3. 본문이 끝나면 한 칸 띄우고 '끝.'을 씁니다.\n4. 날짜는 2026. 3. 2. 처럼 마침표로 구분합니다.\n(샘플 학교의 예시입니다. 실제 규칙은 학교 안내를 따르세요.)"
+  },
+  {
+   "category": "결재라인",
+   "title": "일반 공문 결재라인",
+   "order": 2,
+   "tags": "결재 기안 협조",
+   "body": "기안자 → 부장 → 교감 → 교장\n예산이 드는 문서는 행정실장 협조를 추가합니다.\n(샘플)"
+  },
+  {
+   "category": "결재라인",
+   "title": "출장·연가 신청",
+   "order": 3,
+   "tags": "연가 출장 복무",
+   "body": "신청자 → 부장 → 교감\n하루 전까지 신청합니다. (샘플)"
+  },
+  {
+   "category": "사용법",
+   "title": "프린터 연결하기",
+   "order": 4,
+   "tags": "프린터 인쇄",
+   "body": "왼쪽 메뉴의 프린터 안내를 열고, 내 자리와 가까운 프린터를 고른 뒤 안내대로 연결합니다. (샘플)"
+  },
+  {
+   "category": "사용법",
+   "title": "전자칠판 켜고 끄기",
+   "order": 5,
+   "tags": "전자칠판 TV",
+   "body": "리모컨 전원 버튼을 3초 누릅니다. 수업 뒤에는 꼭 끄고 나옵니다. (샘플)"
+  },
+  {
+   "category": "사용법",
+   "title": "메신저 설정",
+   "order": 6,
+   "tags": "메신저 쪽지",
+   "body": "교무실 PC에서 학교 메신저를 설치하고, 행정실에서 안내받은 아이디로 로그인합니다. (샘플)"
+  }
+ ],
+ "account": [
+  {
+   "site": "예시 물품 구매 사이트(샘플)",
+   "url": "https://example.com",
+   "note": "가상 계정입니다. 실제 계정으로 바꿔 쓰세요.",
+   "username": "sample-school",
+   "password": "example-not-real",
+   "order": 1
+  }
+ ],
+ "event": [
+  {
+   "start": "2026-03-02",
+   "title": "입학식·개학식",
+   "category": "행사"
+  },
+  {
+   "start": "2026-04-27",
+   "end": "2026-04-30",
+   "title": "1학기 중간고사",
+   "category": "시험"
+  },
+  {
+   "start": "2026-07-06",
+   "end": "2026-07-09",
+   "title": "1학기 기말고사",
+   "category": "시험"
+  },
+  {
+   "start": "2026-07-22",
+   "end": "2026-08-16",
+   "title": "여름방학",
+   "category": "방학"
+  },
+  {
+   "start": "2026-10-15",
+   "end": "2026-10-16",
+   "title": "학교 축제",
+   "category": "행사"
+  },
+  {
+   "start": "2026-12-28",
+   "end": "2027-02-28",
+   "title": "겨울방학",
+   "category": "방학"
+  }
+ ],
+ "room": [
+  {
+   "name": "1-1 교실",
+   "kind": "일반교실",
+   "building": "본관",
+   "floor": "2층",
+   "use": "1학년 1반",
+   "capacity": 28,
+   "managerId": "T002"
+  },
+  {
+   "name": "1-2 교실",
+   "kind": "일반교실",
+   "building": "본관",
+   "floor": "2층",
+   "use": "1학년 2반",
+   "capacity": 28,
+   "managerId": "T004"
+  },
+  {
+   "name": "과학실",
+   "kind": "특별실",
+   "building": "별관",
+   "floor": "1층",
+   "use": "과학 실험",
+   "capacity": 30,
+   "managerId": "T006"
+  },
+  {
+   "name": "컴퓨터실",
+   "kind": "특별실",
+   "building": "별관",
+   "floor": "3층",
+   "use": "정보 수업",
+   "capacity": 32,
+   "managerId": "T005"
+  },
+  {
+   "name": "음악실",
+   "kind": "특별실",
+   "building": "별관",
+   "floor": "2층",
+   "use": "음악 수업",
+   "capacity": 30,
+   "managerId": "T012"
+  },
+  {
+   "name": "2층 교무실",
+   "kind": "교무·행정",
+   "building": "본관",
+   "floor": "2층",
+   "use": "교무기획부"
+  },
+  {
+   "name": "행정실",
+   "kind": "교무·행정",
+   "building": "본관",
+   "floor": "1층",
+   "use": "행정",
+   "managerId": "T010"
+  },
+  {
+   "name": "보건실",
+   "kind": "지원시설",
+   "building": "본관",
+   "floor": "1층",
+   "use": "보건"
+  },
+  {
+   "name": "체육관",
+   "kind": "체육·강당",
+   "building": "체육관",
+   "floor": "1층",
+   "use": "체육·행사",
+   "capacity": 300,
+   "managerId": "T003"
+  }
+ ],
+ "onboarding": [
+  {
+   "id": "ob1",
+   "title": "내 자리·신발장·내선번호 확인",
+   "detail": "지도에서 내 자리를 찾고, 신발장 번호와 내선번호를 확인합니다.",
+   "target": "seat",
+   "order": 1,
+   "sample": false
+  },
+  {
+   "id": "ob2",
+   "title": "프린터 연결",
+   "detail": "내 자리와 가까운 프린터를 연결합니다.",
+   "target": "printer",
+   "order": 2,
+   "sample": false
+  },
+  {
+   "id": "ob3",
+   "title": "메신저 설정",
+   "detail": "학교 메신저를 설치하고 로그인합니다.",
+   "target": "guides:사용법",
+   "order": 3,
+   "sample": false
+  },
+  {
+   "id": "ob4",
+   "title": "전자칠판 사용법 익히기",
+   "detail": "교실 전자칠판을 켜고 끄는 방법을 봅니다.",
+   "target": "guides:사용법",
+   "order": 4,
+   "sample": false
+  },
+  {
+   "id": "ob5",
+   "title": "결재라인 확인",
+   "detail": "공문과 복무 신청의 결재 순서를 확인합니다.",
+   "target": "guides:결재라인",
+   "order": 5,
+   "sample": false
+  },
+  {
+   "id": "ob6",
+   "title": "업무분장 확인",
+   "detail": "내 업무와 함께 일하는 선생님을 확인합니다.",
+   "target": "duties",
+   "order": 6,
+   "sample": false
+  }
+ ],
+ "school": {
+  "level": "고등학교",
+  "address": "가상시 샘플구 예시로 1 (가상 주소)",
+  "phone": "000-000-0000",
+  "fax": "000-000-0001",
+  "note": "CampusView 시연용 가상 학교입니다. 실제 학교 자료가 아닙니다.",
+  "grades": [
+   {
+    "grade": 1,
+    "classes": [
+     {
+      "no": 1,
+      "boys": 13,
+      "girls": 12
+     },
+     {
+      "no": 2,
+      "boys": 14,
+      "girls": 11
+     },
+     {
+      "no": 3,
+      "boys": 15,
+      "girls": 10
+     }
+    ]
+   },
+   {
+    "grade": 2,
+    "classes": [
+     {
+      "no": 1,
+      "boys": 13,
+      "girls": 12
+     },
+     {
+      "no": 2,
+      "boys": 14,
+      "girls": 11
+     },
+     {
+      "no": 3,
+      "boys": 15,
+      "girls": 10
+     }
+    ]
+   },
+   {
+    "grade": 3,
+    "classes": [
+     {
+      "no": 1,
+      "boys": 13,
+      "girls": 12
+     },
+     {
+      "no": 2,
+      "boys": 14,
+      "girls": 11
+     },
+     {
+      "no": 3,
+      "boys": 15,
+      "girls": 10
+     }
+    ]
+   }
+  ]
+ }
+}

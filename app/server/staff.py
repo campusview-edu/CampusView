@@ -1,0 +1,777 @@
+"""School administration and onboarding (stage 1 of the timetable/admin extension).
+
+One staff master table feeds every staff list (alphabetical, by age, training register,
+extension numbers, emergency contacts, shoe lockers, duty table, seat cards). Other
+administration documents are kept as small records (duties, guides, shared accounts,
+school calendar, rooms, onboarding checklist) instead of uploaded files.
+
+Sensitivity tiers
+  public : anyone who may view the board
+  staff  : a signed-in staff member or an administrator
+           -> mobile phone, birth date, training records, emergency notes, shared accounts
+  admin  : the existing CampusView administrator, the only one who edits
+
+Sensitive values are encrypted with vault.py before they reach SQLite, every look at them is
+written to staff_access_log, and every edit to staff_change_log.
+
+Standard library only. Wired into server.py through initialize(), current(), get(), mutate().
+"""
+import base64
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import time
+from datetime import date, datetime, timezone
+from http.cookies import SimpleCookie
+from pathlib import Path
+from urllib.parse import urlsplit, parse_qs
+
+import importlib.util
+_here = Path(__file__).resolve().parent
+_spec = importlib.util.spec_from_file_location('campus_vault', _here / 'vault.py')
+vault = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(vault)
+
+COOKIE = 'campus_staff'
+SESSION_SECONDS = 8 * 3600
+HASH_ROUNDS = 600_000          # same strength as the administrator password
+PASSWORD_MIN = 8
+LOG_KEEP = 5000
+
+STAFF_ID = re.compile(r'[A-Za-z0-9_-]{1,20}')
+RECORD_ID = re.compile(r'[0-9a-z]{1,24}')
+DATE = re.compile(r'\d{4}-\d{2}-\d{2}')
+_CTRL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
+
+GUIDE_CATEGORIES = ('사용법', '결재라인', '공문 양식', '학교 규정', '기타')
+ROOM_KINDS = ('일반교실', '특별실', '교무·행정', '지원시설', '체육·강당', '기타')
+TARGETS = ('staff', 'staff:extension', 'staff:shoe', 'staff:contacts', 'staff:training', 'duties',
+           'guides', 'guides:사용법', 'guides:결재라인', 'guides:공문 양식', 'accounts', 'school',
+           'rooms', 'calendar', 'seat', 'printer')
+
+# kind: (public fields, secret fields). A field is (name, type, limit, required).
+STAFF_PUBLIC = [('name', 'str', 40, True), ('dept', 'str', 40, False), ('position', 'str', 40, False),
+                ('subject', 'str', 40, False), ('homeroom', 'str', 20, False), ('extension', 'str', 20, False),
+                ('shoe', 'str', 20, False), ('workplace', 'str', 60, False), ('active', 'bool', 0, False)]
+STAFF_SECRET = [('mobile', 'str', 20, False), ('birthDate', 'date', 0, False), ('emergency', 'str', 120, False),
+                ('training', 'training', 50, False)]
+KINDS = {
+    'duty': ([('title', 'str', 80, True), ('team', 'str', 40, False), ('staffId', 'staff', 0, False),
+              ('year', 'year', 0, False), ('note', 'str', 200, False), ('order', 'int', 9999, False)], []),
+    'guide': ([('category', GUIDE_CATEGORIES, 0, True), ('title', 'str', 100, True), ('body', 'text', 8000, False),
+               ('tags', 'str', 120, False), ('order', 'int', 9999, False)], []),
+    'account': ([('site', 'str', 80, True), ('url', 'str', 200, False), ('note', 'str', 300, False),
+                 ('order', 'int', 9999, False)], [('username', 'str', 120, False), ('password', 'str', 200, False)]),
+    'event': ([('start', 'date', 0, True), ('end', 'date', 0, False), ('title', 'str', 100, True),
+               ('category', 'str', 20, False), ('note', 'str', 200, False)], []),
+    'room': ([('name', 'str', 60, True), ('kind', ROOM_KINDS, 0, False), ('building', 'str', 40, False),
+              ('floor', 'str', 10, False), ('use', 'str', 80, False), ('capacity', 'int', 999, False),
+              ('managerId', 'staff', 0, False), ('note', 'str', 200, False)], []),
+    'onboarding': ([('title', 'str', 80, True), ('detail', 'str', 300, False), ('target', TARGETS, 0, False),
+                    ('order', 'int', 9999, False)], []),
+}
+KIND_LABEL = {'staff': '교직원', 'duty': '업무분장', 'guide': '업무 가이드', 'account': '공용 계정',
+              'event': '학사일정', 'room': '교실', 'onboarding': '체크리스트'}
+LIMITS = {'staff': 600, 'duty': 1500, 'guide': 500, 'account': 200, 'event': 1000, 'room': 500, 'onboarding': 60}
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec='seconds')
+
+
+def _hash(password, salt):
+    return hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt), HASH_ROUNDS).hex()
+
+
+def _token_hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+# ------------------------------------------------------------------ storage
+def initialize(db, key_path, seed_path=None):
+    """Create tables, open the encryption key and load the sample seed once. Returns (vault, problem)."""
+    db.executescript('''
+        CREATE TABLE IF NOT EXISTS staff(id TEXT PRIMARY KEY, payload TEXT NOT NULL, secret TEXT,
+            pw_salt TEXT, pw_hash TEXT, registered_at TEXT, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS staff_sessions(token_hash TEXT PRIMARY KEY, staff_id TEXT NOT NULL,
+            csrf TEXT NOT NULL, expires REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS staff_records(kind TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL,
+            secret TEXT, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL, PRIMARY KEY(kind, id));
+        CREATE TABLE IF NOT EXISTS staff_onboarding_done(staff_id TEXT NOT NULL, item_id TEXT NOT NULL,
+            done_at TEXT NOT NULL, PRIMARY KEY(staff_id, item_id));
+        CREATE TABLE IF NOT EXISTS staff_access_log(seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL,
+            who TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL, ip TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS staff_change_log(seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL,
+            by TEXT NOT NULL, kind TEXT NOT NULL, item_id TEXT NOT NULL, action TEXT NOT NULL, changes TEXT NOT NULL);
+    ''')
+    encrypted = (db.execute("SELECT 1 FROM settings WHERE key='staffVaultCheck'").fetchone()
+                 or db.execute('SELECT 1 FROM staff WHERE secret IS NOT NULL').fetchone()
+                 or db.execute('SELECT 1 FROM staff_records WHERE secret IS NOT NULL').fetchone())
+    box, problem = vault.open_vault(key_path, bool(encrypted))
+    if box:
+        row = db.execute("SELECT value FROM settings WHERE key='staffVaultCheck'").fetchone()
+        if row:
+            try:
+                if box.decrypt(row['value']) != 'campusview':
+                    raise vault.VaultError('')
+            except vault.VaultError:
+                box, problem = None, '암호화 키가 이 자료와 맞지 않습니다. 따로 보관한 원래 키를 복원하세요.'
+        else:
+            db.execute("INSERT INTO settings VALUES('staffVaultCheck',?)", (box.encrypt('campusview'),))
+    if box and seed_path and Path(seed_path).exists() and not db.execute("SELECT 1 FROM settings WHERE key='staffSeeded'").fetchone():
+        load_seed(db, box, json.loads(Path(seed_path).read_text(encoding='utf-8')))
+    return box, problem
+
+
+def load_seed(db, box, seed):
+    sample = {'staff': [], 'records': []}
+    for item in seed.get('staff', []):
+        sid = item['id']
+        pub, sec = clean_staff(item)
+        db.execute('INSERT OR IGNORE INTO staff VALUES(?,?,?,?,?,?,?,?)',
+                   (sid, _dump(pub), box.encrypt(_dump(sec)) if sec else None, None, None, None, now(), '샘플 자료'))
+        if item.get('sample', True):
+            sample['staff'].append(sid)
+    for kind in KINDS:
+        for n, item in enumerate(seed.get(kind, [])):
+            rid = item.get('id') or f'{kind[:3]}{n:03d}'
+            pub, sec = clean_record(kind, item, db)
+            db.execute('INSERT OR IGNORE INTO staff_records VALUES(?,?,?,?,?,?)',
+                       (kind, rid, _dump(pub), box.encrypt(_dump(sec)) if sec else None, now(), '샘플 자료'))
+            if item.get('sample', True):
+                sample['records'].append([kind, rid])
+    if seed.get('school'):
+        db.execute("INSERT OR REPLACE INTO settings VALUES('staffSchool',?)", (_dump(clean_school(seed['school'])),))
+    db.execute("INSERT OR REPLACE INTO settings VALUES('staffSeeded',?)", (_dump(sample),))
+
+
+def _dump(v):
+    return json.dumps(v, ensure_ascii=False, separators=(',', ':'))
+
+
+def _text(v, limit, multiline=False):
+    if v is None:
+        return ''
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        v = str(v)
+    if not isinstance(v, str) or len(v) > limit:
+        raise ValueError(f'{limit}자 이하로 입력하세요.')
+    v = _CTRL.sub(' ', v)
+    if not multiline:
+        v = re.sub(r'[\r\n\t]+', ' ', v)
+    return v.strip()
+
+
+def _field(name, kind, limit, required, value, db):
+    label = FIELD_LABELS.get(name, name)
+    try:
+        if isinstance(kind, tuple):
+            v = _text(value, 40)
+            if v and v not in kind:
+                raise ValueError('목록에 있는 값을 고르세요: ' + ', '.join(kind))
+        elif kind == 'str':
+            v = _text(value, limit)
+        elif kind == 'text':
+            v = _text(value, limit, multiline=True)
+        elif kind == 'bool':
+            v = True if value is None else value
+            if not isinstance(v, bool):
+                raise ValueError('예/아니오 값이 필요합니다.')
+            return v
+        elif kind == 'int':
+            if value in (None, ''):
+                return None
+            if isinstance(value, str) and re.fullmatch(r'-?\d+', value.strip()):
+                value = int(value)
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= limit:
+                raise ValueError(f'0~{limit} 사이 숫자를 입력하세요.')
+            return value
+        elif kind == 'date':
+            v = _text(value, 10)
+            if v:
+                if not DATE.fullmatch(v):
+                    raise ValueError('YYYY-MM-DD 형식으로 입력하세요.')
+                date.fromisoformat(v)
+        elif kind == 'year':
+            v = _text(value, 4)
+            if v and not re.fullmatch(r'20\d\d', v):
+                raise ValueError('2026처럼 네 자리 연도를 입력하세요.')
+        elif kind == 'staff':
+            v = _text(value, 20)
+            if v and (not STAFF_ID.fullmatch(v) or not db.execute('SELECT 1 FROM staff WHERE id=?', (v,)).fetchone()):
+                raise ValueError('등록된 교직원을 고르세요.')
+        elif kind == 'training':
+            items = value or []
+            if not isinstance(items, list) or len(items) > limit:
+                raise ValueError(f'연수 기록은 {limit}건까지 입력할 수 있습니다.')
+            v = []
+            for t in items:
+                if not isinstance(t, dict):
+                    raise ValueError('연수 기록 형식이 올바르지 않습니다.')
+                row = {'year': _text(t.get('year'), 4), 'title': _text(t.get('title'), 100),
+                       'hours': _text(t.get('hours'), 10), 'note': _text(t.get('note'), 100)}
+                if row['title']:
+                    v.append(row)
+            return v
+        else:
+            raise ValueError('알 수 없는 항목입니다.')
+    except ValueError as e:
+        raise ValueError(f'{label}: {e}') from None
+    if required and not v:
+        raise ValueError(f'{label}을(를) 입력하세요.')
+    return v
+
+
+FIELD_LABELS = {'name': '이름', 'dept': '부서', 'position': '직위', 'subject': '담당 과목', 'homeroom': '담임 학급',
+                'extension': '내선번호', 'shoe': '신발장 번호', 'workplace': '근무 장소', 'mobile': '휴대전화',
+                'birthDate': '생년월일', 'emergency': '비상 연락 메모', 'training': '연수 기록', 'title': '제목',
+                'team': '부서·팀', 'staffId': '담당자', 'year': '학년도', 'note': '메모', 'order': '순서',
+                'category': '분류', 'body': '내용', 'tags': '검색어', 'site': '사이트', 'url': '주소',
+                'username': '아이디', 'password': '비밀번호', 'start': '시작일', 'end': '종료일', 'kind': '종류',
+                'building': '건물', 'floor': '층', 'use': '용도', 'capacity': '정원', 'managerId': '관리 교사',
+                'detail': '설명', 'target': '바로 가기', 'active': '재직'}
+
+
+def clean_staff(data, db=None):
+    if not isinstance(data, dict):
+        raise ValueError('교직원 정보 형식이 올바르지 않습니다.')
+    pub = {f: _field(f, k, n, r, data.get(f), db) for f, k, n, r in STAFF_PUBLIC}
+    sec = {f: _field(f, k, n, r, data.get(f), db) for f, k, n, r in STAFF_SECRET}
+    return pub, ({k: v for k, v in sec.items() if v} or None)
+
+
+def clean_record(kind, data, db):
+    if not isinstance(data, dict):
+        raise ValueError('입력 형식이 올바르지 않습니다.')
+    pub_spec, sec_spec = KINDS[kind]
+    pub = {f: _field(f, k, n, r, data.get(f), db) for f, k, n, r in pub_spec}
+    if kind == 'event' and pub['end'] and pub['end'] < pub['start']:
+        raise ValueError('종료일이 시작일보다 빠릅니다.')
+    sec = {f: _field(f, k, n, r, data.get(f), db) for f, k, n, r in sec_spec}
+    return pub, ({k: v for k, v in sec.items() if v} or None)
+
+
+def clean_school(data):
+    if not isinstance(data, dict):
+        raise ValueError('학교 정보 형식이 올바르지 않습니다.')
+    out = {'address': _text(data.get('address'), 120), 'phone': _text(data.get('phone'), 30),
+           'fax': _text(data.get('fax'), 30), 'level': _text(data.get('level'), 20),
+           'note': _text(data.get('note'), 1000, True), 'grades': []}
+    grades = data.get('grades') or []
+    if not isinstance(grades, list) or len(grades) > 12:
+        raise ValueError('학년은 12개까지 둘 수 있습니다.')
+    seen = set()
+    for g in grades:
+        if not isinstance(g, dict):
+            raise ValueError('학년 정보 형식이 올바르지 않습니다.')
+        grade = _field('grade', 'int', 12, True, g.get('grade'), None)
+        if not grade or grade in seen:
+            raise ValueError('학년 번호가 비었거나 겹칩니다.')
+        seen.add(grade)
+        classes = g.get('classes') or []
+        if not isinstance(classes, list) or len(classes) > 40:
+            raise ValueError('한 학년에 학급은 40개까지 둘 수 있습니다.')
+        rows = []
+        for c in classes:
+            if not isinstance(c, dict):
+                raise ValueError('학급 정보 형식이 올바르지 않습니다.')
+            rows.append({'no': _field('no', 'int', 99, True, c.get('no'), None) or 0,
+                         'boys': _field('boys', 'int', 99, False, c.get('boys'), None) or 0,
+                         'girls': _field('girls', 'int', 99, False, c.get('girls'), None) or 0})
+        out['grades'].append({'grade': grade, 'classes': rows})
+    out['grades'].sort(key=lambda g: g['grade'])
+    return out
+
+
+# ------------------------------------------------------------------ sessions and logs
+def current(handler, db):
+    """The signed-in staff member's row, or None."""
+    try:
+        cookie = SimpleCookie(handler.headers.get('Cookie', ''))
+        token = cookie[COOKIE].value if COOKIE in cookie else ''
+    except Exception:
+        token = ''
+    if not token:
+        return None
+    row = db.execute('''SELECT s.id, s.payload, ss.csrf, ss.token_hash FROM staff_sessions ss JOIN staff s ON s.id=ss.staff_id
+                        WHERE ss.token_hash=? AND ss.expires>? AND s.pw_hash IS NOT NULL''',
+                     (_token_hash(token), time.time())).fetchone()
+    if not row or json.loads(row['payload']).get('active') is False:
+        return None
+    return row
+
+
+def viewer_tier(handler, db):
+    """('admin'|'staff'|'public', who-label, staff row)."""
+    admin = handler.session(db)
+    if admin:
+        return 'admin', 'admin:' + admin['username'], None
+    me = current(handler, db)
+    if me:
+        return 'staff', me['id'], me
+    return 'public', '', None
+
+
+def cookie(handler, token, age=SESSION_SECONDS):
+    return f'{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}' + ('; Secure' if handler.server.tls else '')
+
+
+def log_access(db, handler, who, action, detail=''):
+    db.execute('INSERT INTO staff_access_log(at,who,action,detail,ip) VALUES(?,?,?,?,?)',
+               (now(), who or '(비로그인)', action, detail[:200], handler.client_address[0]))
+    db.execute('DELETE FROM staff_access_log WHERE seq <= (SELECT MAX(seq) FROM staff_access_log) - ?', (LOG_KEEP,))
+
+
+def log_change(db, by, kind, item_id, action, old, new, secret_fields=()):
+    changes = {}
+    for key in sorted(set(old or {}) | set(new or {})):
+        a, b = (old or {}).get(key), (new or {}).get(key)
+        if a != b:
+            changes[key] = '(값 변경됨)' if key in secret_fields else [a, b]
+    db.execute('INSERT INTO staff_change_log(at,by,kind,item_id,action,changes) VALUES(?,?,?,?,?,?)',
+               (now(), by, kind, item_id, action, _dump(changes)))
+    db.execute('DELETE FROM staff_change_log WHERE seq <= (SELECT MAX(seq) FROM staff_change_log) - ?', (LOG_KEEP,))
+
+
+def _secret(box, value):
+    if value is None:
+        return None
+    if not box:
+        return {'unavailable': True}
+    try:
+        return json.loads(box.decrypt(value))
+    except (vault.VaultError, ValueError):
+        return {'unavailable': True}
+
+
+# ------------------------------------------------------------------ reads
+def staff_public(db):
+    out = []
+    for r in db.execute('SELECT id, payload, pw_hash IS NOT NULL AS registered FROM staff'):
+        p = json.loads(r['payload'])
+        out.append({'id': r['id'], **p, 'registered': bool(r['registered'])})
+    return out
+
+
+def records(db, kind):
+    rows = [{'id': r['id'], **json.loads(r['payload'])} for r in db.execute('SELECT id, payload FROM staff_records WHERE kind=?', (kind,))]
+    return sorted(rows, key=lambda x: (x.get('order') if x.get('order') is not None else 9999, x.get('start', ''), x.get('title', x.get('name', x.get('site', '')))))
+
+
+def school(db):
+    row = db.execute("SELECT value FROM settings WHERE key='staffSchool'").fetchone()
+    return json.loads(row['value']) if row else {'address': '', 'phone': '', 'fax': '', 'level': '', 'note': '', 'grades': []}
+
+
+def public_data(db):
+    return {'staff': staff_public(db), 'duties': records(db, 'duty'), 'guides': records(db, 'guide'),
+            'events': records(db, 'event'), 'rooms': records(db, 'room'), 'onboarding': records(db, 'onboarding'),
+            'school': school(db), 'guideCategories': GUIDE_CATEGORIES, 'roomKinds': ROOM_KINDS, 'targets': TARGETS}
+
+
+def private_part(db, box, part):
+    if part == 'contacts':
+        return {r['id']: _secret(box, r['secret']) or {} for r in db.execute('SELECT id, secret FROM staff')}
+    if part == 'accounts':
+        out = []
+        secrets_by_id = {r['id']: r['secret'] for r in db.execute("SELECT id, secret FROM staff_records WHERE kind='account'")}
+        for item in records(db, 'account'):
+            out.append({**item, **(_secret(box, secrets_by_id.get(item['id'])) or {})})
+        return out
+    raise KeyError(part)
+
+
+def get(handler, db, path):
+    box = handler.store.staff_vault
+    tier, who, me = viewer_tier(handler, db)
+    if path == '/api/staff/session':
+        initial = db.execute("SELECT 1 FROM settings WHERE key='staffInitial'").fetchone()
+        info = {'tier': tier, 'staff': None, 'csrfToken': None, 'initialPasswordSet': bool(initial)}
+        if me:
+            p = json.loads(me['payload'])
+            info.update(staff={'id': me['id'], 'name': p['name'], 'dept': p.get('dept', '')}, csrfToken=me['csrf'],
+                        done=[r['item_id'] for r in db.execute('SELECT item_id FROM staff_onboarding_done WHERE staff_id=?', (me['id'],))])
+        if tier == 'admin':
+            info['vaultProblem'] = handler.store.staff_vault_problem
+            seeded = db.execute("SELECT value FROM settings WHERE key='staffSeeded'").fetchone()
+            sample = json.loads(seeded['value']) if seeded else {}
+            info['sampleCount'] = len(sample.get('staff', [])) + len(sample.get('records', []))
+        return handler.reply(200, info)
+    if path == '/api/staff/names':
+        return handler.reply(200, {'staff': [{k: s.get(k, '') for k in ('id', 'name', 'dept', 'subject', 'registered')}
+                                             for s in staff_public(db) if s.get('active') is not False]})
+    if path == '/api/staff/data':
+        return handler.reply(200, public_data(db))
+    if path == '/api/staff/private':
+        part = parse_qs(urlsplit(handler.path).query).get('part', [''])[0]
+        if part not in ('contacts', 'accounts'):
+            return handler.fail(400, '요청한 자료가 없습니다.')
+        if tier == 'public':
+            log_access(db, handler, '', '거부', part)
+            db.commit()
+            return handler.fail(401, '교직원 로그인 후 볼 수 있습니다.')
+        if not box:
+            return handler.fail(503, '암호화 키를 열 수 없어 보호된 자료를 보여 줄 수 없습니다. 관리자에게 알려 주세요.')
+        log_access(db, handler, who, '열람', {'contacts': '교직원 개인정보(연락처·생년월일·연수)', 'accounts': '공용 계정'}[part])
+        db.commit()
+        return handler.reply(200, {part: private_part(db, box, part)})
+    if path.startswith('/api/staff/admin/'):
+        if not handler.require_admin(db):
+            return
+        if path == '/api/staff/admin/registrations':
+            rows = []
+            for r in db.execute('SELECT id, payload, registered_at FROM staff'):
+                p = json.loads(r['payload'])
+                last = db.execute('SELECT MAX(expires) FROM staff_sessions WHERE staff_id=?', (r['id'],)).fetchone()[0]
+                rows.append({'id': r['id'], 'name': p['name'], 'dept': p.get('dept', ''), 'active': p.get('active') is not False,
+                             'registeredAt': r['registered_at'], 'signedIn': bool(last and last > time.time())})
+            return handler.reply(200, {'registrations': rows})
+        if path == '/api/staff/admin/logs':
+            return handler.reply(200, {
+                'access': [dict(r) for r in db.execute('SELECT at, who, action, detail, ip FROM staff_access_log ORDER BY seq DESC LIMIT 300')],
+                'changes': [{**dict(r), 'changes': json.loads(r['changes'])} for r in db.execute('SELECT at, by, kind, item_id, action, changes FROM staff_change_log ORDER BY seq DESC LIMIT 300')]})
+        if path == '/api/staff/admin/export.xlsx':
+            if not box:
+                return handler.fail(503, '암호화 키를 열 수 없어 개인정보를 포함한 명렬을 만들 수 없습니다.')
+            log_access(db, handler, who, '내려받기', '교직원 명렬 엑셀')
+            db.commit()
+            return handler.devices.send_file(handler, export_xlsx(db, box, handler.devices), '교직원명렬.xlsx',
+                                             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    return handler.fail(404, '요청한 기능이 없습니다.')
+
+
+# ------------------------------------------------------------------ excel
+COLUMNS = [('id', '교직원코드'), ('name', '이름'), ('dept', '부서'), ('position', '직위'), ('subject', '담당과목'),
+           ('homeroom', '담임'), ('extension', '내선'), ('shoe', '신발장'), ('workplace', '근무장소'),
+           ('mobile', '휴대전화'), ('birthDate', '생년월일'), ('emergency', '비상연락메모')]
+ALIASES = {'코드': 'id', '교직원 코드': 'id', '성명': 'name', '소속': 'dept', '부서명': 'dept', '직급': 'position',
+           '과목': 'subject', '담임학급': 'homeroom', '내선번호': 'extension', '신발장번호': 'shoe',
+           '근무 장소': 'workplace', '휴대폰': 'mobile', '연락처': 'mobile', '생일': 'birthDate', '비상연락': 'emergency'}
+
+
+def _ko(s):
+    return s.get('name', '')
+
+
+def export_xlsx(db, box, devices):
+    people = []
+    for r in db.execute('SELECT id, payload, secret FROM staff'):
+        p = {'id': r['id'], **json.loads(r['payload'])}
+        if p.get('active') is False:
+            continue
+        p.update(_secret(box, r['secret']) or {})
+        people.append(p)
+    header = [label for _, label in COLUMNS]
+    row = lambda p: [p.get(k, '') or '' for k, _ in COLUMNS]
+    by_name = sorted(people, key=_ko)
+    by_age = sorted(people, key=lambda p: (p.get('birthDate') or '9999', _ko(p)))
+    training = [['이름', '부서', '연도', '연수명', '시간', '비고']] + [
+        [p['name'], p.get('dept', ''), t.get('year', ''), t.get('title', ''), t.get('hours', ''), t.get('note', '')]
+        for p in by_name for t in (p.get('training') or [])]
+    widths = [12, 10, 14, 10, 12, 8, 8, 8, 14, 15, 12, 24]
+    return devices.write_xlsx([
+        {'name': '가나다순', 'rows': [header] + [row(p) for p in by_name], 'widths': widths},
+        {'name': '연령순', 'rows': [header] + [row(p) for p in by_age], 'widths': widths},
+        {'name': '연수등록부', 'rows': training, 'widths': [12, 14, 8, 40, 8, 20]},
+    ])
+
+
+def parse_import(db, rows):
+    if not rows:
+        raise ValueError('엑셀에 내용이 없습니다.')
+    head = [ALIASES.get(c.strip(), c.strip()) for c in rows[0]]
+    labels = {label: key for key, label in COLUMNS}
+    keys = [labels.get(c, c if c in dict(COLUMNS) else None) for c in head]
+    if 'name' not in keys:
+        raise ValueError('첫 줄에 「이름」 열이 있어야 합니다.')
+    existing = {r['id']: json.loads(r['payload']) for r in db.execute('SELECT id, payload FROM staff')}
+    out = []
+    for n, cells in enumerate(rows[1:], start=2):
+        item = {k: cells[i].strip() for i, k in enumerate(keys) if k and i < len(cells) and cells[i].strip()}
+        if not item.get('name'):
+            continue
+        sid = item.get('id')
+        if not sid:
+            same = [i for i, p in existing.items() if p['name'] == item['name'] and p.get('dept', '') == item.get('dept', '')]
+            sid = same[0] if len(same) == 1 else None
+        if sid and not STAFF_ID.fullmatch(sid):
+            out.append({'row': n, 'error': '교직원코드는 영문·숫자·-·_ 20자 이내입니다.', 'name': item['name']})
+            continue
+        out.append({'row': n, 'id': sid, 'update': bool(sid and sid in existing), 'item': item, 'name': item['name']})
+    return out
+
+
+# ------------------------------------------------------------------ writes
+def _login(handler, db, data):
+    if not handler.store.allowed_attempt(handler.client_address[0]):
+        return handler.fail(429, '로그인 시도가 많습니다. 15분 뒤 다시 시도하세요.')
+    sid, password, new = data.get('staffId'), data.get('password'), data.get('newPassword')
+    if not isinstance(sid, str) or not STAFF_ID.fullmatch(sid) or not isinstance(password, str) or len(password) > 128 \
+            or new is not None and (not isinstance(new, str) or len(new) > 128):
+        return handler.fail(400, '이름과 비밀번호를 확인하세요.')
+    db.execute('BEGIN IMMEDIATE')
+    row = db.execute('SELECT * FROM staff WHERE id=?', (sid,)).fetchone()
+    if not row or json.loads(row['payload']).get('active') is False:
+        log_access(db, handler, sid, '로그인 실패', '없는 계정'); db.commit()
+        return handler.fail(401, '이름 또는 비밀번호가 일치하지 않습니다.')
+    initial = db.execute("SELECT value FROM settings WHERE key='staffInitial'").fetchone()
+    initial = json.loads(initial['value']) if initial else None
+    initial_ok = bool(initial) and hmac.compare_digest(_hash(password, initial['salt']), initial['hash'])
+    if row['pw_hash']:
+        if not hmac.compare_digest(_hash(password, row['pw_salt']), row['pw_hash']):
+            log_access(db, handler, sid, '로그인 실패', '등록된 계정에 초기 비밀번호 사용(차단)' if initial_ok else '비밀번호 불일치')
+            db.commit()
+            if initial_ok:
+                return handler.fail(401, '이미 등록을 마친 계정이라 초기 비밀번호를 쓸 수 없습니다. 본인 비밀번호를 잊었으면 관리자에게 초기화를 요청하세요.')
+            return handler.fail(401, '이름 또는 비밀번호가 일치하지 않습니다.')
+    else:
+        if not initial:
+            db.commit()
+            return handler.fail(409, '관리자가 아직 초기 비밀번호를 정하지 않았습니다.')
+        if not initial_ok:
+            log_access(db, handler, sid, '로그인 실패', '초기 비밀번호 불일치'); db.commit()
+            return handler.fail(401, '이름 또는 비밀번호가 일치하지 않습니다.')
+        if new is None:
+            db.commit()
+            return handler.reply(200, {'needNewPassword': True})
+        if not PASSWORD_MIN <= len(new) <= 128:
+            db.commit()
+            return handler.fail(400, f'새 비밀번호는 {PASSWORD_MIN}자 이상으로 정하세요.')
+        if new == password:
+            db.commit()
+            return handler.fail(400, '새 비밀번호는 초기 비밀번호와 달라야 합니다.')
+        salt = secrets.token_hex(16)
+        db.execute('UPDATE staff SET pw_salt=?, pw_hash=?, registered_at=? WHERE id=? AND pw_hash IS NULL',
+                   (salt, _hash(new, salt), now(), sid))
+        log_access(db, handler, sid, '등록', '초기 비밀번호를 본인 비밀번호로 변경(초기 비밀번호 폐기)')
+    token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    db.execute('DELETE FROM staff_sessions WHERE expires <= ?', (time.time(),))
+    db.execute('INSERT INTO staff_sessions VALUES(?,?,?,?)', (_token_hash(token), sid, csrf, time.time() + SESSION_SECONDS))
+    log_access(db, handler, sid, '로그인', '')
+    db.commit()
+    _forgive(handler)
+    p = json.loads(row['payload'])
+    return handler.reply(200, {'tier': 'staff', 'staff': {'id': sid, 'name': p['name'], 'dept': p.get('dept', '')}, 'csrfToken': csrf},
+                         cookie(handler, token))
+
+
+def _forgive(handler):
+    """A successful sign-in does not count toward the failed-attempt limit, so a staff room PC shared
+    by many teachers during the first-week registration is not locked out."""
+    store = handler.store
+    with store.limit_lock:
+        tries = store.attempts.get(handler.client_address[0])
+        if tries:
+            tries.pop()
+
+
+def _staff_csrf(handler, me):
+    return me and hmac.compare_digest(handler.headers.get('X-CSRF-Token', ''), me['csrf'])
+
+
+def mutate(handler, db, path, data):
+    box = handler.store.staff_vault
+    if path == '/api/staff/login':
+        return _login(handler, db, data)
+    if path in ('/api/staff/logout', '/api/staff/password', '/api/staff/progress'):
+        me = current(handler, db)
+        if not me:
+            return handler.fail(401, '교직원 로그인이 필요합니다.')
+        if not _staff_csrf(handler, me):
+            return handler.fail(403, '요청 인증을 확인할 수 없습니다. 다시 로그인하세요.')
+        if path == '/api/staff/logout':
+            db.execute('DELETE FROM staff_sessions WHERE token_hash=?', (me['token_hash'],)); db.commit()
+            return handler.reply(200, {'ok': True}, cookie(handler, '', 0))
+        if path == '/api/staff/progress':
+            item, done = data.get('itemId'), data.get('done')
+            if not isinstance(item, str) or not isinstance(done, bool) or \
+                    not db.execute("SELECT 1 FROM staff_records WHERE kind='onboarding' AND id=?", (item,)).fetchone():
+                return handler.fail(400, '체크리스트 항목이 없습니다.')
+            if done:
+                db.execute('INSERT OR REPLACE INTO staff_onboarding_done VALUES(?,?,?)', (me['id'], item, now()))
+            else:
+                db.execute('DELETE FROM staff_onboarding_done WHERE staff_id=? AND item_id=?', (me['id'], item))
+            db.commit()
+            return handler.reply(200, {'done': [r['item_id'] for r in db.execute('SELECT item_id FROM staff_onboarding_done WHERE staff_id=?', (me['id'],))]})
+        old, new = data.get('currentPassword'), data.get('newPassword')
+        if not isinstance(old, str) or not isinstance(new, str) or not PASSWORD_MIN <= len(new) <= 128:
+            return handler.fail(400, f'새 비밀번호는 {PASSWORD_MIN}자 이상으로 정하세요.')
+        if not handler.store.allowed_attempt(handler.client_address[0]):
+            return handler.fail(429, '시도가 많습니다. 15분 뒤 다시 시도하세요.')
+        row = db.execute('SELECT pw_salt, pw_hash FROM staff WHERE id=?', (me['id'],)).fetchone()
+        if not hmac.compare_digest(_hash(old, row['pw_salt']), row['pw_hash']):
+            return handler.fail(401, '현재 비밀번호가 일치하지 않습니다.')
+        salt = secrets.token_hex(16)
+        db.execute('UPDATE staff SET pw_salt=?, pw_hash=? WHERE id=?', (salt, _hash(new, salt), me['id']))
+        db.execute('DELETE FROM staff_sessions WHERE staff_id=? AND token_hash<>?', (me['id'], me['token_hash']))
+        log_access(db, handler, me['id'], '비밀번호 변경', '')
+        db.commit()
+        return handler.reply(200, {'ok': True})
+    if not path.startswith('/api/staff/admin/'):
+        return handler.fail(404, '요청한 기능이 없습니다.')
+    session = handler.require_admin(db, mutation=True)
+    if not session:
+        return
+    by = 'admin:' + session['username']
+    try:
+        if path == '/api/staff/admin/save':
+            return _save(handler, db, box, by, data)
+        if path == '/api/staff/admin/delete':
+            return _delete(handler, db, by, data)
+        if path == '/api/staff/admin/school':
+            new = clean_school(data.get('school'))
+            log_change(db, by, 'school', '-', '수정', school(db), new)
+            db.execute("INSERT OR REPLACE INTO settings VALUES('staffSchool',?)", (_dump(new),)); db.commit()
+            return handler.reply(200, public_data(db))
+        if path == '/api/staff/admin/initial-password':
+            password = data.get('password')
+            if not isinstance(password, str) or not PASSWORD_MIN <= len(password) <= 128:
+                return handler.fail(400, f'초기 비밀번호는 {PASSWORD_MIN}자 이상으로 정하세요.')
+            salt = secrets.token_hex(16)
+            db.execute("INSERT OR REPLACE INTO settings VALUES('staffInitial',?)",
+                       (_dump({'salt': salt, 'hash': _hash(password, salt), 'setAt': now()}),))
+            log_change(db, by, 'setting', 'initialPassword', '초기 비밀번호 설정', {}, {'initialPassword': 1}, ('initialPassword',))
+            db.commit()
+            return handler.reply(200, {'initialPasswordSet': True})
+        if path == '/api/staff/admin/reset':
+            sid = data.get('staffId')
+            if not isinstance(sid, str) or not db.execute('SELECT 1 FROM staff WHERE id=?', (sid,)).fetchone():
+                return handler.fail(404, '교직원이 없습니다.')
+            db.execute('UPDATE staff SET pw_salt=NULL, pw_hash=NULL, registered_at=NULL WHERE id=?', (sid,))
+            db.execute('DELETE FROM staff_sessions WHERE staff_id=?', (sid,))
+            log_change(db, by, 'staff', sid, '등록 초기화', {}, {})
+            db.commit()
+            return handler.reply(200, {'ok': True})
+        if path == '/api/staff/admin/clear-sample':
+            row = db.execute("SELECT value FROM settings WHERE key='staffSeeded'").fetchone()
+            sample = json.loads(row['value']) if row else {}
+            for sid in sample.get('staff', []):
+                db.execute('DELETE FROM staff WHERE id=?', (sid,))
+                db.execute('DELETE FROM staff_sessions WHERE staff_id=?', (sid,))
+                db.execute('DELETE FROM staff_onboarding_done WHERE staff_id=?', (sid,))
+            for kind, rid in sample.get('records', []):
+                if kind != 'onboarding':      # the default checklist is useful for every school
+                    db.execute('DELETE FROM staff_records WHERE kind=? AND id=?', (kind, rid))
+            db.execute("UPDATE settings SET value=? WHERE key='staffSeeded'", (_dump({'staff': [], 'records': []}),))
+            log_change(db, by, 'sample', '-', '샘플 자료 삭제', {}, {})
+            db.commit()
+            return handler.reply(200, public_data(db))
+        if path == '/api/staff/admin/import':
+            try:
+                blob = base64.b64decode(data.get('file') or '', validate=True)
+            except ValueError:
+                return handler.fail(400, '파일을 읽을 수 없습니다.')
+            plan = parse_import(db, handler.devices.read_xlsx(blob))
+            if not data.get('apply'):
+                return handler.reply(200, {'preview': plan})
+            if not box:
+                return handler.fail(503, '암호화 키를 열 수 없어 개인정보를 저장할 수 없습니다.')
+            applied = 0
+            for entry in plan:
+                if entry.get('error'):
+                    continue
+                current_item = {}
+                if entry['update']:
+                    r = db.execute('SELECT payload, secret FROM staff WHERE id=?', (entry['id'],)).fetchone()
+                    current_item = {**json.loads(r['payload']), **(_secret(box, r['secret']) or {})}
+                    current_item.pop('unavailable', None)
+                merged = {**current_item, **entry['item'], 'id': entry['id']}
+                _store_staff(db, box, by, merged, entry['id'])
+                applied += 1
+            db.commit()
+            return handler.reply(200, {'applied': applied, **public_data(db)})
+    except ValueError as e:
+        db.rollback()
+        return handler.fail(400, str(e))
+    return handler.fail(404, '요청한 기능이 없습니다.')
+
+
+def _store_staff(db, box, by, item, sid=None):
+    pub, sec = clean_staff(item, db)
+    sid = sid or item.get('id') or ('S' + secrets.token_hex(4))
+    if not STAFF_ID.fullmatch(sid):
+        raise ValueError('교직원코드는 영문·숫자·-·_ 20자 이내입니다.')
+    old = db.execute('SELECT payload, secret FROM staff WHERE id=?', (sid,)).fetchone()
+    old_pub = json.loads(old['payload']) if old else None
+    old_sec = (_secret(box, old['secret']) or {}) if old else {}
+    if old and old_sec.get('unavailable'):
+        raise ValueError('기존 개인정보를 열 수 없어 수정할 수 없습니다. 암호화 키를 확인하세요.')
+    if sec and not box:
+        raise ValueError('암호화 키를 열 수 없어 개인정보를 저장할 수 없습니다.')
+    if not old and db.execute('SELECT COUNT(*) FROM staff').fetchone()[0] >= LIMITS['staff']:
+        raise ValueError(f'교직원은 {LIMITS["staff"]}명까지 등록할 수 있습니다.')
+    enc = box.encrypt(_dump(sec)) if sec else None
+    if old:
+        db.execute('UPDATE staff SET payload=?, secret=?, updated_at=?, updated_by=? WHERE id=?', (_dump(pub), enc, now(), by, sid))
+    else:
+        db.execute('INSERT INTO staff VALUES(?,?,?,?,?,?,?,?)', (sid, _dump(pub), enc, None, None, None, now(), by))
+    if pub.get('active') is False:
+        db.execute('DELETE FROM staff_sessions WHERE staff_id=?', (sid,))
+    log_change(db, by, 'staff', sid, '수정' if old else '등록', {**(old_pub or {}), **old_sec}, {**pub, **(sec or {})},
+               [f for f, *_ in STAFF_SECRET])
+    return sid
+
+
+def _save(handler, db, box, by, data):
+    kind, item = data.get('kind'), data.get('item')
+    if not isinstance(item, dict):
+        return handler.fail(400, '입력 형식이 올바르지 않습니다.')
+    if kind == 'staff':
+        sid = item.get('id')
+        if sid is not None and (not isinstance(sid, str) or not STAFF_ID.fullmatch(sid)):
+            return handler.fail(400, '교직원코드는 영문·숫자·-·_ 20자 이내입니다.')
+        sid = _store_staff(db, box, by, item, sid)
+        db.commit()
+        return handler.reply(200, {'id': sid, **public_data(db)})
+    if kind not in KINDS:
+        return handler.fail(400, '알 수 없는 종류입니다.')
+    rid = item.get('id')
+    if rid is not None and (not isinstance(rid, str) or not RECORD_ID.fullmatch(rid)):
+        return handler.fail(400, '항목 번호가 올바르지 않습니다.')
+    pub, sec = clean_record(kind, item, db)
+    old = db.execute('SELECT payload, secret FROM staff_records WHERE kind=? AND id=?', (kind, rid)).fetchone() if rid else None
+    if rid and not old:
+        return handler.fail(404, '수정할 항목이 없습니다.')
+    secret_fields = [f for f, *_ in KINDS[kind][1]]
+    old_sec = (_secret(box, old['secret']) or {}) if old else {}
+    if secret_fields:
+        if old_sec.get('unavailable') or not box:
+            return handler.fail(503, '암호화 키를 열 수 없어 저장할 수 없습니다.')
+        # An empty secret field on edit keeps the stored value, so the form never has to show it.
+        sec = {**old_sec, **(sec or {})} or None
+    if not old and db.execute('SELECT COUNT(*) FROM staff_records WHERE kind=?', (kind,)).fetchone()[0] >= LIMITS[kind]:
+        return handler.fail(400, f'{KIND_LABEL[kind]}은(는) {LIMITS[kind]}개까지 저장할 수 있습니다.')
+    rid = rid or secrets.token_hex(6)
+    db.execute('INSERT OR REPLACE INTO staff_records VALUES(?,?,?,?,?,?)',
+               (kind, rid, _dump(pub), box.encrypt(_dump(sec)) if sec else None, now(), by))
+    log_change(db, by, kind, rid, '수정' if old else '등록', {**(json.loads(old['payload']) if old else {}), **old_sec},
+               {**pub, **(sec or {})}, secret_fields)
+    db.commit()
+    return handler.reply(200, {'id': rid, **public_data(db)})
+
+
+def _delete(handler, db, by, data):
+    kind, rid = data.get('kind'), data.get('id')
+    if not isinstance(rid, str):
+        return handler.fail(400, '항목 번호가 올바르지 않습니다.')
+    if kind == 'staff':
+        old = db.execute('SELECT payload FROM staff WHERE id=?', (rid,)).fetchone()
+        if not old:
+            return handler.fail(404, '교직원이 없습니다.')
+        db.execute('DELETE FROM staff WHERE id=?', (rid,))
+        db.execute('DELETE FROM staff_sessions WHERE staff_id=?', (rid,))
+        db.execute('DELETE FROM staff_onboarding_done WHERE staff_id=?', (rid,))
+    elif kind in KINDS:
+        old = db.execute('SELECT payload FROM staff_records WHERE kind=? AND id=?', (kind, rid)).fetchone()
+        if not old:
+            return handler.fail(404, '항목이 없습니다.')
+        db.execute('DELETE FROM staff_records WHERE kind=? AND id=?', (kind, rid))
+        if kind == 'onboarding':
+            db.execute('DELETE FROM staff_onboarding_done WHERE item_id=?', (rid,))
+    else:
+        return handler.fail(400, '알 수 없는 종류입니다.')
+    log_change(db, by, kind, rid, '삭제', json.loads(old['payload']), None)
+    db.commit()
+    return handler.reply(200, public_data(db))

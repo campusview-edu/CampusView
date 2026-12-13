@@ -32,6 +32,9 @@ _device_spec.loader.exec_module(devices)
 _update_spec = importlib.util.spec_from_file_location('campus_updates', ROOT / 'server/updates.py')
 updates = importlib.util.module_from_spec(_update_spec)
 _update_spec.loader.exec_module(updates)
+_staff_spec = importlib.util.spec_from_file_location('campus_staff', ROOT / 'server/staff.py')
+staff = importlib.util.module_from_spec(_staff_spec)
+_staff_spec.loader.exec_module(staff)
 SCHEMA = 'geoje-jungang-v2'
 MAX_BODY = 48 * 1024 * 1024
 SESSION_SECONDS = 8 * 3600
@@ -204,6 +207,9 @@ class Store:
             ''')
             plans.initialize(db)
             devices.initialize(db)
+            # Sensitive staff fields are encrypted with a key kept beside the database file
+            # (runtime/campus.key), never inside it, so a copied database alone stays unreadable.
+            self.staff_vault, self.staff_vault_problem = staff.initialize(db, self.path.with_name('campus.key'), ROOT / 'server/staff-seed.json')
             seed = json.loads((ROOT / 'server/seed.json').read_text())
             if not validate_state(seed):
                 raise RuntimeError('Invalid bundled seed')
@@ -243,6 +249,7 @@ class Store:
 
 class Handler(BaseHTTPRequestHandler):
     server_version = 'CampusView'
+    devices = devices   # shared xlsx helpers for staff.py
 
     def log_message(self, fmt, *args):
         # Never log credentials, cookies, or request bodies.
@@ -332,7 +339,7 @@ class Handler(BaseHTTPRequestHandler):
                                           (hashlib.sha256(token.encode()).hexdigest(), time.time())).fetchone() is not None
 
     def can_view(self, db):
-        return not self.view_lock(db) or bool(self.session(db)) or self.viewer(db)
+        return not self.view_lock(db) or bool(self.session(db)) or self.viewer(db) or staff.current(self, db) is not None
 
     def view_cookie(self, token, age=SESSION_SECONDS):
         return f'{VIEW_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}' + ('; Secure' if self.server.tls else '')
@@ -366,6 +373,8 @@ class Handler(BaseHTTPRequestHandler):
                     return plans.get(self, db, path)
                 if path.startswith('/api/devices/'):
                     return devices.get(self, db, path)
+                if path.startswith('/api/staff/'):
+                    return staff.get(self, db, path)
                 if path == '/api/update':
                     if not self.require_admin(db):
                         return
@@ -389,7 +398,7 @@ class Handler(BaseHTTPRequestHandler):
                     row = db.execute('SELECT * FROM history WHERE revision=?', (int(path.rsplit('/', 1)[1]),)).fetchone()
                     return self.reply(200, json.loads(row['payload'])) if row else self.fail(404, '백업이 없습니다.')
             return self.fail(404, '요청한 기능이 없습니다.')
-        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
+        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
         if path not in allowed:
             return self.fail(404, '파일이 없습니다.')
         if path in ('/', '/index.html') or path in LOCKED_FILES:
@@ -463,6 +472,10 @@ class Handler(BaseHTTPRequestHandler):
             with self.store.connect() as db:
                 db.execute('DELETE FROM viewer_sessions WHERE token_hash=?', (hashlib.sha256(token.encode()).hexdigest(),)); db.commit()
             return self.reply(200, {'ok': True}, self.view_cookie('', 0))
+        if path.startswith('/api/staff/') and self.command == 'POST':
+            # Staff sign-in, onboarding progress and the staff/admin edits authorise themselves in staff.py.
+            with self.store.connect() as db:
+                return staff.mutate(self, db, path, data)
         with self.store.connect() as db:
             session = self.require_admin(db, mutation=True)
             if not session:
