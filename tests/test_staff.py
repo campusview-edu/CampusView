@@ -336,9 +336,20 @@ class ClearSample(Base):
 
 class Encryption(Base):
     def test_no_plaintext_secrets_in_database_and_key_kept_outside(self):
+        # The server closes its database connection after every request, and SQLite
+        # may delete campus.sqlite3-wal when the last one closes. Fold the WAL into
+        # the main file first, and skip a file that disappears while we read.
+        db = sqlite3.connect(self.db_path, timeout=10)
+        try:
+            db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        finally:
+            db.close()
         raw = b''
         for f in self.db_path.parent.glob('campus.sqlite3*'):
-            raw += f.read_bytes()
+            try:
+                raw += f.read_bytes()
+            except FileNotFoundError:
+                continue
         self.assertTrue(raw)
         for secret in ('010-0000-0001', 'example-not-real', 'sample-school', '1975-03-14', '학교폭력 예방 교육'):
             self.assertNotIn(secret.encode(), raw, secret)
