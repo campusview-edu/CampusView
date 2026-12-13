@@ -35,6 +35,9 @@ _update_spec.loader.exec_module(updates)
 _staff_spec = importlib.util.spec_from_file_location('campus_staff', ROOT / 'server/staff.py')
 staff = importlib.util.module_from_spec(_staff_spec)
 _staff_spec.loader.exec_module(staff)
+_features_spec = importlib.util.spec_from_file_location('campus_features', ROOT / 'server/features.py')
+features = importlib.util.module_from_spec(_features_spec)
+_features_spec.loader.exec_module(features)
 SCHEMA = 'geoje-jungang-v2'
 MAX_BODY = 48 * 1024 * 1024
 SESSION_SECONDS = 8 * 3600
@@ -375,6 +378,8 @@ class Handler(BaseHTTPRequestHandler):
                     return devices.get(self, db, path)
                 if path.startswith('/api/staff/'):
                     return staff.get(self, db, path)
+                if path == '/api/features':
+                    return features.get(self, db)
                 if path == '/api/update':
                     if not self.require_admin(db):
                         return
@@ -398,7 +403,7 @@ class Handler(BaseHTTPRequestHandler):
                     row = db.execute('SELECT * FROM history WHERE revision=?', (int(path.rsplit('/', 1)[1]),)).fetchone()
                     return self.reply(200, json.loads(row['payload'])) if row else self.fail(404, '백업이 없습니다.')
             return self.fail(404, '요청한 기능이 없습니다.')
-        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
+        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
         if path not in allowed:
             return self.fail(404, '파일이 없습니다.')
         if path in ('/', '/index.html') or path in LOCKED_FILES:
@@ -480,6 +485,8 @@ class Handler(BaseHTTPRequestHandler):
             session = self.require_admin(db, mutation=True)
             if not session:
                 return
+            if path == '/api/features' and self.command == 'POST':
+                return features.save(self, db, data)
             if path == '/api/update-settings' and self.command == 'POST':
                 if not isinstance(data.get('enabled'), bool):
                     return self.fail(400, '설정 형식이 올바르지 않습니다.')

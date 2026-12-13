@@ -1,0 +1,440 @@
+'use strict';
+// 첫 화면(홈)·관리 화면·학교 설정.
+// 다른 화면 파일은 고치지 않고, 이미 있는 단추와 설정 칸을 새 자리로 옮겨 씁니다.
+// 학교마다 쓰는 기능이 달라서, 「사용할 기능」(서버 settings의 features)에 따라 메뉴·타일을 숨깁니다.
+(function () {
+  const el = id => document.getElementById(id);
+  const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const body = document.body;
+  const isAdmin = () => body.classList.contains('is-admin');
+  const say = msg => (typeof toast === 'function' ? toast(msg) : alert(msg));
+  const later = fn => setTimeout(fn, 60);
+  const camList = () => (typeof cameras !== 'undefined' && Array.isArray(cameras) ? cameras : []);
+  const redraw = () => { try { if (typeof draw === 'function') draw(); } catch { /* 지도 다시 그리기 실패는 무시합니다 */ } };
+
+  let features = { seats: 'on', staff: 'on', printers: 'on', assets: 'on', cctv: 'all' };
+  let staffData = null, printers = [], assets = [], seatRooms = {};
+  let view = 'home';
+
+  // ---------------------------------------------------------------- styles
+  document.head.insertAdjacentHTML('beforeend', `<style>
+  body.view-home main>*:not(#homeView):not(#connectionNotice):not(#saveRecovery):not(footer),
+  body.view-admin main>*:not(#adminView):not(#connectionNotice):not(#saveRecovery):not(footer){display:none!important}
+  body:not(.view-home) #homeView,body:not(.view-admin) #adminView,body:not(.view-map) #mapSideTools{display:none}
+  body:not(.edit-mode) :is(#add,#editSite,#editInterior,#editLayout,#undo,#cameraRecallForm){display:none!important}
+  #editModeToggle[aria-pressed=true]{background:#fef3c7;border-color:#f59e0b;color:#92400e;font-weight:600}
+  body.no-staff :is(#staffNav,#staffLoginButton,[data-feature=staff]),
+  body.no-printers :is(#printerNav,[data-feature=printers]),
+  body.no-assets :is(#assetNav,[data-feature=assets]),
+  body.no-seats :is(.hm-seat,[data-feature=seats]),
+  body.no-devlayer .hm-devlayer,
+  body.no-cctv :is(#cameraNav,.stats,.list-section,#add,#cameraRecallForm,.hm-cctv,[data-feature=cctv],.viewer-footer>span:first-child){display:none!important}
+  .hm-hero{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+  .hm-hero h1{margin:0;font-size:24px;font-weight:600}.hm-hero p{margin:6px 0 0;color:var(--muted)}
+  .hm-search{position:relative;margin-bottom:22px}
+  .hm-search input{width:100%;box-sizing:border-box;font-size:16px;padding:15px 18px;border:1px solid #cbd5e1;border-radius:11px;background:white}
+  #hmResults{position:absolute;z-index:20;left:0;right:0;top:calc(100% + 6px);background:white;border:1px solid var(--line);border-radius:11px;box-shadow:0 12px 40px #17365d22;max-height:420px;overflow:auto;padding:6px}
+  #hmResults button{display:grid;grid-template-columns:86px 1fr;gap:10px;width:100%;border:0;text-align:left;padding:10px 12px;border-radius:8px}
+  #hmResults button:hover,#hmResults button.on{background:#eff6ff}
+  #hmResults small{color:var(--muted);display:block;margin-top:2px}.hm-kind{font-size:11px;color:#4e6c94;padding-top:2px}
+  #hmResults p{margin:10px 12px;color:var(--muted)}
+  .hm-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;margin-bottom:24px}
+  .hm-tile{display:block;text-align:left;background:white;border:1px solid var(--line);border-radius:11px;padding:18px 20px;min-height:96px}
+  .hm-tile b{display:block;font-size:16px;margin-bottom:6px}.hm-tile span{color:var(--muted);font-size:12px;line-height:1.6}
+  .hm-tile i{font-style:normal;font-size:20px;display:block;margin-bottom:8px}
+  .hm-tile.warn{border-color:#fcd34d;background:#fffbeb}.hm-tile.warn em{font-style:normal;color:#b45309;font-size:12px;font-weight:600}
+  .hm-card{background:white;border:1px solid var(--line);border-radius:11px;padding:18px 22px;margin-bottom:22px}
+  .hm-card h2,.hm-h2{font-size:15px;margin:0 0 12px}.hm-card h2 small{color:var(--muted);font-weight:400;margin-left:6px}
+  #hmEvents{list-style:none;margin:0;padding:0}#hmEvents li{display:grid;grid-template-columns:150px 64px 1fr;gap:10px;padding:9px 0;border-top:1px solid #f1f5f9}
+  #hmEvents li:first-child{border-top:0}.hm-cat{font-size:11px;background:#eff6ff;color:#1d4ed8;border-radius:5px;padding:2px 6px;justify-self:start}
+  .hm-empty{color:var(--muted);margin:0;grid-column:1/-1;display:block!important}
+  .layout{min-height:calc(100vh - 77px)}
+  #hmTodo{border-color:#fcd34d;background:#fffbeb;color:#92400e}
+  #settingsDialog{max-width:860px;width:92%}
+  .hm-set{display:grid;grid-template-columns:180px 1fr;gap:22px;margin-top:16px;min-height:380px}
+  #setMenu{display:flex;flex-direction:column;gap:4px;border-right:1px solid var(--line);padding-right:12px}
+  #setMenu button{border:0;text-align:left;padding:10px 12px}#setMenu button.on{background:#e8f0ff;color:var(--accent);font-weight:600}
+  .hm-set-body section>h3{margin:0 0 8px;font-size:16px}.hm-set-body section>p.hm-lead{color:var(--muted);margin:0 0 12px}
+  .hm-feat{display:grid;grid-template-columns:1fr auto;align-items:center;gap:12px;padding:12px 0;border-top:1px solid #f1f5f9}
+  .hm-feat:first-of-type{border-top:0}.hm-feat small{display:block;color:var(--muted);margin-top:3px}
+  .hm-feat input[type=checkbox]{width:20px;height:20px;margin:0}.hm-feat select{margin:0}
+  .hm-set-body section>*:is(button,select){margin:6px 6px 0 0}
+  .hm-set-body #viewLockBox,.hm-set-body #updateBox{background:none!important;border:0!important;padding:0!important;margin:0!important}
+  .hm-set-body #viewLockBox>strong,.hm-set-body #updateBox>strong{display:none}
+  .hm-set-body #jsonFile{display:none!important}
+  .hm-set-body section>strong{display:block;margin-top:18px}
+  .hm-set-body label>input[type=checkbox]{display:inline-block;width:auto;margin:0 6px 0 0;vertical-align:middle}
+  #setStatus:empty{display:none}#setStatus{background:#f8fafc;border-radius:7px;padding:8px 12px}
+  @media(max-width:700px){.hm-set{grid-template-columns:1fr}#setMenu{flex-direction:row;flex-wrap:wrap;border-right:0;padding-right:0}#hmEvents li{grid-template-columns:1fr}}
+  </style>`);
+
+  // ---------------------------------------------------------------- sidebar: 메뉴 다시 배치
+  const sidebar = document.querySelector('.sidebar');
+  const navTitle = sidebar.querySelector('.nav-title');
+  const mkNav = (id, text, attrs = '') => { navTitle.insertAdjacentHTML('afterend', `<button class="nav" id="${id}" ${attrs}>${text}</button>`); return el(id); };
+  // 지도 전용 칸(공간 선택·표시 레이어·자리 찾기)은 지도 화면에서만 보입니다.
+  const mapTools = document.createElement('div'); mapTools.id = 'mapSideTools';
+  const firstTool = sidebar.querySelector('.section-title');
+  if (firstTool) {
+    firstTool.before(mapTools);
+    let n = mapTools.nextSibling;
+    while (n && !(n.classList && n.classList.contains('sidebar-bottom'))) { const next = n.nextSibling; mapTools.append(n); n = next; }
+  }
+  ['markers', 'coverage', 'numbers'].forEach(id => el(id)?.closest('label')?.classList.add('hm-cctv'));
+  ['seatLayerToggle', 'seatSearch'].forEach(id => el(id)?.closest('label')?.classList.add('hm-seat'));
+  el('dvLayerToggle')?.closest('label')?.classList.add('hm-devlayer');
+  el('sceneNav').textContent = '▧　학교 지도';
+  const homeNav = mkNav('homeNav', '⌂　홈');
+  const order = ['homeNav', 'sceneNav', 'staffNav', 'printerNav', 'assetNav', 'cameraNav', 'planNav', 'sourceNav'].map(el).filter(Boolean);
+  let after = navTitle; order.forEach(b => { after.after(b); after = b; });
+  after.insertAdjacentHTML('afterend', `<div class="section-title" data-admin-only>관리</div>
+    <button class="nav" id="adminNav" data-admin-only>✓　관리 화면</button>
+    <button class="nav" id="settingsNav" data-admin-only>⚙　학교 설정</button>`);
+
+  // ---------------------------------------------------------------- main: 홈·관리 화면 자리
+  const main = document.querySelector('main');
+  main.insertAdjacentHTML('afterbegin', `
+  <section id="homeView" aria-label="홈">
+    <div class="hm-hero"><div><h1 id="hmSchool">학교</h1><p id="hmDate"></p></div>
+      <button id="hmTodo" data-admin-only hidden>확인할 것 <b id="hmTodoCount">0</b>개</button></div>
+    <div class="hm-search"><input id="hmSearch" type="search" autocomplete="off" aria-label="통합 검색" aria-controls="hmResults"
+      placeholder="선생님 이름·내선, 교실, 프린터, 기기 이름으로 찾기"><div id="hmResults" role="listbox" hidden></div></div>
+    <div class="hm-grid" id="hmTiles"></div>
+    <section class="hm-card" data-feature="staff"><h2>다가오는 학교 일정<small id="hmEventsNote"></small></h2><ul id="hmEvents"></ul></section>
+  </section>
+  <section id="adminView" aria-label="관리 화면">
+    <div class="hm-hero"><div><h1>관리 화면</h1><p>지금 손볼 것과 자주 쓰는 편집을 모았습니다. [고치기]를 누르면 해당 화면이 편집 모드로 열립니다.</p></div>
+      <button class="primary" id="adSettings">⚙ 학교 설정</button></div>
+    <h2 class="hm-h2">확인할 것</h2><div class="hm-grid" id="adTodo"></div>
+    <h2 class="hm-h2">바로 가기</h2><div class="hm-grid" id="adQuick"></div>
+  </section>`);
+
+  // 지도 화면 위 「편집 모드」 단추 하나로 관리자 편집 단추를 모읍니다.
+  el('add')?.insertAdjacentHTML('beforebegin', '<button data-admin-only id="editModeToggle" aria-pressed="false" title="관리자 편집 단추 보이기">✎ 편집 모드</button>');
+  function setEdit(on) {
+    on = !!on && isAdmin();
+    body.classList.toggle('edit-mode', on);
+    el('editModeToggle')?.setAttribute('aria-pressed', String(on));
+  }
+  el('editModeToggle').onclick = () => setEdit(!body.classList.contains('edit-mode'));
+
+  // ---------------------------------------------------------------- 화면 전환 (#home · #map · #admin)
+  const VIEWS = { home: 'homeNav', map: 'sceneNav', admin: 'adminNav' };
+  function apply(v) {
+    if (!VIEWS[v]) v = 'home';
+    if (v === 'admin' && !isAdmin()) v = 'home';
+    view = v;
+    Object.keys(VIEWS).forEach(k => body.classList.toggle('view-' + k, k === v));
+    document.querySelectorAll('.sidebar .nav').forEach(b => b.classList.toggle('active', b.id === VIEWS[v]));
+    if (v === 'map') redraw();
+    if (v === 'home') { renderHome(); refreshData(); }
+    if (v === 'admin') { renderAdmin(); refreshData(); }
+  }
+  function show(v) {
+    if (('#' + v) !== location.hash) window.history.pushState(null, '', '#' + v);
+    apply(v);
+  }
+  window.addEventListener('popstate', () => apply(location.hash.slice(1)));
+  window.addEventListener('hashchange', () => apply(location.hash.slice(1)));
+  // 다른 화면이 지도·목록으로 스크롤하면(자리 찾기·위치 보기 등) 먼저 지도 화면으로 바꿉니다.
+  ['.viewer', '.list-section'].forEach(sel => {
+    const node = document.querySelector(sel); if (!node) return;
+    node.scrollIntoView = function (...a) { if (view !== 'map') show('map'); return Element.prototype.scrollIntoView.apply(this, a); };
+  });
+  homeNav.onclick = () => show('home');
+  el('sceneNav').onclick = () => { show('map'); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  el('cameraNav').onclick = () => { show('map'); later(() => document.querySelector('.list-section').scrollIntoView({ behavior: 'smooth' })); };
+  el('adminNav').onclick = () => show('admin');
+  el('settingsNav').onclick = () => openSettings();
+  el('adSettings').onclick = () => openSettings();
+  el('hmTodo').onclick = () => show('admin');
+
+  // ---------------------------------------------------------------- 사용할 기능
+  function applyFeatures() {
+    const f = features;
+    body.classList.toggle('no-staff', f.staff === 'off');
+    body.classList.toggle('no-printers', f.printers === 'off');
+    body.classList.toggle('no-assets', f.assets === 'off');
+    body.classList.toggle('no-seats', f.seats === 'off');
+    body.classList.toggle('no-devlayer', f.printers === 'off' && f.assets === 'off');
+    const hideCctv = f.cctv === 'off' || (f.cctv === 'admin' && !isAdmin());
+    if (hideCctv !== body.classList.contains('no-cctv')) {
+      body.classList.toggle('no-cctv', hideCctv);
+      ['markers', 'coverage', 'numbers'].forEach(id => { if (el(id)) el(id).checked = !hideCctv; });
+      redraw();
+    }
+    [['seatLayerToggle', f.seats === 'off'], ['dvLayerToggle', f.printers === 'off' && f.assets === 'off']].forEach(([id, off]) => {
+      const box = el(id); if (!box || box.dataset.hmOff === String(off)) return;
+      box.dataset.hmOff = String(off);
+      if (off && box.checked) { box.checked = false; box.dispatchEvent(new Event('change')); }
+      else if (!off && !box.checked) { box.checked = true; box.dispatchEvent(new Event('change')); }
+    });
+  }
+  const on = k => features[k] !== 'off' && !(k === 'cctv' && features.cctv === 'admin' && !isAdmin());
+  async function loadFeatures() {
+    try { features = (await window.CampusAPI.request('/api/features')).features; } catch { /* 기본값(모두 사용)으로 둡니다 */ }
+    applyFeatures(); apply(view);
+  }
+
+  // ---------------------------------------------------------------- data
+  let loading = null;
+  function refreshData() {
+    if (loading) return loading;
+    const get = p => window.CampusAPI.request(p).catch(() => null);
+    loading = Promise.all([get('/api/staff/data'), get('/api/devices/printers'), get('/api/devices/assets'), get('/api/devices/seats')])
+      .then(([s, p, a, seat]) => {
+        if (s) staffData = s; if (p) printers = p.printers || []; if (a) assets = a.assets || []; if (seat) seatRooms = seat.rooms || {};
+        if (view === 'home') renderHome(); if (view === 'admin') renderAdmin();
+      }).finally(() => { setTimeout(() => { loading = null; }, 4000); });
+    return loading;
+  }
+  const placed = d => typeof d.x === 'number' && typeof d.y === 'number' && typeof d.f === 'number';
+  const camPlaced = c => Number.isFinite(c.x) && Number.isFinite(c.y);
+
+  // ---------------------------------------------------------------- home
+  const DAY = ['일', '월', '화', '수', '목', '금', '토'];
+  const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const md = s => { const d = new Date(s + 'T00:00:00'); return isNaN(d) ? s : `${d.getMonth() + 1}월 ${d.getDate()}일(${DAY[d.getDay()]})`; };
+  function tiles() {
+    const s = staffData, unplaced = camList().filter(c => !camPlaced(c)).length;
+    return [
+      { f: null, i: '▧', t: '학교 지도', d: '건물·층별 공간과 기기 위치를 봅니다.', go: () => el('sceneNav').click() },
+      { f: 'staff', i: '☰', t: '학교 생활 안내', d: s ? `교직원 ${s.staff.filter(x => x.active !== false).length}명 · 업무 가이드 ${s.guides.length}개 · 첫 주 체크리스트` : '교직원 연락처·업무분장·업무 가이드', go: () => el('staffNav')?.click() },
+      { f: 'seats', i: '◎', t: '선생님 자리 찾기', d: '이름으로 자리를 찾아 지도에 표시합니다.', go: () => { show('map'); later(() => el('seatSearch')?.focus()); } },
+      { f: 'printers', i: '⎙', t: '프린터', d: printers.length ? `${printers.length}대 등록 · 위치와 드라이버 확인` : '프린터 위치와 드라이버를 모읍니다.', go: () => el('printerNav')?.click() },
+      { f: 'assets', i: '▣', t: '정보화기기·보관', d: assets.length ? `${assets.length}대 등록` : '노트북·태블릿 등 기기를 관리합니다.', go: () => el('assetNav')?.click() },
+      { f: 'cctv', i: '◉', t: 'CCTV 설치 목록', d: `${camList().length}대${unplaced ? ` · 위치 미지정 ${unplaced}대` : ''}`, go: () => el('cameraNav').click() },
+      { f: null, i: '▤', t: '원본 학교 구조도', d: '학교 도면 원본을 봅니다.', go: () => el('planNav').click() },
+    ].filter(x => !x.f || on(x.f));
+  }
+  function renderHome() {
+    el('hmSchool').textContent = (el('sceneSchoolName')?.textContent || '학교').trim() + ' 현황판';
+    el('hmDate').textContent = new Date().toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
+    const list = tiles();
+    el('hmTiles').innerHTML = list.map((x, k) => `<button class="hm-tile" data-tile="${k}"><i>${x.i}</i><b>${h(x.t)}</b><span>${h(x.d)}</span></button>`).join('');
+    el('hmTiles').onclick = e => { const b = e.target.closest('[data-tile]'); if (b) list[+b.dataset.tile].go(); };
+    // 일정: 학교 생활 안내의 학사 일정. 2주 안 일정을 먼저, 없으면 가장 가까운 다음 일정을 보여 줍니다.
+    const today = ymd(new Date()), limit = ymd(new Date(Date.now() + 14 * 864e5));
+    const ahead = (staffData?.events || []).filter(e => e.start && (e.end || e.start) >= today).sort((a, b) => a.start.localeCompare(b.start));
+    const soon = ahead.filter(e => e.start <= limit), ev = (soon.length ? soon : ahead).slice(0, 5);
+    el('hmEventsNote').textContent = soon.length ? '오늘부터 2주' : ev.length ? '2주 안에는 없어 다음 일정을 보여 드립니다' : '';
+    el('hmEvents').innerHTML = ev.map(e => `<li><span>${h(md(e.start))}${e.end && e.end !== e.start ? ' ~ ' + h(md(e.end)) : ''}</span>
+      <span class="hm-cat">${h(e.category || '일정')}</span><span>${h(e.title)}</span></li>`).join('')
+      || `<li class="hm-empty">등록된 앞으로의 일정이 없습니다.${isAdmin() ? ' 일정은 「학교 생활 안내」의 학사 일정에서 넣을 수 있습니다.' : ''}</li>`;
+    const n = todos().length;
+    el('hmTodo').hidden = !isAdmin() || !n; el('hmTodoCount').textContent = n;
+  }
+
+  // ---------------------------------------------------------------- 통합 검색
+  function searchIndex() {
+    const out = [];
+    if (on('staff') && staffData) {
+      staffData.staff.filter(s => s.active !== false).forEach(s => out.push({ k: '교직원', t: `${s.name} ${s.position || ''}`, d: [s.dept, s.extension && '내선 ' + s.extension, s.workplace].filter(Boolean).join(' · '),
+        q: [s.name, s.dept, s.subject, s.extension, s.workplace, s.homeroom].join(' '), go: () => openStaff(s) }));
+      staffData.rooms.forEach(r => out.push({ k: '교실·공간', t: r.name, d: [r.building, r.floor, r.use].filter(Boolean).join(' · '), q: [r.name, r.kind, r.building, r.floor, r.use].join(' '), go: () => window.CampusStaff?.open('rooms') }));
+    }
+    if (on('printers')) printers.forEach(p => out.push({ k: '프린터', t: p.name, d: [p.model, p.room, p.ip].filter(Boolean).join(' · '), q: [p.name, p.model, p.room, p.ip, p.note].join(' '), go: () => window.CampusPrinters?.open(p.id) }));
+    if (on('assets')) assets.forEach(a => out.push({ k: '정보화기기', t: a.name, d: [a.kind, a.serial].filter(Boolean).join(' · '), q: [a.name, a.kind, a.serial, a.note].join(' '),
+      go: () => (placed(a) && window.CampusDeviceMap ? window.CampusDeviceMap.locate(a) : el('assetNav')?.click()) }));
+    if (on('cctv')) camList().forEach(c => out.push({ k: 'CCTV', t: `${c.number ?? ''}번 ${c.name || ''}`, d: [c.monitor, c.status].filter(Boolean).join(' · '), q: [c.number, c.name, c.monitor, c.note].join(' '), go: () => findCamera(c) }));
+    [['학교 지도', 'sceneNav'], ['학교 생활 안내', 'staffNav', 'staff'], ['프린터', 'printerNav', 'printers'], ['정보화기기·보관', 'assetNav', 'assets'],
+      ['CCTV 설치 목록', 'cameraNav', 'cctv'], ['원본 학교 구조도', 'planNav'], ['자료 기준 및 확인사항', 'sourceNav']]
+      .filter(([, id, f]) => el(id) && (!f || on(f))).forEach(([t, id]) => out.push({ k: '메뉴', t, d: '', q: t, go: () => el(id).click() }));
+    if (isAdmin()) [['학교 설정', () => openSettings()], ['관리 화면', () => show('admin')]].forEach(([t, go]) => out.push({ k: '메뉴', t, d: '', q: t + ' 설정 관리', go }));
+    return out;
+  }
+  function openStaff(s) {
+    const hasSeat = Object.values(seatRooms).some(list => list.some(x => x.staffId === s.id));
+    if (on('seats') && hasSeat && window.CampusDeviceMap?.findStaffSeat) { show('map'); return later(() => window.CampusDeviceMap.findStaffSeat(s.id, s.name)); }
+    window.CampusStaff?.open('staff');
+  }
+  function findCamera(c) {
+    show('map');
+    later(() => {
+      const box = el('search'); if (box) { box.value = String(c.number ?? c.name ?? ''); box.dispatchEvent(new Event('input')); }
+      document.querySelector('.list-section').scrollIntoView({ behavior: 'smooth' });
+    });
+  }
+  let hits = [], pick = 0;
+  function runSearch() {
+    const words = el('hmSearch').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const box = el('hmResults');
+    if (!words.length) { box.hidden = true; return; }
+    hits = searchIndex().filter(x => words.every(w => String(x.q).toLowerCase().includes(w))).slice(0, 14); pick = 0;
+    box.innerHTML = hits.map((x, k) => `<button role="option" data-hit="${k}" class="${k ? '' : 'on'}"><span class="hm-kind">${h(x.k)}</span><span>${h(x.t)}${x.d ? `<small>${h(x.d)}</small>` : ''}</span></button>`).join('')
+      || '<p>찾는 항목이 없습니다. 이름의 일부만 넣어 보세요.</p>';
+    box.hidden = false;
+  }
+  function choose(k) { const x = hits[k]; if (!x) return; el('hmResults').hidden = true; x.go(); }
+  el('hmSearch').addEventListener('focus', () => { refreshData(); });
+  el('hmSearch').addEventListener('input', runSearch);
+  el('hmSearch').addEventListener('keydown', e => {
+    const box = el('hmResults'); if (box.hidden) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault(); if (!hits.length) return;
+      pick = (pick + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length;
+      box.querySelectorAll('[data-hit]').forEach(b => b.classList.toggle('on', +b.dataset.hit === pick));
+    } else if (e.key === 'Enter') { e.preventDefault(); choose(pick); } else if (e.key === 'Escape') box.hidden = true;
+  });
+  el('hmResults').onclick = e => { const b = e.target.closest('[data-hit]'); if (b) choose(+b.dataset.hit); };
+  document.addEventListener('click', e => { if (!e.target.closest('.hm-search')) el('hmResults').hidden = true; });
+
+  // ---------------------------------------------------------------- 관리 화면
+  function editOn(buttonId) {
+    show('map'); setEdit(true);
+    if (buttonId) later(() => { const b = el(buttonId); if (b && !b.disabled) b.click(); else if (b) say('지금은 이 편집을 시작할 수 없습니다. 진행 중인 편집을 먼저 저장하거나 취소하세요.'); });
+  }
+  function cameraFilter(field, value) {
+    show('map'); setEdit(true);
+    later(() => {
+      const s = el(field); if (s) { s.value = value; s.dispatchEvent(new Event('change')); }
+      document.querySelector('.list-section').scrollIntoView({ behavior: 'smooth' });
+    });
+  }
+  function todos() {
+    const out = [], cams = camList();
+    if (features.cctv !== 'off') {
+      const un = cams.filter(c => !camPlaced(c)).length;
+      if (un) out.push({ t: `위치를 정하지 않은 CCTV ${un}대`, d: '지도에 놓아야 위치가 보입니다.', go: () => cameraFilter('positionFilter', '미배치') });
+      const chk = cams.filter(c => c.status === '점검 필요').length, bad = cams.filter(c => c.status === '미작동').length;
+      if (chk) out.push({ t: `점검이 필요한 CCTV ${chk}대`, d: '작동 상태가 「점검 필요」입니다.', go: () => cameraFilter('statusFilter', '점검 필요') });
+      if (bad) out.push({ t: `작동하지 않는 CCTV ${bad}대`, d: '작동 상태가 「미작동」입니다.', go: () => cameraFilter('statusFilter', '미작동') });
+    }
+    if (on('assets')) {
+      const nowhere = assets.filter(a => !placed(a)).length;
+      if (nowhere) out.push({ t: `위치가 없는 정보화기기 ${nowhere}대`, d: '보관 장소나 지도 위치를 정해 주세요.', go: () => el('assetNav')?.click() });
+      const broken = assets.filter(a => a.status === '점검 필요' || a.status === '고장').length;
+      if (broken) out.push({ t: `점검·수리할 정보화기기 ${broken}대`, d: '상태가 「점검 필요」 또는 「고장」입니다.', go: () => el('assetNav')?.click() });
+    }
+    if (on('printers')) {
+      const broken = printers.filter(p => p.status === '점검 필요' || p.status === '고장').length;
+      if (broken) out.push({ t: `점검·수리할 프린터 ${broken}대`, d: '상태가 「점검 필요」 또는 「고장」입니다.', go: () => el('printerNav')?.click() });
+    }
+    if (on('staff') && staffData) {
+      const notYet = staffData.staff.filter(s => s.active !== false && s.registered === false).length;
+      if (notYet) out.push({ t: `교직원 로그인을 아직 만들지 않은 선생님 ${notYet}명`, d: '첫 로그인 안내를 다시 전해 주세요.', go: () => window.CampusStaff?.open('admin') });
+    }
+    return out;
+  }
+  function renderAdmin() {
+    if (!isAdmin()) return;
+    const list = todos();
+    el('adTodo').innerHTML = list.map((x, k) => `<button class="hm-tile warn" data-todo="${k}"><b>${h(x.t)}</b><span>${h(x.d)}</span><br><em>고치기 →</em></button>`).join('')
+      || '<p class="hm-empty">지금 확인할 것이 없습니다.</p>';
+    el('adTodo').onclick = e => { const b = e.target.closest('[data-todo]'); if (b) list[+b.dataset.todo].go(); };
+    const quick = [
+      { f: 'cctv', i: '＋', t: 'CCTV 등록', d: '지도에서 새 CCTV를 놓습니다.', go: () => editOn('add') },
+      { i: '▧', t: '건물 구조 편집', d: '건물·연결통로의 위치와 크기', go: () => editOn('editLayout') },
+      { i: '▦', t: '실내 편집', d: '층별 교실·공간 배치', go: () => editOn('editInterior') },
+      { i: '⛶', t: '부지·외부 시설', d: '운동장·주차장 등 바깥 시설', go: () => editOn('editSite') },
+      { i: '▤', t: '도면 올리기·AI 초안', d: '원본 구조도 파일과 AI 구조도 초안', go: () => el('planNav').click() },
+      { f: 'staff', i: '☰', t: '학교 생활 안내 자료', d: '교직원·업무분장·가이드·학사 일정 편집', go: () => window.CampusStaff?.open('admin') },
+      { i: '⚙', t: '학교 설정', d: '사용할 기능, 학교 이름·교표, 비밀번호, 백업', go: () => openSettings() },
+    ].filter(x => !x.f || features[x.f] !== 'off');
+    el('adQuick').innerHTML = quick.map((x, k) => `<button class="hm-tile" data-quick="${k}"><i>${x.i}</i><b>${h(x.t)}</b><span>${h(x.d)}</span></button>`).join('');
+    el('adQuick').onclick = e => { const b = e.target.closest('[data-quick]'); if (b) quick[+b.dataset.quick].go(); };
+  }
+
+  // ---------------------------------------------------------------- 학교 설정 (흩어진 설정을 한 곳으로 옮깁니다)
+  const FEAT = [
+    ['seats', '선생님 자리', '지도에 선생님 자리를 표시하고 이름으로 찾습니다.'],
+    ['staff', '학교 생활 안내', '교직원 연락처, 업무분장, 업무 가이드, 학사 일정, 교직원 로그인'],
+    ['printers', '프린터', '프린터 위치와 드라이버 안내'],
+    ['assets', '정보화기기·보관', '노트북·태블릿 등 기기 목록과 위치'],
+  ];
+  document.body.insertAdjacentHTML('beforeend', `
+  <dialog id="settingsDialog" aria-label="학교 설정"><div class="modal-title"><h2>학교 설정</h2><button type="button" class="close" id="setClose" aria-label="닫기">✕</button></div>
+   <div class="hm-set"><nav id="setMenu" aria-label="설정 메뉴">
+     <button data-sec="features" class="on">사용할 기능</button><button data-sec="brand">학교 이름·교표</button>
+     <button data-sec="lock">조회 비밀번호</button><button data-sec="update">새 버전 알림</button>
+     <button data-sec="backup">백업·복원</button><button data-sec="password">관리자 비밀번호</button></nav>
+    <div class="hm-set-body">
+     <section data-sec="features"><h3>사용할 기능</h3>
+      <p class="hm-lead">우리 학교에서 쓰는 기능만 켜 두세요. 끈 기능은 메뉴와 홈 화면에서 빠지고, 저장된 자료는 지워지지 않아 다시 켜면 그대로 보입니다.</p>
+      ${FEAT.map(([k, t, d]) => `<label class="hm-feat"><span><b>${t}</b><small>${d}</small></span><input type="checkbox" id="feat-${k}"></label>`).join('')}
+      <label class="hm-feat"><span><b>CCTV</b><small>「관리자만」은 일반 화면에서 CCTV 메뉴·목록·지도 표시를 숨깁니다. 화면에서만 숨기며 접근을 막는 기능은 아닙니다.</small></span>
+       <select id="feat-cctv"><option value="all">모두에게 보이기</option><option value="admin">관리자만 보기</option><option value="off">쓰지 않음</option></select></label>
+      <button class="primary" id="featSave" type="button">사용할 기능 저장</button><p id="featMsg" role="status"></p></section>
+     <section data-sec="brand" hidden><h3>학교 이름·교표</h3><p class="hm-lead">화면 왼쪽 위와 지도 아래에 보이는 학교 이름과 교표입니다.</p></section>
+     <section data-sec="lock" hidden><h3>조회 비밀번호</h3></section>
+     <section data-sec="update" hidden><h3>새 버전 알림</h3></section>
+     <section data-sec="backup" hidden><h3>백업·복원</h3><p class="hm-lead">편집한 학교 자료를 파일로 내려받거나 다시 불러옵니다.</p></section>
+     <section data-sec="password" hidden><h3>관리자 비밀번호</h3></section>
+    </div></div><p id="setStatus" role="status"></p></dialog>`);
+  const sec = name => el('settingsDialog').querySelector(`section[data-sec="${name}"]`);
+  // 학교 이름·교표: 원본 구조도 창에서 옮겨옵니다(저장 단추와 동작은 그대로).
+  const brandHead = [...el('plan').querySelectorAll('h3')].find(x => x.textContent.includes('학교 이름'));
+  if (brandHead && el('brandSave')) {
+    let n = brandHead.nextSibling; const stop = el('brandSave');
+    while (n) { const next = n.nextSibling; sec('brand').append(n); if (n === stop) break; n = next; }
+    const hr = brandHead.nextElementSibling; brandHead.remove(); if (hr && hr.tagName === 'HR') hr.remove();
+  }
+  if (el('viewLockBox')) sec('lock').append(el('viewLockBox'));
+  if (el('updateBox')) sec('update').append(el('updateBox'));
+  // 백업·복원: 머리글의 백업 단추, 왼쪽의 불러오기 단추, 관리자 메뉴의 저장 이력을 한 곳에 둡니다.
+  const backup = sec('backup');
+  ['export', 'import', 'jsonFile'].forEach(id => { const n = el(id); if (n) { n.removeAttribute('data-admin-only'); backup.append(n); } });
+  const tools = el('adminTools');
+  if (tools && el('adminLogout')) {
+    let n = el('adminLogout').nextSibling;
+    while (n) {
+      const next = n.nextSibling;
+      if (n.tagName === 'DETAILS') { n.open = true; sec('password').append(n); } else if (n.tagName === 'HR') n.remove(); else backup.append(n);
+      n = next;
+    }
+    backup.querySelectorAll('p').forEach(p => { if (p.textContent.includes('왼쪽의')) p.textContent = '기존 화면에서 내려받은 JSON은 위의 「백업 데이터 불러오기」로 서버에 저장할 수 있습니다.'; });
+    tools.insertAdjacentHTML('beforeend', '<p><button type="button" id="adminToSettings">⚙ 학교 설정 열기</button> 사용할 기능, 학교 이름·교표, 조회 비밀번호, 백업은 학교 설정에 모았습니다.</p>');
+    el('adminToSettings').onclick = () => { el('adminDialog').close(); openSettings(); };
+  }
+  // 옮긴 칸의 안내·오류는 원래 창에 쓰이므로, 설정 창 아래에도 같이 보여 줍니다.
+  const mirror = src => { if (!src) return; new MutationObserver(() => { if (el('settingsDialog').open) el('setStatus').textContent = src.textContent; }).observe(src, { childList: true, characterData: true, subtree: true }); };
+  mirror(el('adminError')); mirror(el('planStatus'));
+
+  function openSection(name) {
+    el('setMenu').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.sec === name));
+    el('settingsDialog').querySelectorAll('.hm-set-body section').forEach(s => { s.hidden = s.dataset.sec !== name; });
+    el('setStatus').textContent = '';
+  }
+  el('setMenu').onclick = e => { const b = e.target.closest('[data-sec]'); if (b) openSection(b.dataset.sec); };
+  el('setClose').onclick = () => el('settingsDialog').close();
+  function fillFeatures() {
+    FEAT.forEach(([k]) => { el('feat-' + k).checked = features[k] !== 'off'; });
+    el('feat-cctv').value = features.cctv;
+    el('featMsg').textContent = '';
+  }
+  async function openSettings(name) {
+    if (!isAdmin()) return say('관리자로 로그인하면 학교 설정을 바꿀 수 있습니다.');
+    fillFeatures(); openSection(name || 'features');
+    el('settingsDialog').showModal();
+    try { if (typeof loadServerBackups === 'function') loadServerBackups(); } catch { /* 저장 이력은 백업 칸에서 다시 불러옵니다 */ }
+    try {
+      const b = await window.CampusAPI.request('/api/plans/branding');
+      if (el('brandName')) el('brandName').value = b.name || '';
+      if (el('brandTextOnly')) el('brandTextOnly').checked = !b.logo;
+    } catch { /* 학교 이름은 비워 둡니다 */ }
+  }
+  el('featSave').onclick = async () => {
+    const next = Object.fromEntries(FEAT.map(([k]) => [k, el('feat-' + k).checked ? 'on' : 'off']));
+    next.cctv = el('feat-cctv').value;
+    el('featMsg').textContent = '저장하는 중…';
+    try {
+      const r = await window.CampusAPI.request('/api/features', { method: 'POST', headers: { 'X-CSRF-Token': authState.csrfToken }, body: JSON.stringify({ features: next }) });
+      features = r.features; applyFeatures(); apply(view);
+      el('featMsg').textContent = '저장했습니다. 다른 선생님 화면에는 새로 열 때 반영됩니다.';
+    } catch (e) { el('featMsg').textContent = e.message; }
+  };
+
+  // ---------------------------------------------------------------- 로그인 상태가 바뀌면 다시 맞춥니다
+  let wasAdmin = isAdmin();
+  new MutationObserver(() => {
+    const now = isAdmin(); if (now === wasAdmin) return; wasAdmin = now;
+    if (!now) { setEdit(false); if (el('settingsDialog').open) el('settingsDialog').close(); }
+    if (view === 'admin' && !now) window.history.replaceState(null, '', '#home');
+    applyFeatures(); apply(view === 'admin' && !now ? 'home' : view);
+  }).observe(body, { attributes: true, attributeFilter: ['class'] });
+  setInterval(() => { if (view !== 'map' && !document.hidden) { if (view === 'home') renderHome(); else renderAdmin(); } }, 5000);
+
+  window.CampusHome = { show, openSettings, features: () => ({ ...features }) };
+  apply(location.hash.slice(1) || 'home');
+  loadFeatures(); refreshData();
+})();

@@ -4,7 +4,7 @@
 
 - 설치 없이 동작하는 내장 Python 서버(외부 라이브러리·인터넷 불필요)
 - 일반 사용자는 조회, 관리자는 로그인 후 편집. 선택적으로 조회 비밀번호를 걸 수 있고, IP·시리얼은 관리자에게만 보임
-- 학교 이름·교표·학교안내도는 화면에서 등록(구조도 메뉴)
+- 학교 이름·교표는 「학교 설정」, 학교안내도는 구조도 메뉴에서 등록
 - 자료는 설치 폴더의 `runtime\campus.sqlite3`에만 저장(외부 전송 없음)
 - 선택 기능: 도면 이미지로 AI 3D 구조도 초안 만들기(OpenAI API 키 필요, 기본 꺼짐)
 - 프린터 현황: 위치·모델 관리, 네트워크 자동 찾기(SNMP), [연결하기]로 PC에 프린터 추가
@@ -33,11 +33,13 @@ app/
   server/devices.py    프린터·정보화기기·자리 API, 네트워크 찾기(SNMP/IPP), 연결 스크립트
   server/updates.py    새 버전 확인(GitHub 최신 릴리스, 하루 한 번)
   server/staff.py      학교 생활 안내: 교직원 마스터·업무분장·가이드·공용 계정·학사일정·교실·체크리스트, 교직원 로그인
+  server/features.py   학교별 「사용할 기능」 설정(화면 표시만 정함)
   server/vault.py      보호 항목 암호화(표준 라이브러리, 키는 runtime\campus.key에 따로 보관)
   web/                 화면(HTML·JS·CSS), school-ui.js가 학교별 기본 문구를 적용
   web/devices-printer.js  프린터 메뉴·창(원본 화면 파일과 분리)
   web/devices-map.js      지도 표시층, 정보화기기·보관, 관리대장 엑셀, 실 배치도·자리 찾기
-  web/access.js           조회 비밀번호 설정·새 버전 알림(관리자 메뉴)·조회 끝내기
+  web/access.js           조회 비밀번호 설정·새 버전 알림·조회 끝내기
+  web/home.js             홈 화면(통합 검색·기능 타일·일정), 관리 화면, 학교 설정 창, 학교별 「사용할 기능」
   web/staff.js            학교 생활 안내 창, 교직원 로그인, 자리의 교직원 카드
   web/lock.html, lock.js  조회 비밀번호 입력 화면
   tools/backup.py      SQLite 백업(암호화 키는 포함하지 않음)
