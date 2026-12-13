@@ -60,6 +60,10 @@ Copy-Item (Join-Path $SchoolDir 'seed.json') (Join-Path $Stage 'server')
 $assets = Join-Path $SchoolDir 'seed-assets.json'
 if (Test-Path $assets) { Copy-Item $assets (Join-Path $Stage 'server') }
 else { [IO.File]::WriteAllText((Join-Path $Stage 'server\seed-assets.json'), '{"files": [], "branding": null}') }
+# Optional staff/administration seed (fictional sample data only; real schools start empty).
+$staffSeed = Join-Path $SchoolDir 'staff-seed.json'
+if (Test-Path $staffSeed) { Copy-Item $staffSeed (Join-Path $Stage 'server') }
+else { [IO.File]::WriteAllText((Join-Path $Stage 'server\staff-seed.json'), '{}') }
 Copy-Item (Join-Path $Repo 'app\tools\*') (Join-Path $Stage 'tools')
 Copy-Item (Join-Path $Repo 'app\launchers\*') $Stage
 Copy-Item (Join-Path $PythonDir '*') (Join-Path $Stage 'python') -Recurse
@@ -99,7 +103,9 @@ if ($Test) {
         $ok = (@($state.cameras).Count -eq $info.cameraCount) -and ($page.Content -match 'school\.js')
         $brand = Invoke-RestMethod "http://127.0.0.1:$port/api/plans/branding" -UseBasicParsing
         if ($null -eq $brand.logo) { $ok = $false }
-        foreach ($asset in 'app.js', 'plans.js', 'devices-printer.js', 'devices-map.js', 'access.js', 'lock.html', 'lock.js', 'site-editor.js', 'sync.js', 'school.js', 'school-ui.js', 'data.js', 'style.css', 'school-logo.png', 'school-plan.png') {
+        $staffData = Invoke-RestMethod "http://127.0.0.1:$port/api/staff/data" -UseBasicParsing
+        if ($null -eq $staffData.onboarding) { $ok = $false }
+        foreach ($asset in 'app.js', 'plans.js', 'devices-printer.js', 'devices-map.js', 'access.js', 'staff.js', 'lock.html', 'lock.js', 'site-editor.js', 'sync.js', 'school.js', 'school-ui.js', 'data.js', 'style.css', 'school-logo.png', 'school-plan.png') {
           $r = Invoke-WebRequest "http://127.0.0.1:$port/$asset" -UseBasicParsing
           if ($r.StatusCode -ne 200) { $ok = $false }
         }

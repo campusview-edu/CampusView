@@ -14,3 +14,5 @@ with sqlite3.connect(source.as_uri() + '?mode=ro', uri=True) as src:
         if dst.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
             raise RuntimeError('Backup integrity check failed')
 print('Backup saved:', target)
+if (root / 'runtime/campus.key').exists():
+    print('Note: the staff-data encryption key (runtime/campus.key) is NOT in this backup. Keep a copy made with 04-Key-Backup.cmd somewhere else.')

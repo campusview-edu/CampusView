@@ -32,13 +32,17 @@ app/
   server/plans.py      도면 보관·학교 이름/로고·AI 구조도 초안 API
   server/devices.py    프린터·정보화기기·자리 API, 네트워크 찾기(SNMP/IPP), 연결 스크립트
   server/updates.py    새 버전 확인(GitHub 최신 릴리스, 하루 한 번)
+  server/staff.py      학교 생활 안내: 교직원 마스터·업무분장·가이드·공용 계정·학사일정·교실·체크리스트, 교직원 로그인
+  server/vault.py      보호 항목 암호화(표준 라이브러리, 키는 runtime\campus.key에 따로 보관)
   web/                 화면(HTML·JS·CSS), school-ui.js가 학교별 기본 문구를 적용
   web/devices-printer.js  프린터 메뉴·창(원본 화면 파일과 분리)
   web/devices-map.js      지도 표시층, 정보화기기·보관, 관리대장 엑셀, 실 배치도·자리 찾기
   web/access.js           조회 비밀번호 설정·새 버전 알림(관리자 메뉴)·조회 끝내기
+  web/staff.js            학교 생활 안내 창, 교직원 로그인, 자리의 교직원 카드
   web/lock.html, lock.js  조회 비밀번호 입력 화면
-  tools/backup.py      SQLite 백업
-  launchers/           00~03 실행 파일, INSTALL-KO.txt, MANUAL-KO.html(사용설명서)
+  tools/backup.py      SQLite 백업(암호화 키는 포함하지 않음)
+  tools/key-export.py, key-import.py  암호화 키를 설치 폴더 밖에 보관·복원
+  launchers/           00~04 실행 파일, INSTALL-KO.txt, MANUAL-KO.html(사용설명서)
 schools/
   sample/              공개 샘플 학교(가상 자료) — 공통 설치파일에 들어감
   <학교>/              실제 학교 자료 — .gitignore로 저장소에서 제외
@@ -46,6 +50,7 @@ build/
   build.ps1            패키지·ZIP·setup.exe 빌드
   installer.iss        Inno Setup 설치 마법사 정의
   python.json          내장 Python 버전·다운로드 주소·SHA256
+tests/                 자동 테스트(python -m unittest discover -s tests, 가상 샘플 학교만 사용)
 docs/                  GitHub Pages 다운로드 안내 페이지·사용설명서
 .github/workflows/release.yml   태그를 올리면 Release 자동 생성
 ```

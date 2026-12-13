@@ -617,6 +617,8 @@
     const sel = rp.seats.find(s => s.id === rp.selected);
     el('rpSeatForm').hidden = !sel || !admin();
     if (sel) { el('rpName').value = sel.name; el('rpNote').value = sel.note; el('rpW').value = sel.w; el('rpD').value = sel.d; }
+    // 교직원 마스터와 연결된 자리면 staff.js가 선생님 카드(내선·업무분장·담당 교실)를 보여 줍니다.
+    window.CampusStaff?.seatPanel(el('roomPlanDialog'), sel || null, admin(), () => { rp.dirty = true; drawRoom(); });
     const devText = devs.map(d => `${KIND_ICON[d.kind] || ''}${h(d.name)}${d.qty > 1 ? ` ${d.qty}대` : ''}`).join(', ');
     el('rpRowsList').innerHTML = rp.seats.length || devs.length
       ? rp.seats.slice().sort((a, b) => a.y - b.y || a.x - b.x).map((s, i) => `<tr><td>${h(s.name || '빈 자리')}</td><td>${h(s.note)}</td><td>${i === 0 ? devText : ''}</td></tr>`).join('') || `<tr><td colspan="2" class="dv-muted">등록된 자리가 없습니다.</td><td>${devText}</td></tr>`
@@ -661,7 +663,7 @@
     rp.dirty = true; rp.selected = null; drawRoom(); say(el('roomPlanDialog'), `${R * C}자리를 추가했습니다. 자리를 눌러 이름을 적으세요.`);
   };
   el('rpSave').onclick = () => act(el('roomPlanDialog'), async () => {
-    seatRooms = (await api('/seats', { room: rp.key, seats: rp.seats.map(({ id, name, note, x, y, w, d }) => ({ id, name: name.trim(), note: note.trim(), x, y, w, d })) })).rooms;
+    seatRooms = (await api('/seats', { room: rp.key, seats: rp.seats.map(({ id, name, note, x, y, w, d, staffId }) => ({ id, name: name.trim(), note: note.trim(), x, y, w, d, ...(staffId ? { staffId } : {}) })) })).rooms;
     rp.dirty = false; fillSeatNames(); redraw(); say(el('roomPlanDialog'), '자리 배치를 저장했습니다.');
   });
   el('roomPlanDialog').querySelector('.close').onclick = () => { if (rp?.dirty && admin() && !confirm('저장하지 않은 자리 변경이 있습니다. 닫을까요?')) return; el('roomPlanDialog').close(); };
@@ -671,6 +673,14 @@
   function fillSeatNames() {
     const names = new Set(); for (const seats of Object.values(seatRooms)) for (const s of seats) if (s.name) names.add(s.name);
     el('seatNames').innerHTML = [...names].sort((a, b) => a.localeCompare(b, 'ko')).map(n => `<option value="${h(n)}">`).join('');
+  }
+  function findStaffSeat(staffId, name) {
+    for (const [key, seats] of Object.entries(seatRooms)) for (const s of seats) if (staffId && s.staffId === staffId && roomFromKey(key)) {
+      const r = roomFromKey(key);
+      if (!session()) { if (!belongsToBuilding(r.part.id, selectedBuilding())) el('building').value = 'all'; el('seatLayerToggle').checked = true; if (floor !== String(r.f)) selectFloor(String(r.f)); }
+      return openRoom(key, s.id);
+    }
+    return findSeat(name || '');
   }
   function findSeat(q) {
     q = q.trim().toLowerCase(); if (!q) return;
@@ -691,6 +701,6 @@
   document.addEventListener('keydown', e => { if (picking && e.key === 'Escape') endPick(null); });
 
   window.addEventListener('campus-devices-changed', () => { load().catch(() => {}); });
-  window.CampusDeviceMap = { pick, locate, reload: load };
+  window.CampusDeviceMap = { pick, locate, reload: load, findStaffSeat };
   load().catch(e => console.warn('기기 정보를 불러오지 못했습니다:', e.message));
 })();

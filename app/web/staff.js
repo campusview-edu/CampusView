@@ -1,0 +1,515 @@
+'use strict';
+// 학교 생활 안내(행정 온보딩): 교직원 명렬·내선번호·신발장·비상연락망·연수등록부, 업무분장, 업무 가이드,
+// 공용 계정, 학교 기본정보·학생 수·교실 현황, 학사일정, 첫 주 체크리스트, 교직원 로그인.
+// 모든 화면은 서버의 원본 표(교직원 마스터 등)에서 만들어집니다. 원본 화면 파일은 건드리지 않고 이 파일이 메뉴와 창을 직접 만듭니다.
+(function () {
+  const el = id => document.getElementById(id);
+  const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const ko = (a, b) => String(a || '').localeCompare(String(b || ''), 'ko');
+  const isAdmin = () => typeof authState !== 'undefined' && !!authState.authenticated;
+  let data = null, me = { tier: 'public', staff: null, done: [] }, priv = {}, tab = 'onboarding', view = 'list', sort = 'name', guideCat = '', editing = null, busy = false;
+  const signedIn = () => !!me.staff || isAdmin();
+
+  async function api(path, body, csrf) {
+    const res = await fetch('/api/staff' + path, {
+      method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store',
+      headers: body === undefined ? {} : { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf || '' },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) { const e = Error(out.error || '서버 요청에 실패했습니다.'); e.status = res.status; throw e; }
+    return out;
+  }
+  const adminApi = (path, body) => api('/admin' + path, body, authState.csrfToken);
+  const staffApi = (path, body) => api(path, body, me.csrfToken);
+  const say = (text, error) => { const s = el('stStatus'); if (!s) return; s.textContent = text || ''; s.classList.toggle('st-error', !!error); };
+  async function act(fn) { if (busy) return; busy = true; el('staffDialog').classList.add('st-busy'); try { await fn(); } catch (e) { say(e.message, true); } finally { busy = false; el('staffDialog').classList.remove('st-busy'); } }
+
+  // ---------------------------------------------------------------- markup
+  document.head.insertAdjacentHTML('beforeend', `<style>
+  #staffDialog{width:min(1150px,96vw);max-width:none;max-height:93vh}
+  #staffDialog .st-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:12px 0;border-bottom:1px solid var(--line)}
+  #staffDialog .st-tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;padding:9px 12px;background:transparent;color:#5b6b80}
+  #staffDialog .st-tabs button.on{border-color:var(--accent);color:var(--accent);font-weight:600}
+  #staffDialog .st-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+  #staffDialog .st-bar input,#staffDialog .st-bar select{width:auto;display:inline-block;margin:0;padding:7px 9px}
+  #staffDialog .st-scroll{max-height:56vh;overflow:auto;border:1px solid var(--line);border-radius:8px}
+  #staffDialog table{font-size:13px}#staffDialog td,#staffDialog th{padding:8px 10px}#staffDialog td:first-child{font-weight:600}
+  #staffDialog .st-muted,.st-muted{color:#78879b;font-size:12px}
+  #staffDialog .st-error,.st-error{color:#b33333}
+  #staffDialog.st-busy{cursor:progress}#staffDialog.st-busy button{pointer-events:none;opacity:.6}
+  #staffDialog .st-lock{display:inline-block;font-size:11px;border-radius:9px;padding:1px 7px;background:#fff4dc;color:#8a5a00;margin-left:4px}
+  #staffDialog .st-card,.st-card{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:8px 0;background:#fbfcfe}
+  #staffDialog .st-check{display:grid;grid-template-columns:28px 1fr auto;gap:8px;align-items:center;border:1px solid var(--line);border-radius:9px;padding:10px 12px;margin:6px 0;background:white}
+  #staffDialog .st-check.done{background:#f0fbf4;border-color:#bfe5cc}
+  #staffDialog .st-check input{width:18px;height:18px;margin:0}
+  #staffDialog .st-progress{height:8px;background:#eef2f7;border-radius:6px;overflow:hidden;margin:6px 0 12px}
+  #staffDialog .st-progress i{display:block;height:100%;background:#22a06b}
+  #staffDialog .st-guide{border:1px solid var(--line);border-radius:9px;margin:8px 0;background:white}
+  #staffDialog .st-guide summary{padding:10px 12px;cursor:pointer;font-weight:600}
+  #staffDialog .st-guide pre{white-space:pre-wrap;font:13px/1.8 inherit;margin:0;padding:0 14px 12px;color:#2b3a50}
+  #staffDialog .st-chip{border-radius:16px;padding:5px 11px;font-size:12px}#staffDialog .st-chip.on{background:var(--accent);color:white;border-color:var(--accent)}
+  #staffDialog fieldset{border:1px solid var(--line);border-radius:9px;margin:10px 0;padding:10px 14px}
+  #staffDialog fieldset label{display:inline-grid;gap:4px;margin:4px 12px 4px 0;font-size:12px;vertical-align:top}
+  #staffDialog fieldset label.wide{display:grid;width:100%}
+  #staffDialog fieldset textarea{min-height:120px}
+  #staffDialog .st-month{margin:14px 0 4px;font-weight:700;color:#21344d}
+  #staffDialog .st-past{opacity:.55}
+  #staffLoginDialog{width:min(460px,94vw)}#staffLoginDialog .st-pick{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;margin-top:6px}
+  #staffLoginDialog .st-pick button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:9px 12px}
+  #staffLoginDialog .st-pick button.on{background:#e8f0ff;font-weight:600}
+  #rpStaff .st-card{margin:10px 0 0}
+  </style>`);
+
+  const nav = document.createElement('button');
+  nav.className = 'nav'; nav.id = 'staffNav'; nav.textContent = '☰　학교 생활 안내';
+  el('sceneNav').after(nav);
+  const loginBtn = document.createElement('button');
+  loginBtn.id = 'staffLoginButton'; loginBtn.textContent = '교직원 로그인';
+  el('adminMenu').before(loginBtn);
+
+  document.body.insertAdjacentHTML('beforeend', `
+  <dialog id="staffDialog"><div class="modal-title"><h2>학교 생활 안내</h2><button class="close" aria-label="닫기">✕</button></div>
+   <p class="st-muted" id="stWho"></p>
+   <div class="st-tabs" role="tablist"></div>
+   <p id="stStatus" role="status"></p>
+   <div id="stBody"></div>
+  </dialog>
+  <dialog id="staffLoginDialog"><div class="modal-title"><h2 id="slTitle">교직원 로그인</h2><button class="close" aria-label="닫기">✕</button></div>
+   <div id="slLogin">
+    <p>이름을 검색해 고른 뒤 비밀번호를 입력하세요. 처음이면 학교에서 안내받은 <b>초기 비밀번호</b>를 넣고, 이어서 본인 비밀번호를 정합니다.</p>
+    <label>이름 검색<input id="slSearch" maxlength="40" autocomplete="off" placeholder="예: 김민준"></label>
+    <div class="st-pick" id="slPick"></div>
+    <form id="slForm"><label>비밀번호<input id="slPassword" type="password" autocomplete="current-password" maxlength="128" required></label>
+     <div id="slNew" hidden><p>처음 등록입니다. 앞으로 쓸 본인 비밀번호(8자 이상)를 정하세요. 등록이 끝나면 이 계정에서는 초기 비밀번호를 다시 쓸 수 없습니다.</p>
+      <label>새 비밀번호<input id="slNew1" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>
+      <label>새 비밀번호 확인<input id="slNew2" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label></div>
+     <button class="primary" id="slSubmit" type="submit" style="margin-top:12px">로그인</button></form>
+   </div>
+   <div id="slAccount" hidden>
+    <p id="slMe"></p>
+    <button id="slLogout">로그아웃</button>
+    <details style="margin-top:12px"><summary>비밀번호 변경</summary><form id="slPwForm">
+     <label>현재 비밀번호<input id="slCur" type="password" autocomplete="current-password" maxlength="128" required></label>
+     <label>새 비밀번호(8자 이상)<input id="slNext" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+     <button type="submit">비밀번호 변경</button></form></details>
+   </div>
+   <p id="slError" class="st-error" role="alert"></p>
+  </dialog>`);
+  for (const d of [el('staffDialog'), el('staffLoginDialog')]) d.querySelector('.close').onclick = () => d.close();
+  el('staffDialog').addEventListener('close', () => { priv = {}; });
+
+  // ---------------------------------------------------------------- loading
+  async function loadSession() {
+    try { me = await api('/session'); } catch { me = { tier: 'public', staff: null, done: [] }; }
+    me.done = me.done || [];
+    loginBtn.textContent = me.staff ? `${me.staff.name} 선생님` : '교직원 로그인';
+  }
+  async function load() { data = await api('/data'); }
+  async function loadPrivate(part) {
+    if (priv[part] || !signedIn()) return priv[part];
+    try { priv[part] = (await api('/private?part=' + part))[part]; } catch (e) { say(e.message, true); }
+    return priv[part];
+  }
+  const staffById = id => data?.staff.find(s => s.id === id);
+  const staffLabel = s => s ? `${s.name}${s.dept || s.subject ? `(${[s.subject, s.dept].filter(Boolean)[0]})` : ''}` : '';
+  const dupNames = () => { const c = {}; for (const s of data.staff) c[s.name] = (c[s.name] || 0) + 1; return c; };
+  const activeStaff = () => data.staff.filter(s => s.active !== false);
+
+  // ---------------------------------------------------------------- tabs
+  const TABS = [['onboarding', '첫 주 체크리스트'], ['staff', '교직원'], ['duties', '업무분장'], ['guides', '업무 가이드'],
+    ['accounts', '공용 계정'], ['school', '학교 정보·교실'], ['calendar', '학사일정'], ['admin', '관리']];
+  function renderTabs() {
+    el('staffDialog').querySelector('.st-tabs').innerHTML = TABS.filter(([k]) => k !== 'admin' || isAdmin()).map(([k, t]) =>
+      `<button role="tab" data-tab="${k}" class="${k === tab ? 'on' : ''}">${t}${k === 'accounts' ? '<span class="st-lock">로그인</span>' : ''}</button>`).join('');
+    el('stWho').textContent = isAdmin() ? `관리자(${authState.username})로 보고 있습니다. 항목마다 [수정]으로 고칠 수 있습니다.`
+      : me.staff ? `${me.staff.name} 선생님으로 로그인했습니다. 비상연락망·공용 계정까지 볼 수 있습니다.`
+        : '로그인하지 않아도 학교 정보·업무분장·업무 가이드를 볼 수 있습니다. 비상연락망과 공용 계정은 교직원 로그인 후에 보입니다.';
+  }
+  el('staffDialog').querySelector('.st-tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) { tab = b.dataset.tab; editing = null; render(); } };
+  async function open(target) {
+    await Promise.all([loadSession(), load()]).catch(e => say(e.message, true));
+    if (!el('staffDialog').open) el('staffDialog').showModal();
+    if (target) return go(target);
+    render();
+  }
+  nav.onclick = () => open();
+
+  function render() {
+    if (!data) return;
+    if (tab === 'admin' && !isAdmin()) tab = 'onboarding';
+    renderTabs(); say('');
+    const body = { onboarding: renderOnboarding, staff: renderStaff, duties: renderDuties, guides: renderGuides, accounts: renderAccounts, school: renderSchool, calendar: renderCalendar, admin: renderAdmin }[tab];
+    body().then?.(() => {}).catch?.(e => say(e.message, true));
+  }
+  const addBtn = (kind, text) => isAdmin() ? `<button data-new="${kind}">＋ ${text}</button>` : '';
+  const editBtn = (kind, id) => isAdmin() ? `<button data-edit="${kind}" data-id="${h(id)}">수정</button>` : '';
+
+  // ---------------------------------------------------------------- onboarding checklist
+  function go(target) {
+    const [t, sub] = String(target || '').split(':');
+    if (t === 'seat') {
+      el('staffDialog').close();
+      if (me.staff && window.CampusDeviceMap?.findStaffSeat) return window.CampusDeviceMap.findStaffSeat(me.staff.id, me.staff.name);
+      el('seatSearch')?.focus(); return typeof toast === 'function' && toast('왼쪽 「자리 찾기」에 이름을 넣고 Enter를 누르세요.');
+    }
+    if (t === 'printer') { el('staffDialog').close(); return el('printerNav')?.click(); }
+    if (t === 'staff') { tab = 'staff'; view = sub || 'list'; }
+    else if (t === 'guides') { tab = 'guides'; guideCat = sub || ''; }
+    else if (t === 'rooms') { tab = 'school'; }
+    else if (TABS.some(([k]) => k === t)) tab = t;
+    editing = null; render();
+  }
+  async function renderOnboarding() {
+    const items = data.onboarding, done = new Set(me.done), n = items.filter(i => done.has(i.id)).length;
+    el('stBody').innerHTML = `
+      <p>학교에 처음 오셨다면 위에서부터 차례로 확인하세요. 항목의 [바로 가기]를 누르면 해당 화면이 열립니다.
+       ${me.staff ? '확인한 항목은 체크해 두면 다음에도 남아 있습니다.' : '교직원 로그인을 하면 확인한 항목을 체크해 둘 수 있습니다.'}</p>
+      ${me.staff ? `<div class="st-muted">${n} / ${items.length} 확인</div><div class="st-progress"><i style="width:${items.length ? n / items.length * 100 : 0}%"></i></div>` : ''}
+      <div class="st-bar">${addBtn('onboarding', '항목 추가')}</div>
+      ${items.map((i, k) => `<div class="st-check ${done.has(i.id) ? 'done' : ''}">
+        <input type="checkbox" data-done="${h(i.id)}" ${done.has(i.id) ? 'checked' : ''} ${me.staff ? '' : 'disabled'} aria-label="${h(i.title)} 확인">
+        <div><b>${k + 1}. ${h(i.title)}</b><div class="st-muted">${h(i.detail)}</div></div>
+        <div>${i.target ? `<button data-go="${h(i.target)}">바로 가기</button>` : ''} ${editBtn('onboarding', i.id)}</div></div>`).join('') || '<p class="st-muted">체크리스트 항목이 없습니다.</p>'}`;
+  }
+
+  // ---------------------------------------------------------------- staff master views
+  const VIEWS = [['list', '명렬'], ['extension', '내선번호'], ['shoe', '신발장 배부'], ['contacts', '비상연락망', true], ['training', '연수등록부', true]];
+  async function renderStaff() {
+    const lockedView = VIEWS.find(v => v[0] === view)?.[2];
+    if ((lockedView || sort === 'age') && !signedIn()) { if (lockedView) view = 'list'; sort = 'name'; say('비상연락망·연령순·연수등록부는 교직원 로그인 후 볼 수 있습니다.', true); }
+    const contacts = signedIn() && (lockedView || sort === 'age') ? await loadPrivate('contacts') || {} : {};
+    const q = (el('stSearch')?.value || '').trim().toLowerCase();
+    const dup = dupNames();
+    let list = (isAdmin() ? data.staff : activeStaff()).filter(s => !q || [s.name, s.dept, s.subject, s.position, s.homeroom, s.extension, s.workplace].join(' ').toLowerCase().includes(q));
+    const age = s => contacts[s.id]?.birthDate || '9999';
+    list.sort(sort === 'dept' ? (a, b) => ko(a.dept, b.dept) || ko(a.name, b.name) : sort === 'age' ? (a, b) => ko(age(a), age(b)) || ko(a.name, b.name) : (a, b) => ko(a.name, b.name));
+    const nameCell = s => `${h(s.name)}${dup[s.name] > 1 ? ` <span class="st-muted">(${h(s.subject || s.dept)})</span>` : ''}${s.active === false ? ' <span class="st-lock">퇴직·전출</span>' : ''}`;
+    const cols = {
+      list: [['이름', nameCell], ['부서', s => h(s.dept)], ['직위', s => h(s.position)], ['담당 과목', s => h(s.subject)], ['담임', s => h(s.homeroom)], ['내선', s => h(s.extension)], ['근무 장소', s => h(s.workplace)]],
+      extension: [['이름', nameCell], ['내선번호', s => `<b>${h(s.extension)}</b>`], ['부서', s => h(s.dept)], ['근무 장소', s => h(s.workplace)]],
+      shoe: [['신발장', s => h(s.shoe)], ['이름', nameCell], ['부서', s => h(s.dept)]],
+      contacts: [['이름', nameCell], ['부서', s => h(s.dept)], ['휴대전화', s => h(contacts[s.id]?.mobile)], ['비상 연락 메모', s => h(contacts[s.id]?.emergency)], ['생년월일', s => h(contacts[s.id]?.birthDate)]],
+      training: null
+    };
+    if (view === 'shoe') list.sort((a, b) => ko(a.shoe || '~', b.shoe || '~') || ko(a.name, b.name));
+    let table;
+    if (view === 'training') {
+      const rows = list.flatMap(s => (contacts[s.id]?.training || []).map(t => ({ s, t })));
+      table = `<table><thead><tr><th>이름</th><th>부서</th><th>연도</th><th>연수명</th><th>시간</th><th>비고</th></tr></thead><tbody>${rows.map(({ s, t }) => `<tr><td>${nameCell(s)}</td><td>${h(s.dept)}</td><td>${h(t.year)}</td><td>${h(t.title)}</td><td>${h(t.hours)}</td><td>${h(t.note)}</td></tr>`).join('') || '<tr><td colspan="6" class="st-muted">등록된 연수 기록이 없습니다.</td></tr>'}</tbody></table>`;
+    } else {
+      const c = cols[view];
+      table = `<table><thead><tr>${c.map(x => `<th>${x[0]}</th>`).join('')}<th></th></tr></thead><tbody>${list.map(s => `<tr data-card="${h(s.id)}" style="cursor:pointer">${c.map(x => `<td>${x[1](s)}</td>`).join('')}<td>${editBtn('staff', s.id)}</td></tr>`).join('') || `<tr><td colspan="${c.length + 1}" class="st-muted">조건에 맞는 교직원이 없습니다.</td></tr>`}</tbody></table>`;
+    }
+    const focus = document.activeElement?.id === 'stSearch';
+    el('stBody').innerHTML = `<div class="st-bar">
+       ${VIEWS.map(([k, t, lock]) => `<button class="st-chip ${k === view ? 'on' : ''}" data-view="${k}">${t}${lock ? '<span class="st-lock">로그인</span>' : ''}</button>`).join('')}</div>
+      <div class="st-bar"><input id="stSearch" type="search" placeholder="이름·부서·과목·내선 검색" value="${h(q)}">
+       <label class="st-muted">정렬 <select id="stSort"><option value="name">가나다순</option><option value="dept">부서순</option><option value="age">연령순(로그인)</option></select></label>
+       <span class="st-muted">${list.length}명 · 줄을 누르면 업무분장·담당 교실이 함께 보입니다.</span><span style="flex:1"></span>${addBtn('staff', '교직원 추가')}</div>
+      <div id="stCardBox"></div><div class="st-scroll">${table}</div>`;
+    el('stSort').value = sort;
+    if (focus) { const i = el('stSearch'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+  }
+  function staffCard(s, contacts) {
+    if (!s) return '';
+    const duties = data.duties.filter(d => d.staffId === s.id), rooms = data.rooms.filter(r => r.managerId === s.id), c = contacts?.[s.id];
+    const fields = [['부서', s.dept], ['직위', s.position], ['담당 과목', s.subject], ['담임', s.homeroom], ['내선', s.extension], ['근무 장소', s.workplace], ['신발장', s.shoe]].filter(x => x[1]);
+    return `<div class="st-card"><b style="font-size:15px">${h(s.name)}</b> ${s.active === false ? '<span class="st-lock">퇴직·전출</span>' : ''}
+      <div class="st-muted">${fields.map(([k, v]) => `${k} <b>${h(v)}</b>`).join(' · ')}</div>
+      ${c && !c.unavailable && c.mobile ? `<div class="st-muted">휴대전화 <b>${h(c.mobile)}</b>${c.emergency ? ` · ${h(c.emergency)}` : ''}</div>` : ''}
+      <div style="margin-top:6px;font-size:13px"><b>업무분장</b> ${duties.map(d => h(d.title) + (d.team ? `<span class="st-muted">(${h(d.team)})</span>` : '')).join(', ') || '<span class="st-muted">등록된 업무가 없습니다.</span>'}</div>
+      ${rooms.length ? `<div style="font-size:13px"><b>담당 교실</b> ${rooms.map(r => h(r.name)).join(', ')}</div>` : ''}
+      <div class="st-muted">시간표는 다음 단계(시간표 가져오기)에서 이 카드에 함께 표시됩니다.</div></div>`;
+  }
+
+  // ---------------------------------------------------------------- duties
+  async function renderDuties() {
+    const q = (el('stSearch')?.value || '').trim().toLowerCase(), focus = document.activeElement?.id === 'stSearch';
+    const rows = data.duties.filter(d => !q || [d.title, d.team, staffById(d.staffId)?.name, d.note].join(' ').toLowerCase().includes(q));
+    const teams = [...new Set(rows.map(d => d.team || '기타'))].sort(ko);
+    el('stBody').innerHTML = `<div class="st-bar"><input id="stSearch" type="search" placeholder="업무·부서·담당자 검색" value="${h(q)}"><span style="flex:1"></span>${addBtn('duty', '업무 추가')}</div>
+     <p class="st-muted">담당자가 정해지지 않은 업무는 「미정」으로 표시됩니다. 담당자 이름을 누르면 그 선생님의 카드가 보입니다.</p><div id="stCardBox"></div>
+     <div class="st-scroll"><table><thead><tr><th>업무</th><th>담당자</th><th>내선</th><th>학년도</th><th>메모</th><th></th></tr></thead><tbody>
+     ${teams.map(t => `<tr><td colspan="6" style="background:#f5f7fb">${h(t)}</td></tr>` + rows.filter(d => (d.team || '기타') === t).map(d => { const s = staffById(d.staffId); return `<tr><td>${h(d.title)}</td><td>${s ? `<a href="#" data-card="${h(s.id)}">${h(staffLabel(s))}</a>` : '<span class="st-muted">미정</span>'}</td><td>${h(s?.extension)}</td><td>${h(d.year)}</td><td>${h(d.note)}</td><td>${editBtn('duty', d.id)}</td></tr>`; }).join('')).join('') || '<tr><td colspan="6" class="st-muted">등록된 업무가 없습니다.</td></tr>'}
+     </tbody></table></div>`;
+    if (focus) el('stSearch').focus();
+  }
+
+  // ---------------------------------------------------------------- guides
+  async function renderGuides() {
+    const q = (el('stSearch')?.value || '').trim().toLowerCase(), focus = document.activeElement?.id === 'stSearch';
+    const rows = data.guides.filter(g => (!guideCat || g.category === guideCat) && (!q || [g.title, g.body, g.tags, g.category].join(' ').toLowerCase().includes(q)));
+    el('stBody').innerHTML = `<div class="st-bar"><button class="st-chip ${guideCat ? '' : 'on'}" data-cat="">전체</button>${data.guideCategories.map(c => `<button class="st-chip ${c === guideCat ? 'on' : ''}" data-cat="${h(c)}">${h(c)}</button>`).join('')}</div>
+     <div class="st-bar"><input id="stSearch" type="search" placeholder="예: 연가, 출장, 프린터, 들여쓰기" value="${h(q)}"><span class="st-muted">${rows.length}개</span><span style="flex:1"></span>${addBtn('guide', '가이드 추가')}</div>
+     ${rows.map(g => `<details class="st-guide" ${rows.length <= 2 || q ? 'open' : ''}><summary>${h(g.title)} <span class="st-muted">· ${h(g.category)}</span> ${editBtn('guide', g.id)}</summary><pre>${h(g.body)}</pre></details>`).join('') || '<p class="st-muted">조건에 맞는 가이드가 없습니다.</p>'}`;
+    if (focus) { const i = el('stSearch'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+  }
+
+  // ---------------------------------------------------------------- shared accounts
+  async function renderAccounts() {
+    if (!signedIn()) {
+      el('stBody').innerHTML = `<div class="st-card"><b>교직원 로그인 후 볼 수 있습니다.</b><p>물품 구매 사이트 등 학교 공용 아이디·비밀번호는 로그인한 교직원에게만 보이며, 열람할 때마다 누가 언제 봤는지 기록됩니다.</p><button class="primary" id="stLoginHere">교직원 로그인</button></div>`;
+      return;
+    }
+    const list = await loadPrivate('accounts') || [];
+    el('stBody').innerHTML = `<p class="st-muted">학교 공용 계정입니다. 학교 밖으로 옮기거나 개인 계정처럼 바꾸지 마세요. 이 화면을 연 기록이 남습니다.</p>
+     <div class="st-bar"><span style="flex:1"></span>${addBtn('account', '계정 추가')}</div>
+     <div class="st-scroll"><table><thead><tr><th>사이트</th><th>아이디</th><th>비밀번호</th><th>메모</th><th></th></tr></thead><tbody>
+     ${list.map(a => `<tr><td>${h(a.site)}${a.url ? `<div class="st-muted">${h(a.url)}</div>` : ''}</td><td>${a.unavailable ? '<span class="st-error">열 수 없음</span>' : h(a.username)}</td><td><code>${h(a.password)}</code></td><td>${h(a.note)}</td><td>${editBtn('account', a.id)}</td></tr>`).join('') || '<tr><td colspan="5" class="st-muted">등록된 공용 계정이 없습니다.</td></tr>'}
+     </tbody></table></div>`;
+  }
+
+  // ---------------------------------------------------------------- school info, students, rooms
+  async function renderSchool() {
+    const sc = data.school, grades = sc.grades || [];
+    const sum = cs => cs.reduce((a, c) => a + (c.boys || 0) + (c.girls || 0), 0);
+    const total = grades.reduce((a, g) => a + sum(g.classes), 0), maxC = Math.max(0, ...grades.map(g => g.classes.length));
+    const kinds = [...new Set(data.rooms.map(r => r.kind || '기타'))];
+    el('stBody').innerHTML = `<div class="st-bar"><span style="flex:1"></span>${isAdmin() ? '<button id="stSchoolEdit">학교 기본정보·학생 수 수정</button>' : ''}</div>
+     <div class="st-card">${[['학교급', sc.level], ['주소', sc.address], ['전화', sc.phone], ['팩스', sc.fax]].filter(x => x[1]).map(([k, v]) => `${k} <b>${h(v)}</b>`).join(' · ') || '<span class="st-muted">학교 기본정보가 아직 없습니다.</span>'}
+      ${sc.note ? `<pre style="white-space:pre-wrap;font:inherit;margin:8px 0 0">${h(sc.note)}</pre>` : ''}</div>
+     <h3>학생 수 현황 <span class="st-muted">전체 ${total}명 · ${grades.length}개 학년</span></h3>
+     <div class="st-scroll" style="max-height:none"><table><thead><tr><th>학년</th>${Array.from({ length: maxC }, (_, i) => `<th>${i + 1}반</th>`).join('')}<th>계</th></tr></thead><tbody>
+      ${grades.map(g => `<tr><td>${g.grade}학년</td>${Array.from({ length: maxC }, (_, i) => { const c = g.classes.find(c => c.no === i + 1); return `<td>${c ? `${c.boys + c.girls}<span class="st-muted"> (${c.boys}/${c.girls})</span>` : ''}</td>`; }).join('')}<td><b>${sum(g.classes)}</b></td></tr>`).join('') || `<tr><td colspan="2" class="st-muted">학년·학급 정보가 없습니다.</td></tr>`}
+     </tbody></table></div><p class="st-muted">괄호는 (남/여)입니다. 학년 수·학급 수는 학교마다 다르게 설정합니다.</p>
+     <h3>교실 현황</h3><div class="st-bar"><span style="flex:1"></span>${addBtn('room', '교실 추가')}</div>
+     <div class="st-scroll"><table><thead><tr><th>이름</th><th>종류</th><th>위치</th><th>용도</th><th>정원</th><th>관리 교사</th><th></th></tr></thead><tbody>
+     ${kinds.map(k => data.rooms.filter(r => (r.kind || '기타') === k).map(r => `<tr><td>${h(r.name)}</td><td>${h(r.kind)}</td><td>${h([r.building, r.floor].filter(Boolean).join(' '))}</td><td>${h(r.use)}</td><td>${h(r.capacity ?? '')}</td><td>${h(staffLabel(staffById(r.managerId)))}</td><td>${editBtn('room', r.id)}</td></tr>`).join('')).join('') || '<tr><td colspan="7" class="st-muted">등록된 교실이 없습니다.</td></tr>'}
+     </tbody></table></div>`;
+  }
+
+  // ---------------------------------------------------------------- calendar
+  async function renderCalendar() {
+    const today = new Date().toISOString().slice(0, 10), rows = data.events.slice().sort((a, b) => ko(a.start, b.start));
+    let month = '', out = '';
+    for (const e of rows) {
+      const m = e.start.slice(0, 7);
+      if (m !== month) { month = m; out += `<div class="st-month">${+m.slice(0, 4)}년 ${+m.slice(5)}월</div>`; }
+      out += `<div class="st-card ${(e.end || e.start) < today ? 'st-past' : ''}"><b>${h(e.start.slice(5).replace('-', '.'))}${e.end && e.end !== e.start ? '~' + h(e.end.slice(5).replace('-', '.')) : ''}</b> ${h(e.title)} ${e.category ? `<span class="st-muted">· ${h(e.category)}</span>` : ''} ${e.note ? `<div class="st-muted">${h(e.note)}</div>` : ''} ${editBtn('event', e.id)}</div>`;
+    }
+    el('stBody').innerHTML = `<div class="st-bar"><span class="st-muted">지난 일정은 흐리게 표시됩니다.</span><span style="flex:1"></span>${addBtn('event', '일정 추가')}</div>${out || '<p class="st-muted">등록된 학사일정이 없습니다.</p>'}`;
+  }
+
+  // ---------------------------------------------------------------- admin
+  async function renderAdmin() {
+    const [reg, logs] = await Promise.all([adminApi('/registrations'), adminApi('/logs')]);
+    const done = reg.registrations.filter(r => r.registeredAt).length;
+    el('stBody').innerHTML = `
+     ${me.vaultProblem ? `<div class="st-card st-error"><b>암호화 키 문제:</b> ${h(me.vaultProblem)}</div>` : ''}
+     <fieldset><legend>공통 초기 비밀번호</legend>
+      <p class="st-muted">모든 선생님께 같은 초기 비밀번호를 안내합니다. 선생님이 처음 로그인해 본인 비밀번호를 정하면 그 계정에서는 초기 비밀번호를 다시 쓸 수 없습니다. 현재: <b>${me.initialPasswordSet ? '설정됨' : '아직 없음'}</b></p>
+      <label>새 초기 비밀번호(8자 이상)<input id="stInitial" type="password" autocomplete="new-password" maxlength="128"></label><button id="stInitialSave">초기 비밀번호 저장</button></fieldset>
+     <fieldset><legend>등록 현황 <span class="st-muted">${done} / ${reg.registrations.length}명 등록</span></legend>
+      <p class="st-muted">평소에는 손댈 필요가 없습니다. 비밀번호를 잊었거나 다시 등록해야 하는 선생님만 [초기화]하세요. 초기화하면 그 선생님은 초기 비밀번호로 다시 등록합니다.</p>
+      <div class="st-scroll" style="max-height:30vh"><table><thead><tr><th>이름</th><th>부서</th><th>등록</th><th></th></tr></thead><tbody>
+      ${reg.registrations.sort((a, b) => ko(a.name, b.name)).map(r => `<tr><td>${h(r.name)}${r.active ? '' : ' <span class="st-lock">퇴직·전출</span>'}</td><td>${h(r.dept)}</td><td>${r.registeredAt ? h(r.registeredAt.slice(0, 16).replace('T', ' ')) + (r.signedIn ? ' · 로그인 중' : '') : '<span class="st-muted">미등록</span>'}</td><td>${r.registeredAt ? `<button data-reset="${h(r.id)}">초기화</button>` : ''}</td></tr>`).join('')}
+      </tbody></table></div></fieldset>
+     <fieldset><legend>교직원 명렬 엑셀</legend>
+      <p class="st-muted">[내려받기]는 가나다순·연령순·연수등록부 시트를 만듭니다(개인정보 포함, 내려받은 기록이 남습니다). 올릴 때는 첫 줄에 「교직원코드, 이름, 부서, 직위, 담당과목, 담임, 내선, 신발장, 근무장소, 휴대전화, 생년월일, 비상연락메모」 중 필요한 열을 두세요. 교직원코드가 같거나, 코드가 없을 때 이름·부서가 같은 사람은 수정, 나머지는 새로 등록합니다.</p>
+      <a href="/api/staff/admin/export.xlsx"><button type="button">명렬 내려받기</button></a> <input id="stXlsx" type="file" accept=".xlsx" style="display:inline-block;width:auto"><div id="stXlsxOut"></div></fieldset>
+     ${me.sampleCount ? `<fieldset><legend>샘플 자료</legend><p class="st-muted">설치할 때 들어 있던 가상의 샘플 학교 자료가 ${me.sampleCount}건 있습니다. 실제 자료를 넣기 전에 지우세요. 기본 체크리스트는 남습니다.</p><button id="stClearSample">샘플 자료 지우기</button></fieldset>` : ''}
+     <fieldset><legend>열람 기록 <span class="st-muted">최근 300건</span></legend><div class="st-scroll" style="max-height:28vh"><table><thead><tr><th>시각</th><th>누가</th><th>무엇</th><th>내용</th><th>IP</th></tr></thead><tbody>
+      ${logs.access.map(l => `<tr><td>${h(l.at.slice(0, 19).replace('T', ' '))}</td><td>${h(staffById(l.who)?.name || l.who)}</td><td>${h(l.action)}</td><td>${h(l.detail)}</td><td>${h(l.ip)}</td></tr>`).join('') || '<tr><td colspan="5" class="st-muted">기록이 없습니다.</td></tr>'}</tbody></table></div></fieldset>
+     <fieldset><legend>변경 이력 <span class="st-muted">최근 300건</span></legend><div class="st-scroll" style="max-height:28vh"><table><thead><tr><th>시각</th><th>누가</th><th>종류</th><th>작업</th><th>바뀐 항목</th></tr></thead><tbody>
+      ${logs.changes.map(l => `<tr><td>${h(l.at.slice(0, 19).replace('T', ' '))}</td><td>${h(l.by)}</td><td>${h(KIND[l.kind] || l.kind)}</td><td>${h(l.action)}</td><td>${h(Object.entries(l.changes).map(([k, v]) => `${LABEL[k] || k}${Array.isArray(v) ? `: ${fmt(v[0])} → ${fmt(v[1])}` : ' ' + v}`).join(', '))}</td></tr>`).join('') || '<tr><td colspan="5" class="st-muted">기록이 없습니다.</td></tr>'}</tbody></table></div></fieldset>`;
+  }
+  const fmt = v => v === null || v === undefined || v === '' ? '(빈칸)' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+  const KIND = { staff: '교직원', duty: '업무분장', guide: '업무 가이드', account: '공용 계정', event: '학사일정', room: '교실', onboarding: '체크리스트', school: '학교 정보', setting: '설정', sample: '샘플' };
+
+  // ---------------------------------------------------------------- admin edit forms
+  const LABEL = { id: '교직원코드', name: '이름', dept: '부서', position: '직위', subject: '담당 과목', homeroom: '담임 학급', extension: '내선번호', shoe: '신발장 번호', workplace: '근무 장소', active: '재직 중', mobile: '휴대전화', birthDate: '생년월일', emergency: '비상 연락 메모', training: '연수 기록', title: '제목', team: '부서·팀', staffId: '담당자', year: '학년도', note: '메모', order: '순서(작을수록 위)', category: '분류', body: '내용', tags: '검색어', site: '사이트', url: '주소', username: '아이디', password: '비밀번호', start: '시작일', end: '종료일', kind: '종류', building: '건물', floor: '층', use: '용도', capacity: '정원', managerId: '관리 교사', detail: '설명', target: '바로 가기' };
+  const TARGET_LABEL = { staff: '교직원 명렬', 'staff:extension': '내선번호', 'staff:shoe': '신발장 배부', 'staff:contacts': '비상연락망', 'staff:training': '연수등록부', duties: '업무분장', guides: '업무 가이드', 'guides:사용법': '사용법', 'guides:결재라인': '결재라인', 'guides:공문 양식': '공문 양식', accounts: '공용 계정', school: '학교 정보', rooms: '교실 현황', calendar: '학사일정', seat: '내 자리(지도)', printer: '프린터 연결' };
+  const FORMS = {
+    staff: [['id', 'text', '비우면 자동'], ['name', 'text'], ['dept', 'text'], ['position', 'text'], ['subject', 'text'], ['homeroom', 'text', '예: 2-3'], ['extension', 'text'], ['shoe', 'text'], ['workplace', 'text', '예: 2층 교무실'], ['active', 'check'], ['mobile', 'secret'], ['birthDate', 'secretDate'], ['emergency', 'secret', '예: 배우자 010-0000-0000'], ['training', 'training']],
+    duty: [['title', 'text'], ['team', 'text', '예: 교무기획부, 행정실'], ['staffId', 'staff'], ['year', 'text', '2026'], ['note', 'text'], ['order', 'number']],
+    guide: [['category', 'cats'], ['title', 'text'], ['body', 'area'], ['tags', 'text', '검색에 쓸 낱말'], ['order', 'number']],
+    account: [['site', 'text'], ['url', 'text'], ['username', 'secret'], ['password', 'secret', '비워 두면 기존 값 유지'], ['note', 'text'], ['order', 'number']],
+    event: [['start', 'date'], ['end', 'date'], ['title', 'text'], ['category', 'text', '예: 시험, 행사, 방학'], ['note', 'text']],
+    room: [['name', 'text'], ['kind', 'roomKinds'], ['building', 'text'], ['floor', 'text'], ['use', 'text'], ['capacity', 'number'], ['managerId', 'staff'], ['note', 'text']],
+    onboarding: [['title', 'text'], ['detail', 'text'], ['target', 'targets'], ['order', 'number']]
+  };
+  async function openForm(kind, id) {
+    let item = {};
+    if (id) {
+      if (kind === 'staff') { item = { ...staffById(id) }; const c = (await loadPrivate('contacts') || {})[id] || {}; if (c.unavailable) return say('이 교직원의 개인정보를 열 수 없어 수정할 수 없습니다. 암호화 키를 확인하세요.', true); Object.assign(item, c); }
+      else if (kind === 'account') item = { ...(await loadPrivate('accounts') || []).find(a => a.id === id) };
+      else item = { ...data[{ duty: 'duties', guide: 'guides', event: 'events', room: 'rooms', onboarding: 'onboarding' }[kind]].find(x => x.id === id) };
+    }
+    editing = { kind, id };
+    const staffOpts = sel => `<option value="">(미정)</option>` + activeStaff().sort((a, b) => ko(a.name, b.name)).map(s => `<option value="${h(s.id)}" ${s.id === sel ? 'selected' : ''}>${h(staffLabel(s))}</option>`).join('');
+    const opts = (list, sel, labels) => `<option value=""></option>` + list.map(v => `<option value="${h(v)}" ${v === sel ? 'selected' : ''}>${h(labels?.[v] || v)}</option>`).join('');
+    const field = ([k, type, hint]) => {
+      const v = item[k] ?? '', lab = LABEL[k] + (/secret|training/.test(type) ? ' <span class="st-lock">보호</span>' : '');
+      if (type === 'check') return `<label><span>${lab}</span><input type="checkbox" data-f="${k}" ${item[k] === false ? '' : 'checked'} style="width:auto"></label>`;
+      if (type === 'area') return `<label class="wide">${lab}<textarea data-f="${k}" maxlength="8000">${h(v)}</textarea></label>`;
+      if (type === 'training') return `<label class="wide">${lab} <span class="st-muted">한 줄에 하나씩: 연도 | 연수명 | 시간 | 비고</span><textarea data-f="${k}" rows="4">${h((item.training || []).map(t => [t.year, t.title, t.hours, t.note].join(' | ')).join('\n'))}</textarea></label>`;
+      if (type === 'staff') return `<label>${lab}<select data-f="${k}">${staffOpts(v)}</select></label>`;
+      if (type === 'cats') return `<label>${lab}<select data-f="${k}">${opts(data.guideCategories, v)}</select></label>`;
+      if (type === 'roomKinds') return `<label>${lab}<select data-f="${k}">${opts(data.roomKinds, v)}</select></label>`;
+      if (type === 'targets') return `<label>${lab}<select data-f="${k}">${opts(data.targets, v, TARGET_LABEL)}</select></label>`;
+      const t = { date: 'date', secretDate: 'date', number: 'number' }[type] || 'text';
+      return `<label>${lab}<input data-f="${k}" type="${t}" value="${h(k === 'password' ? '' : v)}" placeholder="${h(hint || '')}" ${k === 'id' && id ? 'disabled' : ''}></label>`;
+    };
+    el('stBody').insertAdjacentHTML('afterbegin', `<fieldset id="stForm"><legend>${KIND[kind]} ${id ? '수정' : '추가'}</legend>${FORMS[kind].map(field).join('')}
+      <div class="st-bar"><button class="primary" id="stSave">저장</button><button id="stCancel">취소</button><span style="flex:1"></span>${id ? '<button id="stDelete" style="color:#b33333">삭제</button>' : ''}</div>
+      ${kind === 'staff' ? '<p class="st-muted">「보호」 항목은 암호화해 저장하고, 로그인한 교직원에게만 보입니다. 퇴직·전출한 분은 「재직 중」을 끄면 목록과 로그인에서 빠집니다.</p>' : ''}</fieldset>`);
+    el('stForm').scrollIntoView({ block: 'start' });
+  }
+  function readForm() {
+    const out = editing.id ? { id: editing.id } : {};
+    for (const i of el('stForm').querySelectorAll('[data-f]')) {
+      const k = i.dataset.f;
+      if (k === 'id' && editing.id) continue;
+      if (i.type === 'checkbox') out[k] = i.checked;
+      else if (k === 'training') out[k] = i.value.split('\n').map(l => l.split('|').map(x => x.trim())).filter(p => p[1]).map(([year, title, hours, note]) => ({ year: year || '', title, hours: hours || '', note: note || '' }));
+      else if (i.type === 'number') out[k] = i.value === '' ? null : +i.value;
+      else if (k !== 'id' || i.value.trim()) out[k] = i.value.trim();
+    }
+    return out;
+  }
+  async function afterSave(res, text) {
+    data = { ...data, ...res }; priv = {}; editing = null; render(); say(text);
+    window.dispatchEvent(new Event('campus-staff-changed'));
+  }
+
+  function schoolForm() {
+    const sc = JSON.parse(JSON.stringify(data.school));
+    const draw = () => {
+      el('stSchoolForm').querySelector('#stGrades').innerHTML = sc.grades.map((g, gi) => `<div class="st-card"><b>${g.grade}학년</b> 학급 수 <input type="number" min="0" max="40" value="${g.classes.length}" data-gclasses="${gi}" style="width:70px;display:inline-block">
+        <button data-gdel="${gi}">학년 삭제</button><div>${g.classes.map((c, ci) => `<span style="display:inline-block;margin:4px 10px 4px 0">${c.no}반 남<input type="number" min="0" max="99" value="${c.boys}" data-cb="${gi}:${ci}" style="width:56px;display:inline-block"> 여<input type="number" min="0" max="99" value="${c.girls}" data-cg="${gi}:${ci}" style="width:56px;display:inline-block"></span>`).join('')}</div></div>`).join('');
+    };
+    el('stBody').insertAdjacentHTML('afterbegin', `<fieldset id="stSchoolForm"><legend>학교 기본정보·학생 수</legend>
+      ${[['level', '학교급', '예: 고등학교'], ['address', '주소'], ['phone', '대표 전화'], ['fax', '팩스']].map(([k, t, p]) => `<label>${t}<input data-s="${k}" value="${h(sc[k])}" placeholder="${h(p || '')}"></label>`).join('')}
+      <label class="wide">기타 안내<textarea data-s="note" rows="3">${h(sc.note)}</textarea></label>
+      <div id="stGrades"></div><div class="st-bar"><button id="stGradeAdd">＋ 학년 추가</button><span style="flex:1"></span><button class="primary" id="stSchoolSave">저장</button><button id="stSchoolCancel">취소</button></div></fieldset>`);
+    draw();
+    const f = el('stSchoolForm');
+    f.oninput = e => {
+      const t = e.target;
+      if (t.dataset.s) sc[t.dataset.s] = t.value;
+      if (t.dataset.cb) { const [g, c] = t.dataset.cb.split(':'); sc.grades[g].classes[c].boys = +t.value || 0; }
+      if (t.dataset.cg) { const [g, c] = t.dataset.cg.split(':'); sc.grades[g].classes[c].girls = +t.value || 0; }
+    };
+    f.onchange = e => {
+      const gi = e.target.dataset.gclasses; if (gi === undefined) return;
+      const n = Math.max(0, Math.min(40, +e.target.value || 0)), cs = sc.grades[gi].classes;
+      while (cs.length < n) cs.push({ no: cs.length + 1, boys: 0, girls: 0 }); cs.length = n; draw();
+    };
+    f.onclick = e => {
+      if (e.target.id === 'stGradeAdd') { const next = Math.max(0, ...sc.grades.map(g => g.grade)) + 1; if (next <= 12) sc.grades.push({ grade: next, classes: [] }); draw(); }
+      else if (e.target.dataset.gdel !== undefined) { sc.grades.splice(+e.target.dataset.gdel, 1); draw(); }
+      else if (e.target.id === 'stSchoolCancel') render();
+      else if (e.target.id === 'stSchoolSave') act(async () => afterSave(await adminApi('/school', { school: sc }), '학교 정보를 저장했습니다.'));
+    };
+  }
+
+  // ---------------------------------------------------------------- events inside the dialog
+  el('stBody').addEventListener('input', e => { if (e.target.id === 'stSearch') render(); });
+  el('stBody').addEventListener('change', e => {
+    if (e.target.id === 'stSort') { sort = e.target.value; render(); }
+    if (e.target.dataset.done) act(async () => { me.done = (await staffApi('/progress', { itemId: e.target.dataset.done, done: e.target.checked })).done; render(); });
+    if (e.target.id === 'stXlsx' && e.target.files[0]) importXlsx(e.target.files[0]);
+  });
+  el('stBody').addEventListener('click', e => {
+    const t = e.target.closest('button,a,[data-card]'); if (!t) return;
+    if (t.dataset.view) { view = t.dataset.view; return render(); }
+    if (t.dataset.cat !== undefined) { guideCat = t.dataset.cat; return render(); }
+    if (t.dataset.go) return go(t.dataset.go);
+    if (t.dataset.new) { e.preventDefault(); return openForm(t.dataset.new).catch(x => say(x.message, true)); }
+    if (t.dataset.edit) { e.preventDefault(); e.stopPropagation(); return openForm(t.dataset.edit, t.dataset.id).catch(x => say(x.message, true)); }
+    if (t.dataset.reset) return confirm('이 선생님의 등록을 초기화할까요? 초기 비밀번호로 다시 등록해야 합니다.') && act(async () => { await adminApi('/reset', { staffId: t.dataset.reset }); render(); say('등록을 초기화했습니다.'); });
+    if (t.dataset.card) { e.preventDefault(); const box = el('stCardBox'); if (box) box.innerHTML = staffCard(staffById(t.dataset.card), priv.contacts); return; }
+    if (t.id === 'stLoginHere') return showLogin();
+    if (t.id === 'stSchoolEdit') return schoolForm();
+    if (t.id === 'stCancel') { editing = null; return render(); }
+    if (t.id === 'stSave') return act(async () => { const item = readForm(); afterSave(await adminApi('/save', { kind: editing.kind, item }), '저장했습니다.'); });
+    if (t.id === 'stDelete') return confirm('이 항목을 삭제할까요?') && act(async () => afterSave(await adminApi('/delete', { kind: editing.kind, id: editing.id }), '삭제했습니다.'));
+    if (t.id === 'stInitialSave') return act(async () => { me.initialPasswordSet = (await adminApi('/initial-password', { password: el('stInitial').value })).initialPasswordSet; render(); say('초기 비밀번호를 저장했습니다. 이미 등록한 선생님에게는 영향이 없습니다.'); });
+    if (t.id === 'stClearSample') return confirm('가상의 샘플 학교 자료(교직원·업무분장·가이드·일정·교실·공용 계정)를 지울까요?') && act(async () => { data = await adminApi('/clear-sample', {}); me.sampleCount = 0; render(); say('샘플 자료를 지웠습니다.'); });
+  });
+  async function importXlsx(file) {
+    const b64 = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = no; r.readAsDataURL(file); });
+    act(async () => {
+      const { preview } = await adminApi('/import', { file: b64 });
+      const ok = preview.filter(p => !p.error);
+      el('stXlsxOut').innerHTML = `<p>${ok.filter(p => p.update).length}명 수정 · ${ok.filter(p => !p.update).length}명 신규 · ${preview.length - ok.length}줄 오류</p>
+        ${preview.filter(p => p.error).map(p => `<div class="st-error">${p.row}행 ${h(p.name)}: ${h(p.error)}</div>`).join('')}<button class="primary" id="stXlsxApply">반영하기</button>`;
+      el('stXlsxApply').onclick = () => act(async () => { const res = await adminApi('/import', { file: b64, apply: true }); await afterSave(res, `${res.applied}명을 반영했습니다.`); });
+    });
+  }
+
+  // ---------------------------------------------------------------- login
+  let picked = null, roster = [];
+  async function showLogin() {
+    await loadSession();
+    el('slError').textContent = '';
+    el('slLogin').hidden = !!me.staff; el('slAccount').hidden = !me.staff;
+    el('slTitle').textContent = me.staff ? '내 계정' : '교직원 로그인';
+    if (me.staff) el('slMe').textContent = `${me.staff.name} 선생님(${me.staff.dept || '부서 미지정'})으로 로그인했습니다.`;
+    else {
+      if (!me.initialPasswordSet) el('slError').textContent = '아직 관리자가 초기 비밀번호를 정하지 않았습니다. 처음 등록은 그 뒤에 할 수 있습니다.';
+      try { roster = (await api('/names')).staff; } catch (e) { el('slError').textContent = e.message; roster = []; }
+      picked = null; el('slSearch').value = ''; el('slPassword').value = ''; el('slNew').hidden = true; drawPick();
+    }
+    el('staffLoginDialog').showModal(); (me.staff ? el('slLogout') : el('slSearch')).focus();
+  }
+  function drawPick() {
+    const q = el('slSearch').value.trim(), dup = {};
+    for (const s of roster) dup[s.name] = (dup[s.name] || 0) + 1;
+    const hits = q ? roster.filter(s => s.name.includes(q)).sort((a, b) => ko(a.name, b.name)).slice(0, 30) : [];
+    el('slPick').innerHTML = hits.map(s => `<button type="button" data-pick="${h(s.id)}" class="${picked?.id === s.id ? 'on' : ''}">${h(s.name)} <span class="st-muted">${h([s.subject, s.dept].filter(Boolean).join(' · '))}${dup[s.name] > 1 ? ' · 동명이인' : ''}${s.registered ? '' : ' · 처음 등록'}</span></button>`).join('') || (q ? '<p class="st-muted" style="padding:8px 12px">찾는 이름이 없습니다. 관리자에게 명렬 등록을 요청하세요.</p>' : '');
+  }
+  el('slSearch').oninput = () => { picked = null; drawPick(); };
+  el('slPick').onclick = e => { const b = e.target.closest('[data-pick]'); if (!b) return; picked = roster.find(s => s.id === b.dataset.pick); el('slNew').hidden = true; drawPick(); el('slPassword').focus(); };
+  el('slForm').onsubmit = async e => {
+    e.preventDefault(); el('slError').textContent = '';
+    if (!picked) return el('slError').textContent = '먼저 이름을 검색해 본인을 고르세요.';
+    const body = { staffId: picked.id, password: el('slPassword').value };
+    if (!el('slNew').hidden) {
+      if (el('slNew1').value !== el('slNew2').value) return el('slError').textContent = '새 비밀번호 두 칸이 서로 다릅니다.';
+      body.newPassword = el('slNew1').value;
+    }
+    el('slSubmit').disabled = true;
+    try {
+      const res = await api('/login', body, '');
+      if (res.needNewPassword) { el('slNew').hidden = false; el('slSubmit').textContent = '등록하고 로그인'; el('slNew1').focus(); return; }
+      el('slNew1').value = el('slNew2').value = el('slPassword').value = ''; el('slSubmit').textContent = '로그인';
+      await loadSession(); el('staffLoginDialog').close(); priv = {};
+      if (typeof toast === 'function') toast(`${me.staff.name} 선생님, 환영합니다.`);
+      if (el('staffDialog').open) render();
+    } catch (x) { el('slError').textContent = x.message; } finally { el('slSubmit').disabled = false; }
+  };
+  el('slLogout').onclick = async () => {
+    try { await staffApi('/logout', {}); } catch { }
+    await loadSession(); priv = {}; el('staffLoginDialog').close(); if (el('staffDialog').open) render();
+    if (typeof toast === 'function') toast('로그아웃했습니다.');
+  };
+  el('slPwForm').onsubmit = async e => {
+    e.preventDefault(); el('slError').textContent = '';
+    try { await staffApi('/password', { currentPassword: el('slCur').value, newPassword: el('slNext').value }); el('slCur').value = el('slNext').value = ''; el('slError').textContent = '비밀번호를 바꿨습니다.'; }
+    catch (x) { el('slError').textContent = x.message; }
+  };
+  loginBtn.onclick = showLogin;
+
+  // ---------------------------------------------------------------- seat card in the room plan (called by devices-map.js)
+  async function seatPanel(dialog, seat, admin, markDirty) {
+    let box = dialog.querySelector('#rpStaff');
+    if (!box) { box = document.createElement('div'); box.id = 'rpStaff'; (dialog.querySelector('#rpSeatForm') || dialog.lastElementChild).after(box); }
+    if (!seat) { box.innerHTML = ''; return; }
+    if (!data) { try { await load(); } catch { return; } }
+    let s = staffById(seat.staffId);
+    const sameName = !s && seat.name ? activeStaff().filter(x => x.name === seat.name) : [];
+    if (!s && sameName.length === 1) s = sameName[0];
+    const contacts = signedIn() ? await loadPrivate('contacts') : null;
+    box.innerHTML = (s ? staffCard(s, contacts) + (!seat.staffId && admin ? '<p class="st-muted">이름이 같아서 보여 주는 카드입니다. 아래에서 교직원을 연결하면 동명이인과 섞이지 않습니다.</p>' : '')
+      : seat.name ? `<p class="st-muted">'${h(seat.name)}'과(와) 연결된 교직원 정보가 없습니다.</p>` : '') +
+      (admin ? `<label>교직원 연결<select id="rpStaffPick"><option value="">(연결 안 함)</option>${activeStaff().sort((a, b) => ko(a.name, b.name)).map(x => `<option value="${h(x.id)}" ${x.id === seat.staffId ? 'selected' : ''}>${h(staffLabel(x))}</option>`).join('')}</select></label>` : '');
+    const pick = box.querySelector('#rpStaffPick');
+    if (pick) pick.onchange = () => { seat.staffId = pick.value || undefined; const x = staffById(pick.value); if (x) seat.name = x.name; markDirty(); };
+  }
+
+  window.CampusStaff = { open, seatPanel, reload: load };
+  loadSession();
+  load().catch(() => {});
+})();

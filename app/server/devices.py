@@ -174,10 +174,16 @@ def clean_seats(seats):
             raise ValueError('자리 번호가 올바르지 않습니다.')
         if not isinstance(name, str) or len(name) > 40 or not isinstance(note, str) or len(note) > 80:
             raise ValueError('자리 이름은 40자, 메모는 80자까지 입력할 수 있습니다.')
+        staff_id = s.get('staffId') or ''
+        if not isinstance(staff_id, str) or staff_id and not re.fullmatch(r'[A-Za-z0-9_-]{1,20}', staff_id):
+            raise ValueError('연결한 교직원 정보가 올바르지 않습니다.')
         ids.add(sid)
-        out.append({'id': sid, 'name': _CTRL_TEXT.sub(' ', name).strip(), 'note': _CTRL_TEXT.sub(' ', note).strip(),
-                    'x': _num(s.get('x'), 0, 100, '자리 X'), 'y': _num(s.get('y'), 0, 100, '자리 Y'),
-                    'w': _num(s.get('w'), 1, 100, '자리 폭'), 'd': _num(s.get('d'), 1, 100, '자리 깊이')})
+        seat = {'id': sid, 'name': _CTRL_TEXT.sub(' ', name).strip(), 'note': _CTRL_TEXT.sub(' ', note).strip(),
+                'x': _num(s.get('x'), 0, 100, '자리 X'), 'y': _num(s.get('y'), 0, 100, '자리 Y'),
+                'w': _num(s.get('w'), 1, 100, '자리 폭'), 'd': _num(s.get('d'), 1, 100, '자리 깊이')}
+        if staff_id:
+            seat['staffId'] = staff_id   # link to the staff master (교직원 마스터), shown as a staff card
+        out.append(seat)
     return out
 
 
