@@ -372,6 +372,16 @@ class Screens(TimetableBase):
         html = (REPO / 'app/web/index.html').read_text(encoding='utf-8')
         self.assertGreater(html.index('timetable.js'), html.index('home.js'))
 
+    def test_my_timetable_follows_staff_login(self):
+        # 로그인·로그아웃 때 staff.js가 알리고, timetable.js가 그 선생님을 「내 시간표」로 열며 로그아웃하면 기억을 지웁니다.
+        staff_js = (REPO / 'app/web/staff.js').read_text(encoding='utf-8')
+        tt_js = (REPO / 'app/web/timetable.js').read_text(encoding='utf-8')
+        for name in ('campus-staff-session', 'campus-staff-logout'):
+            self.assertIn(name, staff_js)
+            self.assertIn(name, tt_js)
+        self.assertIn('staffLoginButton', staff_js)
+        self.assertIn('staffLoginButton', tt_js)
+
     def test_build_packages_timetable(self):
         build = (REPO / 'build/build.ps1').read_text(encoding='utf-8')
         self.assertIn("'timetable.js'", build)

@@ -13,6 +13,10 @@
   const clsName = c => { const [g, n] = String(c).split('-'); return `${g}학년 ${n}반`; };
   const range = n => Array.from({ length: n }, (_, i) => i);
   let data = null, manage = null, tab = 'mine', busy = false, loadedAt = 0;
+  // 이 PC에서 마지막으로 로그인한 선생님. 로그인이 끝나도(8시간) 「내 시간표」가 그 선생님 것으로 열리게 하고, [로그아웃]하면 지웁니다.
+  const REMEMBER = 'campusTimetableMe';
+  const remembered = () => { try { return JSON.parse(localStorage.getItem(REMEMBER) || 'null'); } catch { return null; } };
+  const remember = who => { try { if (who) localStorage.setItem(REMEMBER, JSON.stringify(who)); else localStorage.removeItem(REMEMBER); } catch { } };
   const pick = { teacher: '', cls: '', room: '' };
 
   async function api(path, body) {
@@ -98,6 +102,8 @@
   async function load(force) {
     if (!force && data && Date.now() - loadedAt < 15000) return data;
     data = await api('/data'); loadedAt = Date.now();
+    const t = data.me && data.teachers.find(x => x.id === data.me);
+    if (t) remember({ id: t.id, name: t.name });
     return data;
   }
   const S = () => data.settings;
@@ -195,6 +201,7 @@
     else if (kind === 'teacher') { tab = 'teacher'; pick.teacher = id; }
     else if (kind === 'cls') { tab = 'cls'; pick.cls = id; }
     else if (kind === 'room') { tab = 'room'; pick.room = id; }
+    else if (!target && myTeacher()) tab = 'mine';
     render();
   }
 
@@ -210,21 +217,32 @@
     }
     ({ mine: renderMine, teacher: renderTeacher, cls: renderClass, room: renderRoom, board: renderBoard })[tab]();
   }
+  // 내 시간표: 로그인한 선생님, 로그인이 끝났으면 이 PC에서 마지막으로 로그인한 선생님.
+  function myTeacher() {
+    if (!data) return null;
+    if (data.me) return { t: data.teachers.find(x => x.id === data.me) || null, live: true };
+    const last = remembered();
+    const t = last && data.teachers.find(x => x.id === last.id);
+    return t ? { t, live: false } : null;
+  }
+  const loginLink = text => `<button type="button" data-tt-login>${text}</button>`;
   function renderMine() {
-    const t = data.me && data.teachers.find(x => x.id === data.me);
-    if (!t) {
-      el('ttBody').innerHTML = data.me ? '<p>확정된 시간표에 선생님 수업이 없습니다. 이름이 교직원 명렬과 다르게 적혀 있으면 시간표 담당 선생님께 알려 주세요.</p>'
-        : '<p>교직원 로그인을 하면 내 시간표가 바로 보입니다. 로그인하지 않고 보려면 「교사」 탭에서 이름을 고르세요.</p>';
+    const mine = myTeacher();
+    if (!mine || !mine.t) {
+      el('ttBody').innerHTML = mine ? '<p>확정된 시간표에 선생님 수업이 없습니다. 이름이 교직원 명렬과 다르게 적혀 있으면 시간표 담당 선생님께 알려 주세요.</p>'
+        : `<p>교직원 로그인을 하면 내 시간표가 바로 보이고, 이 PC에서는 다음에도 선생님 시간표로 열립니다.</p><p>${loginLink('교직원 로그인')} <span class="tt-note">로그인하지 않고 보려면 「교사」 탭에서 이름을 고르세요.</span></p>`;
       return;
     }
-    el('ttBody').innerHTML = `<div class="tt-bar"><b>${h(t.name)} 선생님</b><span class="tt-note">${h(t.subjects.join(', '))} · 주 ${hoursOf(ofTeacher(t))}시간</span>${tools()}</div>${teacherGrid(t)}`;
+    const t = mine.t;
+    el('ttBody').innerHTML = `<div class="tt-bar"><b>${h(t.name)} 선생님</b><span class="tt-note">${h(t.subjects.join(', '))} · 주 ${hoursOf(ofTeacher(t))}시간</span>${tools()}</div>
+      ${mine.live ? '' : `<p class="tt-note">이 PC에서 마지막으로 로그인한 선생님의 시간표입니다. 다른 선생님이면 ${loginLink('교직원 로그인')} 해 주세요.</p>`}${teacherGrid(t)}`;
   }
   const picker = (id, items, value, placeholder) =>
     `<select id="${id}"><option value="">${placeholder}</option>${items.map(([v, t]) => `<option value="${h(v)}" ${v === value ? 'selected' : ''}>${h(t)}</option>`).join('')}</select>`;
   function renderTeacher() {
     const count = {}; data.teachers.forEach(t => { count[t.name] = (count[t.name] || 0) + 1; });
     const items = data.teachers.map(t => [t.key, t.name + (!t.id ? ' (명렬에 없음)' : count[t.name] > 1 ? ` (${t.subjects.join(',')})` : '')]);
-    if (!data.teachers.some(t => t.key === pick.teacher)) pick.teacher = data.teachers.some(t => t.id && t.id === data.me) ? data.me : '';
+    if (!data.teachers.some(t => t.key === pick.teacher)) pick.teacher = myTeacher()?.t?.key || '';
     const t = data.teachers.find(x => x.key === pick.teacher);
     el('ttBody').innerHTML = `<div class="tt-bar">${picker('ttPickTeacher', items, pick.teacher, '선생님 고르기')}${t ? `<span class="tt-note">${h([t.dept, t.subjects.join(', ')].filter(Boolean).join(' · '))} · 주 ${hoursOf(ofTeacher(t))}시간</span>` : ''}${tools()}</div>
       ${t ? teacherGrid(t) : '<p class="tt-note">선생님을 고르면 시간표가 보입니다.</p>'}`;
@@ -264,7 +282,18 @@
   el('ttDialog').addEventListener('click', e => {
     const dl = e.target.closest('[data-dl]'); if (dl) { location.href = dl.dataset.dl; return; }
     if (e.target.closest('[data-print]')) { printNow(); return; }
-    const go = e.target.closest('[data-tab-go]'); if (go) { tab = go.dataset.tabGo; render(); }
+    const go = e.target.closest('[data-tab-go]'); if (go) { tab = go.dataset.tabGo; render(); return; }
+    if (e.target.closest('[data-tt-login]')) { el('ttDialog').close(); el('staffLoginButton')?.click(); }
+  });
+  // 교직원 로그인·로그아웃이 바뀌면 바로 다시 읽어 「내 시간표」를 맞춥니다. 로그아웃하면 이 PC의 기억도 지웁니다.
+  window.addEventListener('campus-staff-logout', () => remember(null));
+  window.addEventListener('campus-staff-session', async e => {
+    const who = e.detail?.staff;
+    if (who) remember(who);
+    if (!data && !el('ttDialog').open) return;
+    try { await load(true); } catch { return; }
+    document.querySelectorAll('.tt-mini[data-filled]').forEach(n => { delete n.dataset.filled; });
+    if (el('ttDialog').open && !busy) { if (who) tab = 'mine'; render(); }
   });
 
   // ---------------------------------------------------------------- 관리(관리자 또는 시간표 담당 선생님)

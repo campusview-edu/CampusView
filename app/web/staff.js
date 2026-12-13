@@ -104,6 +104,7 @@
     try { me = await api('/session'); } catch { me = { tier: 'public', staff: null, done: [] }; }
     me.done = me.done || [];
     loginBtn.textContent = me.staff ? `${me.staff.name} 선생님` : '교직원 로그인';
+    window.dispatchEvent(new CustomEvent('campus-staff-session', { detail: { staff: me.staff ? { id: me.staff.id, name: me.staff.name } : null } }));
   }
   async function load() { data = await api('/data'); }
   async function loadPrivate(part) {
@@ -482,6 +483,7 @@
   };
   el('slLogout').onclick = async () => {
     try { await staffApi('/logout', {}); } catch { }
+    window.dispatchEvent(new Event('campus-staff-logout'));
     await loadSession(); priv = {}; el('staffLoginDialog').close(); if (el('staffDialog').open) render();
     if (typeof toast === 'function') toast('로그아웃했습니다.');
   };
