@@ -24,6 +24,7 @@
   body:not(.edit-mode) :is(#add,#editSite,#editInterior,#editLayout,#undo,#cameraRecallForm){display:none!important}
   #editModeToggle[aria-pressed=true]{background:#fef3c7;border-color:#f59e0b;color:#92400e;font-weight:600}
   body.no-staff :is(#staffNav,#staffLoginButton,[data-feature=staff]),
+  body.no-timetable :is(#timetableNav,[data-feature=timetable]),
   body.no-printers :is(#printerNav,[data-feature=printers]),
   body.no-assets :is(#assetNav,[data-feature=assets]),
   body.no-seats :is(.hm-seat,[data-feature=seats]),
@@ -153,6 +154,7 @@
   function applyFeatures() {
     const f = features;
     body.classList.toggle('no-staff', f.staff === 'off');
+    body.classList.toggle('no-timetable', f.timetable === 'off');
     body.classList.toggle('no-printers', f.printers === 'off');
     body.classList.toggle('no-assets', f.assets === 'off');
     body.classList.toggle('no-seats', f.seats === 'off');
@@ -200,6 +202,7 @@
     return [
       { f: null, i: '▧', t: '학교 지도', d: '건물·층별 공간과 기기 위치를 봅니다.', go: () => el('sceneNav').click() },
       { f: 'staff', i: '☰', t: '학교 생활 안내', d: s ? `교직원 ${s.staff.filter(x => x.active !== false).length}명 · 업무 가이드 ${s.guides.length}개 · 첫 주 체크리스트` : '교직원 연락처·업무분장·업무 가이드', go: () => el('staffNav')?.click() },
+      { f: 'timetable', i: '▦', t: '시간표', d: '내 시간표와 학급·교사·교실 시간표를 봅니다.', go: () => window.CampusTimetable?.open() },
       { f: 'seats', i: '◎', t: '선생님 자리 찾기', d: '이름으로 자리를 찾아 지도에 표시합니다.', go: () => { show('map'); later(() => el('seatSearch')?.focus()); } },
       { f: 'printers', i: '⎙', t: '프린터', d: printers.length ? `${printers.length}대 등록 · 위치와 드라이버 확인` : '프린터 위치와 드라이버를 모읍니다.', go: () => el('printerNav')?.click() },
       { f: 'assets', i: '▣', t: '정보화기기·보관', d: assets.length ? `${assets.length}대 등록` : '노트북·태블릿 등 기기를 관리합니다.', go: () => el('assetNav')?.click() },
@@ -237,7 +240,8 @@
     if (on('assets')) assets.forEach(a => out.push({ k: '정보화기기', t: a.name, d: [a.kind, a.serial].filter(Boolean).join(' · '), q: [a.name, a.kind, a.serial, a.note].join(' '),
       go: () => (placed(a) && window.CampusDeviceMap ? window.CampusDeviceMap.locate(a) : el('assetNav')?.click()) }));
     if (on('cctv')) camList().forEach(c => out.push({ k: 'CCTV', t: `${c.number ?? ''}번 ${c.name || ''}`, d: [c.monitor, c.status].filter(Boolean).join(' · '), q: [c.number, c.name, c.monitor, c.note].join(' '), go: () => findCamera(c) }));
-    [['학교 지도', 'sceneNav'], ['학교 생활 안내', 'staffNav', 'staff'], ['프린터', 'printerNav', 'printers'], ['정보화기기·보관', 'assetNav', 'assets'],
+    if (on('timetable')) (window.CampusTimetable?.searchItems?.() || []).forEach(x => out.push(x));
+    [['학교 지도', 'sceneNav'], ['학교 생활 안내', 'staffNav', 'staff'], ['시간표', 'timetableNav', 'timetable'], ['프린터', 'printerNav', 'printers'], ['정보화기기·보관', 'assetNav', 'assets'],
       ['CCTV 설치 목록', 'cameraNav', 'cctv'], ['원본 학교 구조도', 'planNav'], ['자료 기준 및 확인사항', 'sourceNav']]
       .filter(([, id, f]) => el(id) && (!f || on(f))).forEach(([t, id]) => out.push({ k: '메뉴', t, d: '', q: t, go: () => el(id).click() }));
     if (isAdmin()) [['학교 설정', () => openSettings()], ['관리 화면', () => show('admin')]].forEach(([t, go]) => out.push({ k: '메뉴', t, d: '', q: t + ' 설정 관리', go }));
@@ -328,6 +332,7 @@
       { i: '▦', t: '실내 편집', d: '층별 교실·공간 배치', go: () => editOn('editInterior') },
       { i: '⛶', t: '부지·외부 시설', d: '운동장·주차장 등 바깥 시설', go: () => editOn('editSite') },
       { i: '▤', t: '도면 올리기·AI 초안', d: '원본 구조도 파일과 AI 구조도 초안', go: () => el('planNav').click() },
+      { f: 'timetable', i: '▦', t: '시간표 가져오기', d: 'NEIS 엑셀 올리기, 겹침 확인, 확정', go: () => window.CampusTimetable?.open('manage') },
       { f: 'staff', i: '☰', t: '학교 생활 안내 자료', d: '교직원·업무분장·가이드·학사 일정 편집', go: () => window.CampusStaff?.open('admin') },
       { i: '⚙', t: '학교 설정', d: '사용할 기능, 학교 이름·교표, 비밀번호, 백업', go: () => openSettings() },
     ].filter(x => !x.f || features[x.f] !== 'off');
@@ -339,6 +344,7 @@
   const FEAT = [
     ['seats', '선생님 자리', '지도에 선생님 자리를 표시하고 이름으로 찾습니다.'],
     ['staff', '학교 생활 안내', '교직원 연락처, 업무분장, 업무 가이드, 학사 일정, 교직원 로그인'],
+    ['timetable', '시간표', '학급·교사·교실 시간표, NEIS 엑셀 가져오기·내보내기'],
     ['printers', '프린터', '프린터 위치와 드라이버 안내'],
     ['assets', '정보화기기·보관', '노트북·태블릿 등 기기 목록과 위치'],
   ];

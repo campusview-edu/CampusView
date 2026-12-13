@@ -311,6 +311,236 @@
      "note": ""
     }
    ]
+  },
+  {
+   "id": "T013",
+   "name": "한빛나",
+   "dept": "2학년부",
+   "position": "교사",
+   "subject": "영어",
+   "homeroom": "2-3",
+   "extension": "243",
+   "shoe": "B-05",
+   "workplace": "2학년 교무실",
+   "active": true,
+   "mobile": "010-0000-0013",
+   "birthDate": "1985-01-10",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "id": "T014",
+   "name": "서도윤",
+   "dept": "연구정보부",
+   "position": "교사",
+   "subject": "과학",
+   "homeroom": "",
+   "extension": "223",
+   "shoe": "A-07",
+   "workplace": "3층 연구정보부실",
+   "active": true,
+   "mobile": "010-0000-0014",
+   "birthDate": "1986-02-11",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "id": "T015",
+   "name": "문하율",
+   "dept": "3학년부",
+   "position": "교사",
+   "subject": "사회",
+   "homeroom": "3-1",
+   "extension": "251",
+   "shoe": "B-06",
+   "workplace": "3학년 교무실",
+   "active": true,
+   "mobile": "010-0000-0015",
+   "birthDate": "1987-03-12",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "id": "T016",
+   "name": "백지안",
+   "dept": "3학년부",
+   "position": "교사",
+   "subject": "역사",
+   "homeroom": "",
+   "extension": "252",
+   "shoe": "B-07",
+   "workplace": "3학년 교무실",
+   "active": true,
+   "mobile": "010-0000-0016",
+   "birthDate": "1988-04-13",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "id": "T017",
+   "name": "신우주",
+   "dept": "교무기획부",
+   "position": "교사",
+   "subject": "미술",
+   "homeroom": "",
+   "extension": "203",
+   "shoe": "A-08",
+   "workplace": "2층 교무실",
+   "active": true,
+   "mobile": "010-0000-0017",
+   "birthDate": "1989-05-14",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "id": "T018",
+   "name": "오하람",
+   "dept": "학생안전부",
+   "position": "교사",
+   "subject": "체육",
+   "homeroom": "",
+   "extension": "213",
+   "shoe": "A-09",
+   "workplace": "1층 학생안전부실",
+   "active": true,
+   "mobile": "010-0000-0018",
+   "birthDate": "1990-06-15",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "id": "T019",
+   "name": "류소망",
+   "dept": "3학년부",
+   "position": "부장",
+   "subject": "수학",
+   "homeroom": "",
+   "extension": "250",
+   "shoe": "B-08",
+   "workplace": "3학년 교무실",
+   "active": true,
+   "mobile": "010-0000-0019",
+   "birthDate": "1991-07-16",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "id": "T020",
+   "name": "송이든",
+   "dept": "3학년부",
+   "position": "교사",
+   "subject": "국어",
+   "homeroom": "3-2",
+   "extension": "253",
+   "shoe": "B-09",
+   "workplace": "3학년 교무실",
+   "active": true,
+   "mobile": "010-0000-0020",
+   "birthDate": "1992-08-17",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "id": "T021",
+   "name": "한겨울",
+   "dept": "3학년부",
+   "position": "교사",
+   "subject": "영어",
+   "homeroom": "3-3",
+   "extension": "254",
+   "shoe": "B-10",
+   "workplace": "3학년 교무실",
+   "active": true,
+   "mobile": "010-0000-0021",
+   "birthDate": "1993-09-18",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "id": "T022",
+   "name": "노을빛",
+   "dept": "연구정보부",
+   "position": "교사",
+   "subject": "과학",
+   "homeroom": "",
+   "extension": "224",
+   "shoe": "A-10",
+   "workplace": "3층 연구정보부실",
+   "active": true,
+   "mobile": "010-0000-0022",
+   "birthDate": "1994-01-10",
+   "emergency": "가상 연락처(샘플)",
+   "training": [
+    {
+     "year": "2026",
+     "title": "학교폭력 예방 교육(샘플)",
+     "hours": "4",
+     "note": ""
+    }
+   ]
   }
  ],
  "duty": [

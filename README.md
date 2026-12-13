@@ -34,6 +34,7 @@ app/
   server/updates.py    새 버전 확인(GitHub 최신 릴리스, 하루 한 번)
   server/staff.py      학교 생활 안내: 교직원 마스터·업무분장·가이드·공용 계정·학사일정·교실·체크리스트, 교직원 로그인
   server/features.py   학교별 「사용할 기능」 설정(화면 표시만 정함)
+  server/timetable.py  시간표: NEIS 엑셀 가져오기(4가지 모양)·확인·확정, 학교별 시간표 설정, 엑셀 내보내기·표준 목록
   server/vault.py      보호 항목 암호화(표준 라이브러리, 키는 runtime\campus.key에 따로 보관)
   web/                 화면(HTML·JS·CSS), school-ui.js가 학교별 기본 문구를 적용
   web/devices-printer.js  프린터 메뉴·창(원본 화면 파일과 분리)
@@ -41,6 +42,7 @@ app/
   web/access.js           조회 비밀번호 설정·새 버전 알림·조회 끝내기
   web/home.js             홈 화면(통합 검색·기능 타일·일정), 관리 화면, 학교 설정 창, 학교별 「사용할 기능」
   web/staff.js            학교 생활 안내 창, 교직원 로그인, 자리의 교직원 카드
+  web/timetable.js        시간표 창(내 시간표·교사·학급·교실·전체판·관리), 학교 설정의 시간표 칸
   web/lock.html, lock.js  조회 비밀번호 입력 화면
   tools/backup.py      SQLite 백업(암호화 키는 포함하지 않음)
   tools/key-export.py, key-import.py  암호화 키를 설치 폴더 밖에 보관·복원

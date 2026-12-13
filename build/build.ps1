@@ -64,6 +64,10 @@ else { [IO.File]::WriteAllText((Join-Path $Stage 'server\seed-assets.json'), '{"
 $staffSeed = Join-Path $SchoolDir 'staff-seed.json'
 if (Test-Path $staffSeed) { Copy-Item $staffSeed (Join-Path $Stage 'server') }
 else { [IO.File]::WriteAllText((Join-Path $Stage 'server\staff-seed.json'), '{}') }
+# Optional sample timetable (fictional sample school only; a real school imports its own from NEIS).
+$timetableSeed = Join-Path $SchoolDir 'timetable-seed.json'
+if (Test-Path $timetableSeed) { Copy-Item $timetableSeed (Join-Path $Stage 'server') }
+else { [IO.File]::WriteAllText((Join-Path $Stage 'server\timetable-seed.json'), '{}') }
 Copy-Item (Join-Path $Repo 'app\tools\*') (Join-Path $Stage 'tools')
 Copy-Item (Join-Path $Repo 'app\launchers\*') $Stage
 Copy-Item (Join-Path $PythonDir '*') (Join-Path $Stage 'python') -Recurse
@@ -105,7 +109,7 @@ if ($Test) {
         if ($null -eq $brand.logo) { $ok = $false }
         $staffData = Invoke-RestMethod "http://127.0.0.1:$port/api/staff/data" -UseBasicParsing
         if ($null -eq $staffData.onboarding) { $ok = $false }
-        foreach ($asset in 'app.js', 'plans.js', 'devices-printer.js', 'devices-map.js', 'access.js', 'staff.js', 'home.js', 'lock.html', 'lock.js', 'site-editor.js', 'sync.js', 'school.js', 'school-ui.js', 'data.js', 'style.css', 'school-logo.png', 'school-plan.png') {
+        foreach ($asset in 'app.js', 'plans.js', 'devices-printer.js', 'devices-map.js', 'access.js', 'staff.js', 'home.js', 'timetable.js', 'lock.html', 'lock.js', 'site-editor.js', 'sync.js', 'school.js', 'school-ui.js', 'data.js', 'style.css', 'school-logo.png', 'school-plan.png') {
           $r = Invoke-WebRequest "http://127.0.0.1:$port/$asset" -UseBasicParsing
           if ($r.StatusCode -ne 200) { $ok = $false }
         }
