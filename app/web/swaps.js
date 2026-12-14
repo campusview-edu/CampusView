@@ -45,7 +45,10 @@
   }
   function paintBadge() {
     const nav = el('timetableNav');
-    if (nav) nav.innerHTML = `▦　시간표${count ? `<span class="tt-badge" title="답하거나 승인할 교체 요청">${count}</span>` : ''}`;
+    // 학사일정 알림(alerts.js)의 확인하지 않은 알림 수도 함께 셉니다.
+    const alerts = window.CampusAlerts?.count?.() || 0, all = count + alerts;
+    const tip = [count ? `답하거나 승인할 교체 요청 ${count}건` : '', alerts ? `확인할 학사일정 알림 ${alerts}건` : ''].filter(Boolean).join(', ');
+    if (nav) nav.innerHTML = `▦　시간표${all ? `<span class="tt-badge" title="${h(tip)}">${all}</span>` : ''}`;
     TT()?.refreshTabs?.();
   }
   window.addEventListener('campus-staff-session', () => refreshCount());
@@ -337,5 +340,5 @@
     };
   }
 
-  window.CampusSwaps = { render, settingsBox, count: () => count, refresh: refreshCount };
+  window.CampusSwaps = { render, settingsBox, count: () => count, refresh: refreshCount, repaint: paintBadge };
 })();

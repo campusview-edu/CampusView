@@ -289,7 +289,8 @@
       if (m !== month) { month = m; out += `<div class="st-month">${+m.slice(0, 4)}년 ${+m.slice(5)}월</div>`; }
       out += `<div class="st-card ${(e.end || e.start) < today ? 'st-past' : ''}"><b>${h(e.start.slice(5).replace('-', '.'))}${e.end && e.end !== e.start ? '~' + h(e.end.slice(5).replace('-', '.')) : ''}</b> ${h(e.title)} ${e.category ? `<span class="st-muted">· ${h(e.category)}</span>` : ''} ${e.note ? `<div class="st-muted">${h(e.note)}</div>` : ''} ${editBtn('event', e.id)}</div>`;
     }
-    el('stBody').innerHTML = `<div class="st-bar"><span class="st-muted">지난 일정은 흐리게 표시됩니다.</span><span style="flex:1"></span>${addBtn('event', '일정 추가')}</div>${out || '<p class="st-muted">등록된 학사일정이 없습니다.</p>'}`;
+    el('stBody').innerHTML = `<div class="st-bar"><span class="st-muted">지난 일정은 흐리게 표시됩니다.</span><span style="flex:1"></span>${isAdmin() ? '<button type="button" id="stAlertSet">NEIS 가져오기·알림 규칙</button>' : ''}${addBtn('event', '일정 추가')}</div>${out || '<p class="st-muted">등록된 학사일정이 없습니다.</p>'}`;
+    el('stAlertSet')?.addEventListener('click', () => window.CampusAlerts?.openSettings());
   }
 
   // ---------------------------------------------------------------- admin
@@ -326,7 +327,7 @@
     duty: [['title', 'text'], ['team', 'text', '예: 교무기획부, 행정실'], ['staffId', 'staff'], ['year', 'text', '2026'], ['note', 'text'], ['order', 'number']],
     guide: [['category', 'cats'], ['title', 'text'], ['body', 'area'], ['tags', 'text', '검색에 쓸 낱말'], ['order', 'number']],
     account: [['site', 'text'], ['url', 'text'], ['username', 'secret'], ['password', 'secret', '비워 두면 기존 값 유지'], ['note', 'text'], ['order', 'number']],
-    event: [['start', 'date'], ['end', 'date'], ['title', 'text'], ['category', 'text', '예: 시험, 행사, 방학'], ['note', 'text']],
+    event: [['start', 'date'], ['end', 'date'], ['title', 'text'], ['category', 'eventCats', '예: 시험, 행사, 방학'], ['note', 'text']],
     room: [['name', 'text'], ['kind', 'roomKinds'], ['building', 'text'], ['floor', 'text'], ['use', 'text'], ['capacity', 'number'], ['managerId', 'staff'], ['note', 'text']],
     onboarding: [['title', 'text'], ['detail', 'text'], ['target', 'targets'], ['order', 'number']]
   };
@@ -348,6 +349,8 @@
       if (type === 'staff') return `<label>${lab}<select data-f="${k}">${staffOpts(v)}</select></label>`;
       if (type === 'cats') return `<label>${lab}<select data-f="${k}">${opts(data.guideCategories, v)}</select></label>`;
       if (type === 'roomKinds') return `<label>${lab}<select data-f="${k}">${opts(data.roomKinds, v)}</select></label>`;
+      // 학사일정 분류: 학사일정 알림 규칙이 찾는 낱말을 고르기 쉽게 목록을 붙입니다(직접 적어도 됩니다).
+      if (type === 'eventCats') return `<label>${lab}<input data-f="${k}" list="stEventCats" maxlength="20" value="${h(v)}" placeholder="${h(hint || '')}"><datalist id="stEventCats">${['시험', '수능', '모의고사', '방학', '휴업일', '공휴일', '행사', '기타'].map(c => `<option value="${c}">`).join('')}</datalist></label>`;
       if (type === 'targets') return `<label>${lab}<select data-f="${k}">${opts(data.targets, v, TARGET_LABEL)}</select></label>`;
       const t = { date: 'date', secretDate: 'date', number: 'number' }[type] || 'text';
       return `<label>${lab}<input data-f="${k}" type="${t}" value="${h(k === 'password' ? '' : v)}" placeholder="${h(hint || '')}" ${k === 'id' && id ? 'disabled' : ''}></label>`;

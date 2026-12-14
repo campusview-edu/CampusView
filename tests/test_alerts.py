@@ -246,6 +246,14 @@ class Alerts(AlertBase):
         self.assertIn('neis', out)
 
 
+    def test_page_loads_the_alerts_script(self):
+        status, body = self.client().get('/alerts.js')
+        self.assertEqual(status, 200)
+        self.assertIn(b'CampusAlerts', body)
+        _, page = self.client().get('/')
+        self.assertIn(b'alerts.js', page)
+
+
 # ------------------------------------------------------------------ NEIS
 class Neis(AlertBase):
     def connect(self, a, key=None):

@@ -261,6 +261,7 @@
     else if (kind === 'teacher') { tab = 'teacher'; pick.teacher = id; }
     else if (kind === 'cls') { tab = 'cls'; pick.cls = id; }
     else if (kind === 'room') { tab = 'room'; pick.room = id; }
+    else if (kind === 'board') tab = 'board';
     else if (!target && myTeacher()) tab = 'mine';
     render();
   }
@@ -380,6 +381,7 @@
         CampusView에서 내려받은 엑셀은 「전체판」 시트만 다시 읽으니, 고칠 때는 전체판에서 고쳐 주세요.</p></div>
       <div id="ttDraft">${d ? draftView(d) : ''}</div>
       <details class="tt-box"><summary><b>시간표 설정</b> <span class="tt-note">요일·교시 수·시작 시각·과목별 교실${manage.isAdmin ? '·볼 수 있는 사람·담당 선생님' : ''}</span></summary><div id="ttSetBox"></div></details>
+      <details class="tt-box" id="alManage"><summary><b>학사일정 알림</b> <span class="tt-note">시험·수능·방학처럼 시간표를 준비할 일정을 며칠 전에 누구에게 알릴지</span></summary><div id="alManageBox"></div></details>
       <details class="tt-box"><summary><b>지난 시간표</b> <span class="tt-note">최근 ${manage.versions.length}개</span></summary>
        <table class="tt-grid" style="table-layout:auto"><thead><tr><th>이름</th><th>기준일</th><th>상태</th><th>확정</th><th></th></tr></thead><tbody>
        ${manage.versions.map(v => `<tr><td>${h(v.label)}</td><td>${h(v.baseDate || '')}</td><td>${v.status === 'current' ? '<b>지금 시간표</b>' : '지난 시간표'}</td>
@@ -387,6 +389,7 @@
         || '<tr><td colspan="5" class="tt-note">아직 없습니다.</td></tr>'}</tbody></table></details>
       <details class="tt-box"><summary><b>변경 기록</b></summary><ul>${manage.log.map(l => `<li>${h(String(l.at).slice(0, 16).replace('T', ' '))} · ${h(l.by)} · <b>${h(l.action)}</b> ${h(l.detail)}</li>`).join('') || '<li class="tt-note">기록이 없습니다.</li>'}</ul></details>`;
     settingsForm(el('ttSetBox'), manage, async () => { await load(true); await renderManage(); });
+    el('alManage').addEventListener('toggle', () => { if (el('alManage').open && window.CampusAlerts) window.CampusAlerts.settingsBox(el('alManageBox')).catch(e => { el('alManageBox').textContent = e.message; }); });
     el('ttImport').onclick = () => act(async () => {
       const f = el('ttFile').files[0];
       if (!f) { say('올릴 엑셀 파일을 고르세요.', true); return; }
@@ -567,5 +570,7 @@
 
   // swaps.js가 함께 씁니다: 요청 보내기, 지금 데이터, 그 주 시간표(교체 반영), 탭 다시 그리기.
   const weekSlots = async start => (data ? overlay(data.baseSlots, (await weekChanges(start)).changes).slots : []);
-  window.CampusTimetable = { open, reload: () => load(true), searchItems, call, data: () => data, weekSlots, mondayOf, addDays, refreshTabs: () => { if (data && el('ttDialog').open) renderTabs(); } };
+  // alerts.js가 씁니다: 학사일정 알림의 [그 주 시간표]는 내 시간표(교사가 아니면 전체판)를 그 주로 엽니다.
+  async function openWeek(iso) { await open(myTeacher()?.t ? '' : 'board'); if (data) await setWeek(iso); }
+  window.CampusTimetable = { open, openWeek, reload: () => load(true), searchItems, call, data: () => data, weekSlots, mondayOf, addDays, refreshTabs: () => { if (data && el('ttDialog').open) renderTabs(); } };
 })();
