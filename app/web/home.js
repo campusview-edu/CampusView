@@ -202,7 +202,8 @@
     return [
       { f: null, i: '▧', t: '학교 지도', d: '건물·층별 공간과 기기 위치를 봅니다.', go: () => el('sceneNav').click() },
       { f: 'staff', i: '☰', t: '학교 생활 안내', d: s ? `교직원 ${s.staff.filter(x => x.active !== false).length}명 · 업무 가이드 ${s.guides.length}개 · 첫 주 체크리스트` : '교직원 연락처·업무분장·업무 가이드', go: () => el('staffNav')?.click() },
-      { f: 'timetable', i: '▦', t: '시간표', d: '내 시간표와 학급·교사·교실 시간표를 봅니다.', go: () => window.CampusTimetable?.open() },
+      { f: 'timetable', i: '▦', t: '시간표', d: window.CampusSwaps?.count?.() ? `답하거나 승인할 교체 요청 ${window.CampusSwaps.count()}건이 있습니다.` : '내 시간표와 학급·교사·교실 시간표, 날짜별 교체를 봅니다.',
+        go: () => window.CampusTimetable?.open(window.CampusSwaps?.count?.() ? 'swap' : undefined) },
       { f: 'seats', i: '◎', t: '선생님 자리 찾기', d: '이름으로 자리를 찾아 지도에 표시합니다.', go: () => { show('map'); later(() => el('seatSearch')?.focus()); } },
       { f: 'printers', i: '⎙', t: '프린터', d: printers.length ? `${printers.length}대 등록 · 위치와 드라이버 확인` : '프린터 위치와 드라이버를 모읍니다.', go: () => el('printerNav')?.click() },
       { f: 'assets', i: '▣', t: '정보화기기·보관', d: assets.length ? `${assets.length}대 등록` : '노트북·태블릿 등 기기를 관리합니다.', go: () => el('assetNav')?.click() },
