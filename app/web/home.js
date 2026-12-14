@@ -100,6 +100,7 @@
       <button id="hmTodo" data-admin-only hidden>확인할 것 <b id="hmTodoCount">0</b>개</button></div>
     <div class="hm-search"><input id="hmSearch" type="search" autocomplete="off" aria-label="통합 검색" aria-controls="hmResults"
       placeholder="선생님 이름·내선, 교실, 프린터, 기기 이름으로 찾기"><div id="hmResults" role="listbox" hidden></div></div>
+    <section class="hm-card hm-alerts" id="hmAlerts" hidden></section>
     <div class="hm-grid" id="hmTiles"></div>
     <section class="hm-card" data-feature="staff"><h2>다가오는 학교 일정<small id="hmEventsNote"></small></h2><ul id="hmEvents"></ul></section>
   </section>
@@ -202,7 +203,7 @@
     return [
       { f: null, i: '▧', t: '학교 지도', d: '건물·층별 공간과 기기 위치를 봅니다.', go: () => el('sceneNav').click() },
       { f: 'staff', i: '☰', t: '학교 생활 안내', d: s ? `교직원 ${s.staff.filter(x => x.active !== false).length}명 · 업무 가이드 ${s.guides.length}개 · 첫 주 체크리스트` : '교직원 연락처·업무분장·업무 가이드', go: () => el('staffNav')?.click() },
-      { f: 'timetable', i: '▦', t: '시간표', d: window.CampusSwaps?.count?.() ? `답하거나 승인할 교체 요청 ${window.CampusSwaps.count()}건이 있습니다.` : '내 시간표와 학급·교사·교실 시간표, 날짜별 교체를 봅니다.',
+      { f: 'timetable', i: '▦', t: '시간표', d: window.CampusSwaps?.count?.() ? `답하거나 승인할 교체 요청 ${window.CampusSwaps.count()}건이 있습니다.` : window.CampusAlerts?.count?.() ? `확인할 학사일정 알림 ${window.CampusAlerts.count()}건이 있습니다.` : '내 시간표와 학급·교사·교실 시간표, 날짜별 교체를 봅니다.',
         go: () => window.CampusTimetable?.open(window.CampusSwaps?.count?.() ? 'swap' : undefined) },
       { f: 'seats', i: '◎', t: '선생님 자리 찾기', d: '이름으로 자리를 찾아 지도에 표시합니다.', go: () => { show('map'); later(() => el('seatSearch')?.focus()); } },
       { f: 'printers', i: '⎙', t: '프린터', d: printers.length ? `${printers.length}대 등록 · 위치와 드라이버 확인` : '프린터 위치와 드라이버를 모읍니다.', go: () => el('printerNav')?.click() },
