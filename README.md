@@ -85,7 +85,7 @@ docs/                  GitHub Pages 다운로드 안내 페이지·사용설명�
 .\build\build.ps1 -Test
 
 # 학교 자료를 넣은 설치파일(로컬 전용)
-.\build\build.ps1 -School <학교폴더> -Version 1.2.3 -Test
+.\build\build.ps1 -School <학교폴더> -Version 1.2.4 -Test
 ```
 
 - 결과물은 `out\`에 생깁니다.
@@ -98,8 +98,8 @@ docs/                  GitHub Pages 다운로드 안내 페이지·사용설명�
 2. 태그를 올립니다.
 
 ```powershell
-git tag v1.2.3
-git push origin v1.2.3
+git tag v1.2.4
+git push origin v1.2.4
 ```
 
 GitHub Actions가 Windows에서 빌드·시험한 뒤 Releases에 `setup.exe`와 ZIP을 올립니다. 다운로드 안내 페이지는 자동으로 최신 파일을 가리킵니다.
