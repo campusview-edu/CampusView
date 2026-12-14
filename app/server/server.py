@@ -38,6 +38,10 @@ _staff_spec.loader.exec_module(staff)
 _features_spec = importlib.util.spec_from_file_location('campus_features', ROOT / 'server/features.py')
 features = importlib.util.module_from_spec(_features_spec)
 _features_spec.loader.exec_module(features)
+_timetable_spec = importlib.util.spec_from_file_location('campus_timetable', ROOT / 'server/timetable.py')
+timetable = importlib.util.module_from_spec(_timetable_spec)
+_timetable_spec.loader.exec_module(timetable)
+timetable.bind(staff)
 SCHEMA = 'geoje-jungang-v2'
 MAX_BODY = 48 * 1024 * 1024
 SESSION_SECONDS = 8 * 3600
@@ -213,6 +217,7 @@ class Store:
             # Sensitive staff fields are encrypted with a key kept beside the database file
             # (runtime/campus.key), never inside it, so a copied database alone stays unreadable.
             self.staff_vault, self.staff_vault_problem = staff.initialize(db, self.path.with_name('campus.key'), ROOT / 'server/staff-seed.json')
+            timetable.initialize(db, ROOT / 'server/timetable-seed.json')
             seed = json.loads((ROOT / 'server/seed.json').read_text())
             if not validate_state(seed):
                 raise RuntimeError('Invalid bundled seed')
@@ -380,6 +385,8 @@ class Handler(BaseHTTPRequestHandler):
                     return staff.get(self, db, path)
                 if path == '/api/features':
                     return features.get(self, db)
+                if path.startswith('/api/timetable/'):
+                    return timetable.get(self, db, path)
                 if path == '/api/update':
                     if not self.require_admin(db):
                         return
@@ -403,7 +410,7 @@ class Handler(BaseHTTPRequestHandler):
                     row = db.execute('SELECT * FROM history WHERE revision=?', (int(path.rsplit('/', 1)[1]),)).fetchone()
                     return self.reply(200, json.loads(row['payload'])) if row else self.fail(404, '백업이 없습니다.')
             return self.fail(404, '요청한 기능이 없습니다.')
-        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
+        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
         if path not in allowed:
             return self.fail(404, '파일이 없습니다.')
         if path in ('/', '/index.html') or path in LOCKED_FILES:
@@ -477,6 +484,10 @@ class Handler(BaseHTTPRequestHandler):
             with self.store.connect() as db:
                 db.execute('DELETE FROM viewer_sessions WHERE token_hash=?', (hashlib.sha256(token.encode()).hexdigest(),)); db.commit()
             return self.reply(200, {'ok': True}, self.view_cookie('', 0))
+        if path.startswith('/api/timetable/') and self.command == 'POST':
+            # The administrator or a timetable officer (a staff member chosen in 학교 설정) authorises in timetable.py.
+            with self.store.connect() as db:
+                return timetable.mutate(self, db, path, data)
         if path.startswith('/api/staff/') and self.command == 'POST':
             # Staff sign-in, onboarding progress and the staff/admin edits authorise themselves in staff.py.
             with self.store.connect() as db:

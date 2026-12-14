@@ -104,6 +104,7 @@
     try { me = await api('/session'); } catch { me = { tier: 'public', staff: null, done: [] }; }
     me.done = me.done || [];
     loginBtn.textContent = me.staff ? `${me.staff.name} 선생님` : '교직원 로그인';
+    window.dispatchEvent(new CustomEvent('campus-staff-session', { detail: { staff: me.staff ? { id: me.staff.id, name: me.staff.name } : null } }));
   }
   async function load() { data = await api('/data'); }
   async function loadPrivate(part) {
@@ -220,7 +221,7 @@
       ${c && !c.unavailable && c.mobile ? `<div class="st-muted">휴대전화 <b>${h(c.mobile)}</b>${c.emergency ? ` · ${h(c.emergency)}` : ''}</div>` : ''}
       <div style="margin-top:6px;font-size:13px"><b>업무분장</b> ${duties.map(d => h(d.title) + (d.team ? `<span class="st-muted">(${h(d.team)})</span>` : '')).join(', ') || '<span class="st-muted">등록된 업무가 없습니다.</span>'}</div>
       ${rooms.length ? `<div style="font-size:13px"><b>담당 교실</b> ${rooms.map(r => h(r.name)).join(', ')}</div>` : ''}
-      <div class="st-muted">시간표는 다음 단계(시간표 가져오기)에서 이 카드에 함께 표시됩니다.</div></div>`;
+      <div class="tt-mini" data-tt="teacher:${h(s.id)}" data-tt-name="${h(s.name)}"></div></div>`;
   }
 
   // ---------------------------------------------------------------- duties
@@ -275,7 +276,7 @@
      </tbody></table></div><p class="st-muted">괄호는 (남/여)입니다. 학년 수·학급 수는 학교마다 다르게 설정합니다.</p>
      <h3>교실 현황</h3><div class="st-bar"><span style="flex:1"></span>${addBtn('room', '교실 추가')}</div>
      <div class="st-scroll"><table><thead><tr><th>이름</th><th>종류</th><th>위치</th><th>용도</th><th>정원</th><th>관리 교사</th><th></th></tr></thead><tbody>
-     ${kinds.map(k => data.rooms.filter(r => (r.kind || '기타') === k).map(r => `<tr><td>${h(r.name)}</td><td>${h(r.kind)}</td><td>${h([r.building, r.floor].filter(Boolean).join(' '))}</td><td>${h(r.use)}</td><td>${h(r.capacity ?? '')}</td><td>${h(staffLabel(staffById(r.managerId)))}</td><td>${editBtn('room', r.id)}</td></tr>`).join('')).join('') || '<tr><td colspan="7" class="st-muted">등록된 교실이 없습니다.</td></tr>'}
+     ${kinds.map(k => data.rooms.filter(r => (r.kind || '기타') === k).map(r => `<tr><td>${h(r.name)}</td><td>${h(r.kind)}</td><td>${h([r.building, r.floor].filter(Boolean).join(' '))}</td><td>${h(r.use)}</td><td>${h(r.capacity ?? '')}</td><td>${h(staffLabel(staffById(r.managerId)))}</td><td><button data-tt-open="room:${h(r.id)}" data-feature="timetable">시간표</button> ${editBtn('room', r.id)}</td></tr>`).join('')).join('') || '<tr><td colspan="7" class="st-muted">등록된 교실이 없습니다.</td></tr>'}
      </tbody></table></div>`;
   }
 
@@ -482,6 +483,7 @@
   };
   el('slLogout').onclick = async () => {
     try { await staffApi('/logout', {}); } catch { }
+    window.dispatchEvent(new Event('campus-staff-logout'));
     await loadSession(); priv = {}; el('staffLoginDialog').close(); if (el('staffDialog').open) render();
     if (typeof toast === 'function') toast('로그아웃했습니다.');
   };

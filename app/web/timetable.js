@@ -1,0 +1,500 @@
+'use strict';
+// 시간표(2단계): NEIS에서 내려받은 엑셀을 올려 확인한 뒤 확정하고, 학급·교사·교실별로 보고, 엑셀로 내려받습니다.
+// 기준은 늘 NEIS입니다. 여기서 칸을 직접 고치지 않고, 고친 파일을 다시 올려 확정합니다.
+// 요일 수, 학년·요일별 교시 수, 시작 시각, 과목별 교실, 볼 수 있는 사람, 시간표 담당 선생님은 학교마다 학교 설정에서 정합니다.
+(function () {
+  const el = id => document.getElementById(id);
+  const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const ko = (a, b) => String(a || '').localeCompare(String(b || ''), 'ko');
+  const isAdmin = () => typeof authState !== 'undefined' && !!authState.authenticated;
+  const DAY = ['월', '화', '수', '목', '금', '토'];
+  const clsKey = c => String(c).split('-').map(Number);
+  const byCls = (a, b) => { const [x1, y1] = clsKey(a), [x2, y2] = clsKey(b); return x1 - x2 || y1 - y2; };
+  const clsName = c => { const [g, n] = String(c).split('-'); return `${g}학년 ${n}반`; };
+  const range = n => Array.from({ length: n }, (_, i) => i);
+  let data = null, manage = null, tab = 'mine', busy = false, loadedAt = 0;
+  // 이 PC에서 마지막으로 로그인한 선생님. 로그인이 끝나도(8시간) 「내 시간표」가 그 선생님 것으로 열리게 하고, [로그아웃]하면 지웁니다.
+  const REMEMBER = 'campusTimetableMe';
+  const remembered = () => { try { return JSON.parse(localStorage.getItem(REMEMBER) || 'null'); } catch { return null; } };
+  const remember = who => { try { if (who) localStorage.setItem(REMEMBER, JSON.stringify(who)); else localStorage.removeItem(REMEMBER); } catch { } };
+  const pick = { teacher: '', cls: '', room: '' };
+
+  async function api(path, body) {
+    let csrf = '';
+    if (body !== undefined) {
+      if (isAdmin()) csrf = authState.csrfToken;
+      else {
+        try { csrf = (await (await fetch('/api/staff/session', { credentials: 'same-origin', cache: 'no-store' })).json()).csrfToken || ''; }
+        catch { csrf = ''; }
+      }
+    }
+    const res = await fetch('/api/timetable' + path, {
+      method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store',
+      headers: body === undefined ? {} : { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) { const e = Error(out.error || '서버 요청에 실패했습니다.'); e.status = res.status; e.data = out; throw e; }
+    return out;
+  }
+  const say = (text, error) => { const s = el('ttStatus'); if (!s) return; s.textContent = text || ''; s.classList.toggle('st-error', !!error); };
+  async function act(fn) {
+    if (busy) return;
+    busy = true; el('ttDialog').classList.add('tt-busy');
+    try { await fn(); } catch (e) { say(e.message, true); } finally { busy = false; el('ttDialog').classList.remove('tt-busy'); }
+  }
+
+  // ---------------------------------------------------------------- markup
+  document.head.insertAdjacentHTML('beforeend', `<style>
+  #ttDialog{width:min(1200px,97vw);max-width:none;max-height:94vh}
+  #ttDialog .tt-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:10px 0;border-bottom:1px solid var(--line)}
+  #ttDialog .tt-tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;padding:9px 12px;background:transparent;color:#5b6b80}
+  #ttDialog .tt-tabs button.on{border-color:var(--accent);color:var(--accent);font-weight:600}
+  .tt-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+  .tt-bar select,.tt-bar input{width:auto;display:inline-block;margin:0;padding:7px 9px}
+  .tt-bar label{display:inline-flex;gap:6px;align-items:center}
+  #ttDialog.tt-busy{cursor:progress}#ttDialog.tt-busy button{pointer-events:none;opacity:.6}
+  .tt-grid{border-collapse:collapse;width:100%;table-layout:fixed;font-size:13px;background:white}
+  .tt-grid th,.tt-grid td{border:1px solid #d6dee9;padding:6px 4px;text-align:center;vertical-align:middle}
+  .tt-grid thead th{background:#eef3fb}.tt-grid tbody th{background:#f6f8fc;width:74px;font-weight:600}
+  .tt-grid td b{display:block;font-size:13px}.tt-grid td small{display:block;color:#6a7a90;font-size:11px;line-height:1.35}
+  .tt-grid td.off{background:#f1f1f1}.tt-grid td.chg{background:#fff2a8}.tt-grid td.fix{background:#eef8f1;color:#2b6a44}
+  .tt-wide{overflow:auto;max-height:60vh;border:1px solid var(--line);border-radius:8px}
+  .tt-wide table{border-collapse:collapse;font-size:11px;background:white}
+  .tt-wide th,.tt-wide td{border:1px solid #d6dee9;padding:3px 4px;text-align:center;white-space:pre-line;min-width:44px}
+  .tt-wide thead th{position:sticky;top:0;background:#eef3fb;z-index:1}.tt-wide thead tr:nth-child(2) th{top:22px}
+  .tt-wide tbody th{position:sticky;left:0;background:#f6f8fc;text-align:left;min-width:74px;z-index:1}
+  .tt-wide td.chg{background:#fff2a8}.tt-wide .day{border-left:2px solid #9fb2cc}
+  .tt-note,.tt-mini-note{color:#78879b;font-size:12px}
+  .tt-legend{display:inline-block;width:12px;height:12px;background:#fff2a8;border:1px solid #e3cf5a;vertical-align:-2px;margin-right:4px}
+  .tt-box{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:10px 0;background:#fbfcfe}
+  .tt-box.bad{border-color:#efb3b3;background:#fff6f6}.tt-box.warn{border-color:#f0d89a;background:#fffbef}.tt-box.ok{border-color:#bfe5cc;background:#f0fbf4}
+  .tt-box h4{margin:0 0 6px}.tt-box ul{margin:4px 0;padding-left:20px;max-height:200px;overflow:auto}
+  .tt-box summary{cursor:pointer}
+  .tt-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin:8px 0}
+  .tt-steps div{border:1px solid var(--line);border-radius:9px;padding:9px 11px;background:white;font-size:12px}.tt-steps b{display:block;font-size:13px}
+  .tt-mini{margin-top:8px}.tt-mini table{border-collapse:collapse;font-size:11px;width:100%;table-layout:fixed}
+  .tt-mini th,.tt-mini td{border:1px solid #dde4ee;padding:2px;text-align:center;height:20px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .tt-mini thead th{background:#eef3fb}.tt-mini td.has{background:#e8f0ff;color:#1d4ed8;font-weight:600}.tt-mini td.off{background:#f3f3f3}
+  .tt-set label{display:inline-grid;gap:4px;margin:4px 12px 8px 0;font-size:12px;vertical-align:top}
+  .tt-set table{border-collapse:collapse;font-size:12px;margin:4px 0 10px}.tt-set th,.tt-set td{border:1px solid var(--line);padding:4px 6px;text-align:center}
+  .tt-set input[type=number]{width:56px;margin:0;padding:4px}.tt-set input[type=time]{width:110px;margin:0;padding:4px}
+  .tt-set .tt-people{max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 10px;columns:2}
+  .tt-set .tt-people label{display:flex;gap:6px;margin:3px 0;align-items:center}.tt-set .tt-people input{width:auto;margin:0}
+  .tt-set h4{margin:14px 0 4px}
+  </style>`);
+
+  const nav = document.createElement('button');
+  nav.className = 'nav'; nav.id = 'timetableNav'; nav.textContent = '▦　시간표';
+  (el('staffNav') || el('sceneNav')).after(nav);
+  nav.onclick = () => open();
+
+  document.body.insertAdjacentHTML('beforeend', `
+  <dialog id="ttDialog" aria-label="시간표"><div class="modal-title"><h2>시간표</h2><button type="button" class="close" aria-label="닫기">✕</button></div>
+   <p class="tt-note" id="ttWho"></p>
+   <div class="tt-tabs" role="tablist"></div>
+   <p id="ttStatus" role="status"></p>
+   <div id="ttBody"></div>
+  </dialog>`);
+  el('ttDialog').querySelector('.close').onclick = () => el('ttDialog').close();
+
+  // ---------------------------------------------------------------- data
+  async function load(force) {
+    if (!force && data && Date.now() - loadedAt < 15000) return data;
+    data = await api('/data'); loadedAt = Date.now();
+    const t = data.me && data.teachers.find(x => x.id === data.me);
+    if (t) remember({ id: t.id, name: t.name });
+    return data;
+  }
+  const S = () => data.settings;
+  // 학년·요일별 교시 수. grade 0은 학교 전체에서 가장 많은 교시 수입니다.
+  function periodsOf(grade, day) {
+    const s = S();
+    if (day >= s.days) return 0;
+    if (grade) return s.periods[grade] ? s.periods[grade][day] : s.defaultPeriods;
+    const all = Object.values(s.periods);
+    return all.length ? Math.max(...all.map(v => v[day])) : s.defaultPeriods;
+  }
+  const maxPeriods = () => Math.max(1, ...range(S().days).map(d => periodsOf(0, d)), ...data.slots.map(x => x.p));
+  const roomName = id => data.rooms.find(r => r.id === id)?.name || '';
+  const label = x => (x.b ? x.b + '_' : '') + x.s;
+  const changed = (kind, key, d, p) => (data.changed?.[kind] || []).includes(`${key}|${d}|${p}`);
+  const ofTeacher = t => data.slots.filter(x => (x.tid || x.t) === t.key);
+
+  // 교사·학급·교실 한 장짜리 표. cell(d, p) -> {html, cls}
+  function grid(cell, grade) {
+    const s = S();
+    return `<table class="tt-grid"><thead><tr><th></th>${range(s.days).map(d => `<th>${DAY[d]}</th>`).join('')}</tr></thead><tbody>
+      ${range(maxPeriods()).map(i => i + 1).map(p => `<tr><th>${p}교시${s.times[p - 1] ? `<br><small class="tt-note">${h(s.times[p - 1])}</small>` : ''}</th>
+        ${range(s.days).map(d => { const c = cell(d, p); const off = p > periodsOf(grade || 0, d); return `<td class="${c.cls || ''}${!c.html && off ? ' off' : ''}">${c.html || ''}</td>`; }).join('')}</tr>`).join('')}
+    </tbody></table>`;
+  }
+  function teacherGrid(t) {
+    const mine = ofTeacher(t);
+    return grid((d, p) => {
+      const here = mine.filter(x => x.d === d && x.p === p);
+      if (!here.length) return {};
+      const classes = [...new Set(here.map(x => x.c).filter(Boolean))].sort(byCls).join('·') || (here[0].g ? `${here[0].g}학년` : '전체');
+      const rooms = [...new Set(here.map(x => roomName(x.r)).filter(Boolean))].join('·');
+      return { html: `<b>${h(classes)}</b><small>${h([...new Set(here.map(label))].join('/'))}${rooms ? ' · ' + h(rooms) : ''}</small>`,
+        cls: changed('teacher', t.key, d, p) ? 'chg' : '' };
+    });
+  }
+  function classGrid(c) {
+    const g = +String(c).split('-')[0];
+    return grid((d, p) => {
+      const here = data.slots.filter(x => x.d === d && x.p === p && (x.c === c || (!x.c && (!x.g || x.g === g))));
+      if (!here.length) return {};
+      const fixed = here.every(x => !x.t && (x.k === '창체' || x.k === '동아리'));
+      const chg = changed('class', c, d, p) || changed('class', `${g}학년`, d, p) || changed('class', '전체', d, p);
+      if (here.some(x => x.b)) {
+        const blocks = [...new Set(here.filter(x => x.b).map(x => x.b))];
+        return { html: `<b>${h(blocks.map(b => b + '블록').join('·'))}</b><small>${h(here.map(x => `${x.s}${x.t ? ' ' + x.t : ''}`).join(', '))}</small>`, cls: chg ? 'chg' : '' };
+      }
+      const rooms = [...new Set(here.map(x => roomName(x.r)).filter(Boolean))].join('·');
+      return { html: `<b>${h([...new Set(here.map(label))].join('/'))}</b><small>${h(here.map(x => x.t).filter(Boolean).join('·'))}${rooms ? ' · ' + h(rooms) : ''}</small>`,
+        cls: chg ? 'chg' : fixed ? 'fix' : '' };
+    }, g);
+  }
+  function roomGrid(id) {
+    return grid((d, p) => {
+      const here = data.slots.filter(x => x.r === id && x.d === d && x.p === p);
+      if (!here.length) return {};
+      return { html: `<b>${h([...new Set(here.map(x => x.c))].sort(byCls).join('·'))}</b><small>${h(here.map(x => `${label(x)} ${x.t}`.trim()).join(', '))}</small>`,
+        cls: here.some(x => changed('class', x.c, d, p)) ? 'chg' : '' };
+    });
+  }
+  const hoursOf = slots => new Set(slots.filter(x => x.k === '수업' || x.k === '블록').map(x => x.d + '|' + x.p)).size;
+  function wideBoard() {
+    const cols = [];
+    range(S().days).forEach(d => range(periodsOf(0, d)).forEach(i => cols.push([d, i + 1])));
+    const edge = i => (i && cols[i - 1][0] !== cols[i][0] ? 'day' : '');
+    const rows = data.teachers.map(t => {
+      const mine = ofTeacher(t);
+      return `<tr><th title="${h(t.dept)}">${h(t.name)}<span class="tt-note"> ${hoursOf(mine)}</span></th>${cols.map(([d, p], i) => {
+        const here = mine.filter(x => x.d === d && x.p === p);
+        const text = here.length ? [...new Set(here.map(x => x.c))].sort(byCls).join('·') + '\n' + [...new Set(here.map(label))].join('/') : '';
+        return `<td class="${changed('teacher', t.key, d, p) ? 'chg ' : ''}${edge(i)}">${h(text)}</td>`;
+      }).join('')}</tr>`;
+    }).join('');
+    return `<div class="tt-wide"><table><thead><tr><th>교사 <span class="tt-note">시수</span></th>${cols.map(([d, p], i) => `<th class="${edge(i)}">${p === 1 ? DAY[d] : ''}</th>`).join('')}</tr>
+      <tr><th></th>${cols.map(([, p], i) => `<th class="${edge(i)}">${p}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  }
+
+  // ---------------------------------------------------------------- tabs
+  const TABS = [['mine', '내 시간표'], ['teacher', '교사'], ['cls', '학급'], ['room', '교실'], ['board', '전체판'], ['manage', '관리']];
+  function renderTabs() {
+    el('ttDialog').querySelector('.tt-tabs').innerHTML = TABS.filter(([k]) => k !== 'manage' || data.canManage)
+      .map(([k, t]) => `<button type="button" role="tab" data-tab="${k}" class="${k === tab ? 'on' : ''}">${t}</button>`).join('');
+    const v = data.version;
+    el('ttWho').innerHTML = v ? `<b>${h(v.label)}</b> · 기준일 ${h(v.baseDate || '-')} · 확정 ${h((v.confirmedAt || '').slice(0, 10))}${data.changed?.previous ? ` · <span class="tt-legend"></span>노란 칸은 바로 전 시간표와 달라진 칸입니다.` : ''}` : '';
+  }
+  el('ttDialog').querySelector('.tt-tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) { tab = b.dataset.tab; render(); } };
+  const tools = () => data.version ? `<span style="flex:1"></span><button type="button" data-dl="/api/timetable/export.xlsx">엑셀로 내려받기</button><button type="button" data-print>인쇄</button>` : '';
+
+  async function open(target) {
+    try { await load(true); } catch { data = null; }
+    if (!el('ttDialog').open) el('ttDialog').showModal();
+    if (!data) { el('ttWho').textContent = ''; el('ttBody').innerHTML = '<p class="st-error">시간표를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.</p>'; return; }
+    const [kind, id = ''] = String(target || '').split(':');
+    if (kind === 'manage') tab = 'manage';
+    else if (kind === 'teacher') { tab = 'teacher'; pick.teacher = id; }
+    else if (kind === 'cls') { tab = 'cls'; pick.cls = id; }
+    else if (kind === 'room') { tab = 'room'; pick.room = id; }
+    else if (!target && myTeacher()) tab = 'mine';
+    render();
+  }
+
+  function render() {
+    if (!data) return;
+    if (tab === 'manage' && !data.canManage) tab = 'mine';
+    renderTabs(); say('');
+    if (tab === 'manage') { renderManage().catch(e => say(e.message, true)); return; }
+    if (data.hidden) { el('ttBody').innerHTML = '<p>이 학교는 시간표를 교직원만 볼 수 있게 정했습니다. 「교직원 로그인」 후 다시 열어 주세요.</p>'; return; }
+    if (!data.version) {
+      el('ttBody').innerHTML = `<p>아직 확정된 시간표가 없습니다.</p>${data.canManage ? '<p><button type="button" class="primary" data-tab-go="manage">NEIS 시간표 가져오기</button></p>' : '<p class="tt-note">시간표 담당 선생님이 NEIS 시간표를 올리고 확정하면 여기에 보입니다.</p>'}`;
+      return;
+    }
+    ({ mine: renderMine, teacher: renderTeacher, cls: renderClass, room: renderRoom, board: renderBoard })[tab]();
+  }
+  // 내 시간표: 로그인한 선생님, 로그인이 끝났으면 이 PC에서 마지막으로 로그인한 선생님.
+  function myTeacher() {
+    if (!data) return null;
+    if (data.me) return { t: data.teachers.find(x => x.id === data.me) || null, live: true };
+    const last = remembered();
+    const t = last && data.teachers.find(x => x.id === last.id);
+    return t ? { t, live: false } : null;
+  }
+  const loginLink = text => `<button type="button" data-tt-login>${text}</button>`;
+  function renderMine() {
+    const mine = myTeacher();
+    if (!mine || !mine.t) {
+      el('ttBody').innerHTML = mine ? '<p>확정된 시간표에 선생님 수업이 없습니다. 이름이 교직원 명렬과 다르게 적혀 있으면 시간표 담당 선생님께 알려 주세요.</p>'
+        : `<p>교직원 로그인을 하면 내 시간표가 바로 보이고, 이 PC에서는 다음에도 선생님 시간표로 열립니다.</p><p>${loginLink('교직원 로그인')} <span class="tt-note">로그인하지 않고 보려면 「교사」 탭에서 이름을 고르세요.</span></p>`;
+      return;
+    }
+    const t = mine.t;
+    el('ttBody').innerHTML = `<div class="tt-bar"><b>${h(t.name)} 선생님</b><span class="tt-note">${h(t.subjects.join(', '))} · 주 ${hoursOf(ofTeacher(t))}시간</span>${tools()}</div>
+      ${mine.live ? '' : `<p class="tt-note">이 PC에서 마지막으로 로그인한 선생님의 시간표입니다. 다른 선생님이면 ${loginLink('교직원 로그인')} 해 주세요.</p>`}${teacherGrid(t)}`;
+  }
+  const picker = (id, items, value, placeholder) =>
+    `<select id="${id}"><option value="">${placeholder}</option>${items.map(([v, t]) => `<option value="${h(v)}" ${v === value ? 'selected' : ''}>${h(t)}</option>`).join('')}</select>`;
+  function renderTeacher() {
+    const count = {}; data.teachers.forEach(t => { count[t.name] = (count[t.name] || 0) + 1; });
+    const items = data.teachers.map(t => [t.key, t.name + (!t.id ? ' (명렬에 없음)' : count[t.name] > 1 ? ` (${t.subjects.join(',')})` : '')]);
+    if (!data.teachers.some(t => t.key === pick.teacher)) pick.teacher = myTeacher()?.t?.key || '';
+    const t = data.teachers.find(x => x.key === pick.teacher);
+    el('ttBody').innerHTML = `<div class="tt-bar">${picker('ttPickTeacher', items, pick.teacher, '선생님 고르기')}${t ? `<span class="tt-note">${h([t.dept, t.subjects.join(', ')].filter(Boolean).join(' · '))} · 주 ${hoursOf(ofTeacher(t))}시간</span>` : ''}${tools()}</div>
+      ${t ? teacherGrid(t) : '<p class="tt-note">선생님을 고르면 시간표가 보입니다.</p>'}`;
+    el('ttPickTeacher').onchange = e => { pick.teacher = e.target.value; render(); };
+  }
+  function renderClass() {
+    if (!data.classes.includes(pick.cls)) pick.cls = data.classes[0] || '';
+    el('ttBody').innerHTML = `<div class="tt-bar">${picker('ttPickClass', data.classes.map(c => [c, clsName(c)]), pick.cls, '학급 고르기')}${tools()}</div>
+      ${pick.cls ? classGrid(pick.cls) + '<p class="tt-note">초록 칸은 창체·동아리처럼 학년이 함께 하는 시간입니다.</p>' : '<p class="tt-note">학급이 없습니다.</p>'}`;
+    el('ttPickClass').onchange = e => { pick.cls = e.target.value; render(); };
+  }
+  function renderRoom() {
+    const used = new Set(data.slots.map(x => x.r).filter(Boolean));
+    if (!data.rooms.some(r => r.id === pick.room)) pick.room = data.rooms.find(r => used.has(r.id))?.id || '';
+    el('ttBody').innerHTML = `<div class="tt-bar">${picker('ttPickRoom', data.rooms.map(r => [r.id, r.name + (used.has(r.id) ? '' : ' (수업 없음)')]), pick.room, '교실 고르기')}${tools()}</div>
+      ${pick.room ? roomGrid(pick.room) : '<p class="tt-note">교실이 없습니다. 「학교 생활 안내」의 교실 목록을 먼저 채워 주세요.</p>'}
+      <p class="tt-note">학교 설정의 「과목별 교실」 규칙을 먼저 보고, 규칙이 없으면 그 반 교실로 정합니다. 이동 수업(블록)은 규칙이 있을 때만 교실이 정해집니다.</p>`;
+    el('ttPickRoom').onchange = e => { pick.room = e.target.value; render(); };
+  }
+  function renderBoard() {
+    el('ttBody').innerHTML = `<div class="tt-bar"><span class="tt-note">선생님 ${data.teachers.length}명 · 이름 옆 숫자는 주당 시수입니다.</span>${tools()}</div>${wideBoard()}`;
+  }
+
+  // ---------------------------------------------------------------- print: 지금 보이는 표만 새 창에 담아 인쇄합니다.
+  function printNow() {
+    const table = el('ttBody').querySelector('.tt-wide') || el('ttBody').querySelector('.tt-grid');
+    if (!table) return;
+    const title = (el('ttBody').querySelector('.tt-bar select option:checked')?.textContent || el('ttBody').querySelector('.tt-bar b')?.textContent || '전체판').trim();
+    const w = window.open('', '_blank');
+    if (!w) { say('팝업이 막혀 인쇄 창을 열지 못했습니다. 엑셀로 내려받아 인쇄해 주세요.', true); return; }
+    const css = [...document.head.querySelectorAll('style')].map(s => s.textContent).filter(t => t.includes('.tt-grid')).join('\n');
+    w.document.write(`<!doctype html><meta charset="utf-8"><title>${h(title)} 시간표</title><style>${css}
+      body{font:12px sans-serif;margin:10mm}h2{margin:0 0 6px}.tt-wide{max-height:none;overflow:visible;border:0}.tt-wide th{position:static}@page{size:landscape}</style>
+      <h2>${h(title)} 시간표</h2><p class="tt-note">${h(el('ttWho').textContent)}</p>${table.outerHTML}`);
+    w.document.close(); w.focus(); w.print();
+  }
+  el('ttDialog').addEventListener('click', e => {
+    const dl = e.target.closest('[data-dl]'); if (dl) { location.href = dl.dataset.dl; return; }
+    if (e.target.closest('[data-print]')) { printNow(); return; }
+    const go = e.target.closest('[data-tab-go]'); if (go) { tab = go.dataset.tabGo; render(); return; }
+    if (e.target.closest('[data-tt-login]')) { el('ttDialog').close(); el('staffLoginButton')?.click(); }
+  });
+  // 교직원 로그인·로그아웃이 바뀌면 바로 다시 읽어 「내 시간표」를 맞춥니다. 로그아웃하면 이 PC의 기억도 지웁니다.
+  window.addEventListener('campus-staff-logout', () => remember(null));
+  window.addEventListener('campus-staff-session', async e => {
+    const who = e.detail?.staff;
+    if (who) remember(who);
+    if (!data && !el('ttDialog').open) return;
+    try { await load(true); } catch { return; }
+    document.querySelectorAll('.tt-mini[data-filled]').forEach(n => { delete n.dataset.filled; });
+    if (el('ttDialog').open && !busy) { if (who) tab = 'mine'; render(); }
+  });
+
+  // ---------------------------------------------------------------- 관리(관리자 또는 시간표 담당 선생님)
+  const file64 = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(Error('파일을 읽지 못했습니다.')); r.readAsDataURL(f); });
+  async function renderManage() {
+    manage = await api('/manage');
+    const d = manage.draft, cur = manage.current;
+    el('ttBody').innerHTML = `
+      <div class="tt-steps"><div><b>① NEIS에서 내려받기</b>학급별 또는 교사별 시간표를 엑셀로 내려받습니다. .xls 파일이면 엑셀에서 「Excel 통합 문서(.xlsx)」로 저장해 주세요.</div>
+       <div><b>② 올리고 확인하기</b>겹치는 수업, 교시 수, 같은 이름의 선생님, 달라진 칸을 확인합니다.</div>
+       <div><b>③ 확정하기</b>기준일을 정해 확정하면 모든 선생님 화면에 새 시간표가 보입니다.</div></div>
+      <div class="tt-box"><h4>시간표 파일 올리기</h4>
+       <div class="tt-bar"><input type="file" id="ttFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+        <select id="ttSource"><option>NEIS 내보내기</option><option>고친 엑셀</option><option>기타</option></select>
+        <button type="button" class="primary" id="ttImport">가져와서 확인하기</button></div>
+       <p class="tt-note">지금 시간표: ${cur ? `<b>${h(cur.label)}</b> (기준일 ${h(cur.baseDate || '-')})` : '없음'}. 새 파일을 올리면 확정하지 않은 초안은 새 파일로 바뀝니다.
+        CampusView에서 내려받은 엑셀은 「전체판」 시트만 다시 읽으니, 고칠 때는 전체판에서 고쳐 주세요.</p></div>
+      <div id="ttDraft">${d ? draftView(d) : ''}</div>
+      <details class="tt-box"><summary><b>시간표 설정</b> <span class="tt-note">요일·교시 수·시작 시각·과목별 교실${manage.isAdmin ? '·볼 수 있는 사람·담당 선생님' : ''}</span></summary><div id="ttSetBox"></div></details>
+      <details class="tt-box"><summary><b>지난 시간표</b> <span class="tt-note">최근 ${manage.versions.length}개</span></summary>
+       <table class="tt-grid" style="table-layout:auto"><thead><tr><th>이름</th><th>기준일</th><th>상태</th><th>확정</th><th></th></tr></thead><tbody>
+       ${manage.versions.map(v => `<tr><td>${h(v.label)}</td><td>${h(v.baseDate || '')}</td><td>${v.status === 'current' ? '<b>지금 시간표</b>' : '지난 시간표'}</td>
+        <td>${h((v.confirmedAt || '').slice(0, 10))} ${h(v.confirmedBy || '')}</td><td><button type="button" data-dl="/api/timetable/export.xlsx?version=${v.id}">엑셀</button></td></tr>`).join('')
+        || '<tr><td colspan="5" class="tt-note">아직 없습니다.</td></tr>'}</tbody></table></details>
+      <details class="tt-box"><summary><b>변경 기록</b></summary><ul>${manage.log.map(l => `<li>${h(String(l.at).slice(0, 16).replace('T', ' '))} · ${h(l.by)} · <b>${h(l.action)}</b> ${h(l.detail)}</li>`).join('') || '<li class="tt-note">기록이 없습니다.</li>'}</ul></details>`;
+    settingsForm(el('ttSetBox'), manage, async () => { await load(true); await renderManage(); });
+    el('ttImport').onclick = () => act(async () => {
+      const f = el('ttFile').files[0];
+      if (!f) { say('올릴 엑셀 파일을 고르세요.', true); return; }
+      if (f.size > 8 * 1024 * 1024) { say('엑셀 파일은 8MB 이하만 올릴 수 있습니다.', true); return; }
+      say('파일을 읽는 중…');
+      const out = await api('/import', { fileName: f.name, file: await file64(f), source: el('ttSource').value });
+      await renderManage();
+      say(`${out.draft.lessonCount}개 수업을 읽었습니다(${out.draft.version.layouts.join('·')}). 아래에서 확인한 뒤 확정하세요.`);
+    });
+    bindDraft();
+  }
+  function draftView(d) {
+    const v = d.version, s = manage.settings, list = (a, f) => a.map(f).join('');
+    const amb = Object.entries(d.ambiguous || {});
+    const now = g => range(6).map(i => (i < s.days ? (s.periods[g] ? s.periods[g][i] : s.defaultPeriods) : 0));
+    const suggest = Object.entries(d.suggestedPeriods || {}).filter(([g, read]) => read.some((n, i) => n > now(g)[i]));
+    return `<div class="tt-box ${d.canConfirm ? 'ok' : 'bad'}"><h4>확인할 초안: ${h(v.label)}</h4>
+      <p>${h(v.source)} · 읽은 모양 ${h(v.layouts.join(', '))} · 수업 ${d.lessonCount}개 · 선생님 ${d.teacherCount}명 · 학급 ${d.classCount}개 · 올린 사람 ${h(v.createdBy)}</p>
+      ${d.blockers.length ? `<ul class="st-error">${list(d.blockers, b => `<li>${h(b)}</li>`)}</ul>` : '<p>겹치는 수업이 없고 교시 수도 맞습니다. 기준일을 정해 확정할 수 있습니다.</p>'}
+      ${v.notes.length ? `<ul class="tt-note">${list(v.notes, n => `<li>${h(n)}</li>`)}</ul>` : ''}</div>
+     ${d.clashCount ? `<div class="tt-box bad"><h4>겹치는 수업 ${d.clashCount}곳</h4><ul>${list(d.clashes, c => `<li>${h(c.text)}</li>`)}</ul>
+       <p class="tt-note">NEIS에서 고치거나, 「초안 엑셀」을 내려받아 전체판 시트에서 고친 뒤 다시 올려 주세요.</p></div>` : ''}
+     ${d.outsideCount ? `<div class="tt-box bad"><h4>학교 설정의 교시 수를 넘는 수업 ${d.outsideCount}개</h4><ul>${list(d.outside, o => `<li>${DAY[o.day] || ''} ${o.period}교시 ${h(o.cls)} ${h(o.subject)}</li>`)}</ul>
+       ${suggest.length ? `<p>파일에서 읽은 교시 수: ${h(suggest.map(([g, read]) => `${g}학년 ${read.slice(0, s.days).map((n, i) => DAY[i] + n).join(' ')}`).join(' / '))}</p>
+        <button type="button" id="ttUsePeriods">읽은 교시 수를 학교 설정에 넣기</button>` : ''}</div>` : ''}
+     ${amb.length ? `<div class="tt-box warn"><h4>같은 이름의 선생님</h4><p class="tt-note">과목으로 구별하지 못한 이름입니다. 누구인지 골라 주세요.</p>
+       ${amb.map(([name, cands]) => `<label class="tt-bar">${h(name)} <select data-name="${h(name)}"><option value="">고르기</option>${cands.map(c => `<option value="${h(c.id)}">${h(c.name)} (${h([c.subject, c.dept].filter(Boolean).join(', '))})</option>`).join('')}</select></label>`).join('')}
+       <button type="button" id="ttSaveNames">이렇게 연결하기</button></div>` : ''}
+     ${d.unknownTeachers.length ? `<div class="tt-box warn"><h4>교직원 명렬에 없는 이름 ${d.unknownTeachers.length}명</h4><p>${h(d.unknownTeachers.join(', '))}</p>
+       <p class="tt-note">강사 선생님처럼 명렬에 없는 분이면 그대로 확정해도 됩니다. 이름이 잘못 적혔다면 명렬이나 파일을 고쳐 주세요.</p></div>` : ''}
+     ${d.missingClasses.length ? `<div class="tt-box warn"><h4>학교 정보에 없는 학급</h4><p>${h(d.missingClasses.join(', '))}</p><p class="tt-note">「학교 생활 안내」 학교 정보의 학급 수를 확인해 주세요.</p></div>` : ''}
+     ${d.diff ? `<div class="tt-box"><h4>지금 시간표와 달라진 칸 ${d.diff.count}개</h4>
+       ${d.diff.teachers.length ? `<p>시간표가 바뀌는 선생님: ${h(d.diff.teachers.map(t => `${t.name}(${t.count})`).join(', '))}</p>` : '<p>달라진 칸이 없습니다.</p>'}
+       ${d.diff.changes.length ? `<details><summary>달라진 칸 보기</summary><table class="tt-grid" style="table-layout:auto"><thead><tr><th>학급</th><th>요일·교시</th><th>전</th><th>후</th></tr></thead><tbody>
+        ${d.diff.changes.slice(0, 300).map(c => `<tr><td>${h(c.cls)}</td><td>${DAY[c.day] || ''} ${c.period}</td><td>${h(c.before)}</td><td class="chg">${h(c.after)}</td></tr>`).join('')}</tbody></table></details>` : ''}</div>` : ''}
+     <div class="tt-box"><h4>확정</h4><div class="tt-bar">
+       <label>시간표 이름 <input id="ttLabel" maxlength="60" value="${h(v.label)}"></label>
+       <label>기준일 <input type="date" id="ttBase"></label>
+       <button type="button" class="primary" id="ttConfirm" ${d.canConfirm ? '' : 'disabled'}>확정하기</button>
+       <button type="button" data-dl="/api/timetable/export.xlsx?version=${v.id}">초안 엑셀</button>
+       <button type="button" id="ttDiscard">초안 버리기</button></div>
+      <p class="tt-note">기준일은 이 시간표를 쓰기 시작하는 날입니다. 확정하면 지금 시간표는 「지난 시간표」로 남습니다.</p></div>`;
+  }
+  function bindDraft() {
+    const d = manage.draft; if (!d) return;
+    const vid = d.version.id;
+    el('ttConfirm')?.addEventListener('click', () => act(async () => {
+      const baseDate = el('ttBase').value;
+      if (!baseDate) { say('기준일을 고르세요.', true); return; }
+      await api('/confirm', { versionId: vid, baseDate, label: el('ttLabel').value.trim() });
+      await load(true); await renderManage(); renderTabs();
+      say('확정했습니다. 모든 선생님 화면에 새 시간표가 보입니다.');
+    }));
+    el('ttDiscard')?.addEventListener('click', () => act(async () => {
+      if (!confirm('확정하지 않은 초안을 버릴까요?')) return;
+      await api('/discard', { versionId: vid }); await renderManage(); say('초안을 버렸습니다.');
+    }));
+    el('ttSaveNames')?.addEventListener('click', () => act(async () => {
+      const names = {};
+      el('ttDraft').querySelectorAll('select[data-name]').forEach(s => { if (s.value) names[s.dataset.name] = s.value; });
+      if (!Object.keys(names).length) { say('연결할 선생님을 고르세요.', true); return; }
+      await api('/names', { versionId: vid, names }); await renderManage(); say('선생님을 연결했습니다.');
+    }));
+    el('ttUsePeriods')?.addEventListener('click', () => act(async () => {
+      const s = manage.settings, periods = { ...s.periods };
+      for (const [g, read] of Object.entries(d.suggestedPeriods)) {
+        const was = periods[g] || range(6).map(i => (i < s.days ? s.defaultPeriods : 0));
+        periods[g] = range(6).map(i => (i < s.days ? Math.max(read[i] || 0, was[i] || 0) : 0));
+      }
+      await api('/settings', { settings: { periods } }); await load(true); await renderManage(); say('읽은 교시 수를 학교 설정에 넣었습니다.');
+    }));
+  }
+
+  // ---------------------------------------------------------------- 시간표 설정(관리 탭과 학교 설정 › 시간표에서 함께 씁니다)
+  function settingsForm(box, info, after) {
+    const s = info.settings, admin = info.isAdmin;
+    const grades = [...new Set([...info.schoolClasses.map(c => c.split('-')[0]), ...Object.keys(s.periods)])].sort((a, b) => a - b);
+    const days = range(6);
+    const rules = s.subjectRooms.map(r => ({ ...r }));
+    const collect = () => rules.forEach((r, i) => {
+      const subj = box.querySelector(`[data-rs="${i}"]`), room = box.querySelector(`[data-rr="${i}"]`);
+      if (subj) r.subject = subj.value.trim();
+      if (room) r.roomId = room.value;
+    });
+    const draw = () => {
+      box.innerHTML = `<div class="tt-set">
+       <label>수업 요일<select id="tsDays"><option value="5" ${s.days === 5 ? 'selected' : ''}>월~금</option><option value="6" ${s.days === 6 ? 'selected' : ''}>월~토</option></select></label>
+       <label>기본 교시 수<input type="number" id="tsDefault" min="1" max="12" value="${s.defaultPeriods}"></label>
+       <label>수업 시간(분)<input type="number" id="tsLength" min="20" max="120" value="${s.length}"></label>
+       <h4>학년·요일별 교시 수</h4><p class="tt-note">학년마다 요일별로 몇 교시까지 있는지 적습니다. 따로 적지 않은 학년은 기본 교시 수를 씁니다.</p>
+       <table><thead><tr><th>학년</th>${days.map(d => `<th>${DAY[d]}</th>`).join('')}</tr></thead><tbody>
+        ${grades.map(g => `<tr><th>${h(g)}학년</th>${days.map(d => `<td><input type="number" min="0" max="12" data-g="${h(g)}" data-d="${d}" value="${s.periods[g] ? s.periods[g][d] : d < s.days ? s.defaultPeriods : 0}"></td>`).join('')}</tr>`).join('')
+          || '<tr><td colspan="7" class="tt-note">학교 정보에 학년이 없습니다.</td></tr>'}
+       </tbody></table>
+       <h4>교시 시작 시각</h4><div>${range(12).map(i => `<label>${i + 1}교시<input type="time" data-t="${i}" value="${h(s.times[i] || '')}"></label>`).join('')}</div>
+       <h4>과목별 교실</h4><p class="tt-note">과학은 과학실처럼 특별실을 쓰는 과목을 적습니다. 규칙이 없는 수업은 그 반 교실로 봅니다.</p>
+       <div>${rules.map((r, i) => `<div class="tt-bar"><input data-rs="${i}" maxlength="40" value="${h(r.subject)}" placeholder="과목">
+         <select data-rr="${i}">${info.rooms.map(x => `<option value="${h(x.id)}" ${x.id === r.roomId ? 'selected' : ''}>${h(x.name)}</option>`).join('')}</select><button type="button" data-rdel="${i}">빼기</button></div>`).join('')}</div>
+       <button type="button" id="tsAddRule" ${info.rooms.length ? '' : 'disabled'}>＋ 규칙 추가</button>
+       ${admin ? `<h4>시간표를 볼 수 있는 사람</h4>
+        <label><select id="tsVis"><option value="all" ${s.visibility === 'all' ? 'selected' : ''}>CampusView를 여는 누구나</option><option value="staff" ${s.visibility === 'staff' ? 'selected' : ''}>교직원 로그인한 사람만</option></select></label>
+        <h4>시간표 담당 선생님</h4><p class="tt-note">고른 선생님은 교직원 로그인 후 시간표를 올리고 확정할 수 있습니다.</p>
+        <div class="tt-people">${info.staff.slice().sort((a, b) => ko(a.name, b.name)).map(p => `<label><input type="checkbox" data-mgr="${h(p.id)}" ${s.managers.includes(p.id) ? 'checked' : ''}>${h(p.name)} <span class="tt-note">${h(p.subject || p.dept)}</span></label>`).join('')
+          || '<span class="tt-note">교직원 명렬이 비어 있습니다.</span>'}</div>` : ''}
+       <div class="tt-bar"><button type="button" class="primary" id="tsSave">시간표 설정 저장</button><span id="tsMsg" class="tt-note"></span></div></div>`;
+      box.querySelector('#tsAddRule').onclick = () => { collect(); rules.push({ subject: '', roomId: info.rooms[0]?.id || '' }); draw(); };
+      box.querySelectorAll('[data-rdel]').forEach(b => { b.onclick = () => { collect(); rules.splice(+b.dataset.rdel, 1); draw(); }; });
+      box.querySelector('#tsSave').onclick = save;
+    };
+    async function save() {
+      collect();
+      const msg = box.querySelector('#tsMsg');
+      const times = range(12).map(i => box.querySelector(`[data-t="${i}"]`).value);
+      while (times.length && !times[times.length - 1]) times.pop();
+      const next = {
+        days: +box.querySelector('#tsDays').value, defaultPeriods: +box.querySelector('#tsDefault').value, length: +box.querySelector('#tsLength').value,
+        periods: Object.fromEntries(grades.map(g => [g, days.map(d => +box.querySelector(`[data-g="${g}"][data-d="${d}"]`).value || 0)])),
+        times, subjectRooms: rules.filter(r => r.subject)
+      };
+      if (admin) { next.visibility = box.querySelector('#tsVis').value; next.managers = [...box.querySelectorAll('[data-mgr]:checked')].map(x => x.dataset.mgr); }
+      msg.classList.remove('st-error'); msg.textContent = '저장하는 중…';
+      try {
+        const out = await api('/settings', { settings: next });
+        Object.assign(s, out.settings); data = null;
+        if (after) await after();
+        const again = box.querySelector('#tsMsg'); if (again) again.textContent = '저장했습니다.';
+      } catch (e) { msg.textContent = e.message; msg.classList.add('st-error'); }
+    }
+    draw();
+  }
+
+  // 학교 설정 창에 「시간표」 칸을 더합니다(관리자 화면).
+  const setMenu = el('setMenu'), setBody = el('settingsDialog')?.querySelector('.hm-set-body');
+  if (setMenu && setBody) {
+    setMenu.insertAdjacentHTML('beforeend', '<button type="button" data-sec="timetable" data-feature="timetable">시간표</button>');
+    setBody.insertAdjacentHTML('beforeend', `<section data-sec="timetable" hidden><h3>시간표</h3>
+      <p class="hm-lead">이 학교의 수업 요일, 학년·요일별 교시 수, 시작 시각, 과목별 교실, 시간표를 볼 수 있는 사람과 담당 선생님을 정합니다.</p><div id="ttSchoolSet"></div></section>`);
+    setMenu.addEventListener('click', async e => {
+      if (!e.target.closest('[data-sec="timetable"]')) return;
+      const box = el('ttSchoolSet'); box.textContent = '불러오는 중…';
+      try { settingsForm(box, await api('/manage'), async () => { data = null; }); } catch (err) { box.textContent = err.message; }
+    });
+  }
+
+  // ---------------------------------------------------------------- 교직원 카드의 작은 시간표, 곳곳의 [시간표] 버튼
+  async function fillMini(node) {
+    node.dataset.filled = '1';
+    const [kind, id] = String(node.dataset.tt).split(':');
+    if (window.CampusHome?.features?.().timetable === 'off') return;
+    try { await load(); } catch { return; }
+    if (!data || data.hidden || !data.version) return;
+    const mine = data.slots.filter(x => (kind === 'teacher' ? x.tid === id : x.r === id));
+    if (!mine.length) { node.innerHTML = '<div class="tt-mini-note">확정된 시간표에 수업이 없습니다.</div>'; return; }
+    const days = range(S().days);
+    node.innerHTML = `<div style="font-size:13px"><b>시간표</b> <span class="tt-mini-note">주 ${hoursOf(mine)}시간</span>
+      <button type="button" data-tt-open="${h(kind)}:${h(id)}" style="padding:2px 8px;font-size:12px">크게 보기</button></div>
+      <table><thead><tr><th></th>${days.map(d => `<th>${DAY[d]}</th>`).join('')}</tr></thead><tbody>${range(maxPeriods()).map(i => i + 1).map(p => `<tr><th>${p}</th>${days.map(d => {
+        const here = mine.filter(x => x.d === d && x.p === p);
+        return `<td class="${here.length ? 'has' : p > periodsOf(0, d) ? 'off' : ''}" title="${h(here.map(x => `${x.c} ${label(x)}`).join(', '))}">${h([...new Set(here.map(x => x.c))].sort(byCls).join('·'))}</td>`;
+      }).join('')}</tr>`).join('')}</tbody></table>`;
+  }
+  const scan = () => document.querySelectorAll('.tt-mini[data-tt]:not([data-filled])').forEach(fillMini);
+  new MutationObserver(scan).observe(document.body, { childList: true, subtree: true });
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-tt-open]');
+    if (!b) return;
+    e.preventDefault(); open(b.dataset.ttOpen);
+  });
+
+  // 홈 화면 통합 검색에 학급 시간표를 넣습니다(한 번 불러온 뒤부터).
+  function searchItems() {
+    if (!data) { load().catch(() => {}); return []; }
+    if (data.hidden || !data.version) return [];
+    return data.classes.map(c => ({ k: '시간표', t: `${clsName(c)} 시간표`, d: data.version.label, q: `${c} ${clsName(c)} 시간표`, go: () => open('cls:' + c) }));
+  }
+
+  window.CampusTimetable = { open, reload: () => load(true), searchItems };
+})();
