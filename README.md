@@ -1,9 +1,11 @@
-# CampusView — 학교 CCTV·정보화기기 현황판
+# CampusView — 학교 업무 현황판
 
-학교 건물을 3D·2D 구조도로 보여 주고, CCTV 설치 위치·방향·상태를 학교 내부망에서 함께 관리하는 오프라인 웹 현황판입니다.
+기한 알림, 시간표, 교직원 안내, 정보화기기, CCTV와 학교 지도를 학교 내부망에서 함께 쓰는 오프라인 웹 현황판입니다.
 
 - 설치 없이 동작하는 내장 Python 서버(외부 라이브러리·인터넷 불필요)
 - 일반 사용자는 조회, 관리자는 로그인 후 편집. 선택적으로 조회 비밀번호를 걸 수 있고, IP·시리얼은 관리자에게만 보임
+- 기한 알림: 마감과 받을 선생님을 정하면 홈 화면과 선생님 PC의 트레이 프로그램이 때맞춰 알림
+- 시간표: NEIS 엑셀 가져오기, 날짜별 교체, 학기말 시수 점검, 시수표로 시간표 자동 만들기
 - 학교 이름·교표는 「학교 설정」, 학교안내도는 구조도 메뉴에서 등록
 - 자료는 설치 폴더의 `runtime\campus.sqlite3`에만 저장(외부 전송 없음)
 - 선택 기능: 도면 이미지로 AI 3D 구조도 초안 만들기(OpenAI API 키 필요, 기본 꺼짐)
@@ -35,12 +37,20 @@ app/
   server/staff.py      학교 생활 안내: 교직원 마스터·업무분장·가이드·공용 계정·학사일정·교실·체크리스트, 교직원 로그인
   server/features.py   학교별 「사용할 기능」 설정(화면 표시만 정함)
   server/timetable.py  시간표: NEIS 엑셀 가져오기(4가지 모양)·확인·확정, 학교별 시간표 설정, 엑셀 내보내기·표준 목록
+  server/swaps.py      날짜별 교체: 요청·수락·승인, 신청서
+  server/alerts.py     학사일정 알림 규칙, NEIS 학사일정 가져오기
+  server/reminders.py  기한 알림과 트레이 프로그램 연결
+  server/hours.py      학기말 시수 점검
+  server/maker.py      시간표 자동 만들기
+  tray/                트레이 프로그램(C#, build/build-tray.ps1로 빌드)
   server/vault.py      보호 항목 암호화(표준 라이브러리, 키는 runtime\campus.key에 따로 보관)
   web/                 화면(HTML·JS·CSS), school-ui.js가 학교별 기본 문구를 적용
   web/devices-printer.js  프린터 메뉴·창(원본 화면 파일과 분리)
   web/devices-map.js      지도 표시층, 정보화기기·보관, 관리대장 엑셀, 실 배치도·자리 찾기
   web/access.js           조회 비밀번호 설정·새 버전 알림·조회 끝내기
   web/home.js             홈 화면(통합 검색·기능 타일·일정), 관리 화면, 학교 설정 창, 학교별 「사용할 기능」
+  web/ui.js, ui.css       화면 틀(메뉴 묶음·기능 화면)과 화면 규약(docs/UI-GUIDE.md)
+  web/reminders.js, hours.js, maker.js  기한 알림, 시수 점검, 시간표 만들기 화면
   web/staff.js            학교 생활 안내 창, 교직원 로그인, 자리의 교직원 카드
   web/timetable.js        시간표 창(내 시간표·교사·학급·교실·전체판·관리), 학교 설정의 시간표 칸
   web/lock.html, lock.js  조회 비밀번호 입력 화면

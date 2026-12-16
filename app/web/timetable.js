@@ -572,5 +572,24 @@
   const weekSlots = async start => (data ? overlay(data.baseSlots, (await weekChanges(start)).changes).slots : []);
   // alerts.js가 씁니다: 학사일정 알림의 [그 주 시간표]는 내 시간표(교사가 아니면 전체판)를 그 주로 엽니다.
   async function openWeek(iso) { await open(myTeacher()?.t ? '' : 'board'); if (data) await setWeek(iso); }
-  window.CampusTimetable = { open, openWeek, reload: () => load(true), searchItems, call, data: () => data, weekSlots, mondayOf, addDays, refreshTabs: () => { if (data && el('ttDialog').open) renderTabs(); } };
+  // 홈 화면의 「오늘 내 수업」: 오늘 날짜에 승인된 교체까지 반영합니다.
+  async function today(force) {
+    await load(force);
+    if (!data.version) return { state: 'none' };
+    if (data.hidden) return { state: 'hidden' };
+    const mine = myTeacher();
+    if (!mine?.t) return { state: mine ? 'nolessons' : 'signin' };
+    const d = (new Date().getDay() + 6) % 7;
+    const info = await weekChanges(mondayOf()).catch(() => ({ changes: [] }));
+    const o = overlay(data.baseSlots, info.changes), rows = {};
+    o.slots.filter(x => (x.tid || x.t) === mine.t.key && x.d === d).forEach(x => {
+      const r = rows[x.p] ||= { p: x.p, time: S().times[x.p - 1] || '', classes: new Set(), subjects: new Set(), room: roomName(x.r), swapped: false };
+      if (x.c) r.classes.add(x.c); r.subjects.add(x.s); r.swapped ||= !!x.swp;
+    });
+    return { state: 'ok', name: mine.t.name, live: mine.live, schoolDay: d < S().days,
+      rows: Object.values(rows).sort((a, b) => a.p - b.p).map(r => ({ ...r, classes: [...r.classes].sort(byCls).join('·'), subjects: [...r.subjects].join('/') })),
+      gone: o.gone.filter(g => g.key === mine.t.key && g.d === d) };
+  }
+
+  window.CampusTimetable = { today, open, openWeek, reload: () => load(true), searchItems, call, data: () => data, weekSlots, mondayOf, addDays, refreshTabs: () => { if (data && el('ttDialog').open) renderTabs(); } };
 })();

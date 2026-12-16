@@ -12,19 +12,20 @@
   const camList = () => (typeof cameras !== 'undefined' && Array.isArray(cameras) ? cameras : []);
   const redraw = () => { try { if (typeof draw === 'function') draw(); } catch { /* 지도 다시 그리기 실패는 무시합니다 */ } };
 
-  let features = { seats: 'on', staff: 'on', printers: 'on', assets: 'on', cctv: 'all' };
+  let features = { reminders: 'on', seats: 'on', staff: 'on', printers: 'on', assets: 'on', cctv: 'all' };
   let staffData = null, printers = [], assets = [], seatRooms = {};
-  let view = 'home';
+  let view = 'home', today = null;
 
   // ---------------------------------------------------------------- styles
   document.head.insertAdjacentHTML('beforeend', `<style>
-  body.view-home main>*:not(#homeView):not(#connectionNotice):not(#saveRecovery):not(footer),
-  body.view-admin main>*:not(#adminView):not(#connectionNotice):not(#saveRecovery):not(footer){display:none!important}
+  body.view-home main>*:not(#homeView):not(dialog):not(#connectionNotice):not(#saveRecovery):not(footer),
+  body.view-admin main>*:not(#adminView):not(dialog):not(#connectionNotice):not(#saveRecovery):not(footer){display:none!important}
   body:not(.view-home) #homeView,body:not(.view-admin) #adminView,body:not(.view-map) #mapSideTools{display:none}
   body:not(.edit-mode) :is(#add,#editSite,#editInterior,#editLayout,#undo,#cameraRecallForm){display:none!important}
   #editModeToggle[aria-pressed=true]{background:#fef3c7;border-color:#f59e0b;color:#92400e;font-weight:600}
   body.no-staff :is(#staffNav,#staffLoginButton,[data-feature=staff]),
-  body.no-timetable :is(#timetableNav,[data-feature=timetable]),
+  body.no-timetable :is(#timetableNav,#hoursNav,#makerNav,[data-feature=timetable]),
+  body.no-reminders :is(#remindersNav,[data-feature=reminders]),
   body.no-printers :is(#printerNav,[data-feature=printers]),
   body.no-assets :is(#assetNav,[data-feature=assets]),
   body.no-seats :is(.hm-seat,[data-feature=seats]),
@@ -100,19 +101,23 @@
       <button id="hmTodo" data-admin-only hidden>확인할 것 <b id="hmTodoCount">0</b>개</button></div>
     <div class="hm-search"><input id="hmSearch" type="search" autocomplete="off" aria-label="통합 검색" aria-controls="hmResults"
       placeholder="선생님 이름·내선, 교실, 프린터, 기기 이름으로 찾기"><div id="hmResults" role="listbox" hidden></div></div>
-    <section class="hm-card hm-alerts" id="hmAlerts" hidden></section>
-    <div class="hm-grid" id="hmTiles"></div>
-    <section class="hm-card" data-feature="staff"><h2>다가오는 학교 일정<small id="hmEventsNote"></small></h2><ul id="hmEvents"></ul></section>
+    <div class="hm-cols">
+      <div class="hm-col"><section class="hm-card" id="hmDeadlines" data-feature="reminders"></section>
+        <section class="hm-card hm-alerts" id="hmAlerts" hidden></section></div>
+      <div class="hm-col"><section class="hm-card" id="hmToday" data-feature="timetable"></section>
+        <section class="hm-card" data-feature="staff"><h2>다가오는 학교 일정<small id="hmEventsNote"></small></h2><ul id="hmEvents"></ul></section></div>
+    </div>
+    <h2 class="hm-h2">바로 가기</h2><div class="hm-grid hm-links" id="hmTiles"></div>
   </section>
   <section id="adminView" aria-label="관리 화면">
     <div class="hm-hero"><div><h1>관리 화면</h1><p>지금 손볼 것과 자주 쓰는 편집을 모았습니다. [고치기]를 누르면 해당 화면이 편집 모드로 열립니다.</p></div>
-      <button class="primary" id="adSettings">⚙ 학교 설정</button></div>
+      <button class="primary" id="adSettings">학교 설정</button></div>
     <h2 class="hm-h2">확인할 것</h2><div class="hm-grid" id="adTodo"></div>
     <h2 class="hm-h2">바로 가기</h2><div class="hm-grid" id="adQuick"></div>
   </section>`);
 
   // 지도 화면 위 「편집 모드」 단추 하나로 관리자 편집 단추를 모읍니다.
-  el('add')?.insertAdjacentHTML('beforebegin', '<button data-admin-only id="editModeToggle" aria-pressed="false" title="관리자 편집 단추 보이기">✎ 편집 모드</button>');
+  el('add')?.insertAdjacentHTML('beforebegin', '<button data-admin-only id="editModeToggle" aria-pressed="false" title="관리자 편집 단추 보이기">편집 모드</button>');
   function setEdit(on) {
     on = !!on && isAdmin();
     body.classList.toggle('edit-mode', on);
@@ -123,15 +128,20 @@
   // ---------------------------------------------------------------- 화면 전환 (#home · #map · #admin)
   const VIEWS = { home: 'homeNav', map: 'sceneNav', admin: 'adminNav' };
   function apply(v) {
+    if (window.CampusUI.has(v)) { window.CampusUI.go(v); if (window.CampusUI.current() === v || VIEWS[v]) return; v = view; }
+    window.CampusUI.leave();
     if (!VIEWS[v]) v = 'home';
     if (v === 'admin' && !isAdmin()) v = 'home';
     view = v;
     Object.keys(VIEWS).forEach(k => body.classList.toggle('view-' + k, k === v));
-    document.querySelectorAll('.sidebar .nav').forEach(b => b.classList.toggle('active', b.id === VIEWS[v]));
+    mark();
     if (v === 'map') redraw();
     if (v === 'home') { renderHome(); refreshData(); }
     if (v === 'admin') { renderAdmin(); refreshData(); }
   }
+  const mark = () => document.querySelectorAll('.sidebar .nav').forEach(b => b.classList.toggle('active', b.id === VIEWS[view]));
+  // 기능 화면(시간표·기한 알림 등)이 열려 있으면 그대로 두고, 아니면 지금 화면을 다시 그립니다.
+  const refreshView = () => { if (window.CampusUI.current()) window.CampusUI.tidy(); else apply(view); };
   function show(v) {
     if (('#' + v) !== location.hash) window.history.pushState(null, '', '#' + v);
     apply(v);
@@ -141,7 +151,7 @@
   // 다른 화면이 지도·목록으로 스크롤하면(자리 찾기·위치 보기 등) 먼저 지도 화면으로 바꿉니다.
   ['.viewer', '.list-section'].forEach(sel => {
     const node = document.querySelector(sel); if (!node) return;
-    node.scrollIntoView = function (...a) { if (view !== 'map') show('map'); return Element.prototype.scrollIntoView.apply(this, a); };
+    node.scrollIntoView = function (...a) { if (view !== 'map' || window.CampusUI.current()) show('map'); return Element.prototype.scrollIntoView.apply(this, a); };
   });
   homeNav.onclick = () => show('home');
   el('sceneNav').onclick = () => { show('map'); window.scrollTo({ top: 0, behavior: 'smooth' }); };
@@ -156,6 +166,7 @@
     const f = features;
     body.classList.toggle('no-staff', f.staff === 'off');
     body.classList.toggle('no-timetable', f.timetable === 'off');
+    body.classList.toggle('no-reminders', f.reminders === 'off');
     body.classList.toggle('no-printers', f.printers === 'off');
     body.classList.toggle('no-assets', f.assets === 'off');
     body.classList.toggle('no-seats', f.seats === 'off');
@@ -176,7 +187,7 @@
   const on = k => features[k] !== 'off' && !(k === 'cctv' && features.cctv === 'admin' && !isAdmin());
   async function loadFeatures() {
     try { features = (await window.CampusAPI.request('/api/features')).features; } catch { /* 기본값(모두 사용)으로 둡니다 */ }
-    applyFeatures(); apply(view);
+    applyFeatures(); refreshView();
   }
 
   // ---------------------------------------------------------------- data
@@ -201,22 +212,23 @@
   function tiles() {
     const s = staffData, unplaced = camList().filter(c => !camPlaced(c)).length;
     return [
-      { f: null, i: '▧', t: '학교 지도', d: '건물·층별 공간과 기기 위치를 봅니다.', go: () => el('sceneNav').click() },
-      { f: 'staff', i: '☰', t: '학교 생활 안내', d: s ? `교직원 ${s.staff.filter(x => x.active !== false).length}명 · 업무 가이드 ${s.guides.length}개 · 첫 주 체크리스트` : '교직원 연락처·업무분장·업무 가이드', go: () => el('staffNav')?.click() },
-      { f: 'timetable', i: '▦', t: '시간표', d: window.CampusSwaps?.count?.() ? `답하거나 승인할 교체 요청 ${window.CampusSwaps.count()}건이 있습니다.` : window.CampusAlerts?.count?.() ? `확인할 학사일정 알림 ${window.CampusAlerts.count()}건이 있습니다.` : '내 시간표와 학급·교사·교실 시간표, 날짜별 교체를 봅니다.',
+      { f: 'reminders', i: 'remindersNav', t: '기한 알림', d: '마감을 정하고 받을 선생님을 고르면 다가올 때 알려 줍니다.', go: () => el('remindersNav')?.click() },
+      { f: 'staff', i: 'staffNav', t: '학교 생활 안내', d: s ? `교직원 ${s.staff.filter(x => x.active !== false).length}명 · 업무 가이드 ${s.guides.length}개 · 첫 주 체크리스트` : '교직원 연락처·업무분장·업무 가이드', go: () => el('staffNav')?.click() },
+      { f: 'timetable', i: 'timetableNav', t: '시간표', d: window.CampusSwaps?.count?.() ? `답하거나 승인할 교체 요청 ${window.CampusSwaps.count()}건이 있습니다.` : window.CampusAlerts?.count?.() ? `확인할 학사일정 알림 ${window.CampusAlerts.count()}건이 있습니다.` : '내 시간표와 학급·교사·교실 시간표, 날짜별 교체를 봅니다.',
         go: () => window.CampusTimetable?.open(window.CampusSwaps?.count?.() ? 'swap' : undefined) },
-      { f: 'seats', i: '◎', t: '선생님 자리 찾기', d: '이름으로 자리를 찾아 지도에 표시합니다.', go: () => { show('map'); later(() => el('seatSearch')?.focus()); } },
-      { f: 'printers', i: '⎙', t: '프린터', d: printers.length ? `${printers.length}대 등록 · 위치와 드라이버 확인` : '프린터 위치와 드라이버를 모읍니다.', go: () => el('printerNav')?.click() },
-      { f: 'assets', i: '▣', t: '정보화기기·보관', d: assets.length ? `${assets.length}대 등록` : '노트북·태블릿 등 기기를 관리합니다.', go: () => el('assetNav')?.click() },
-      { f: 'cctv', i: '◉', t: 'CCTV 설치 목록', d: `${camList().length}대${unplaced ? ` · 위치 미지정 ${unplaced}대` : ''}`, go: () => el('cameraNav').click() },
-      { f: null, i: '▤', t: '원본 학교 구조도', d: '학교 도면 원본을 봅니다.', go: () => el('planNav').click() },
+      { f: null, i: 'sceneNav', t: '학교 지도', d: '건물·층별 공간과 기기 위치를 봅니다.', go: () => el('sceneNav').click() },
+      { f: 'seats', i: 'sceneNav', t: '선생님 자리 찾기', d: '이름으로 자리를 찾아 지도에 표시합니다.', go: () => { show('map'); later(() => el('seatSearch')?.focus()); } },
+      { f: 'printers', i: 'printerNav', t: '프린터', d: printers.length ? `${printers.length}대 등록 · 위치와 드라이버 확인` : '프린터 위치와 드라이버를 모읍니다.', go: () => el('printerNav')?.click() },
+      { f: 'assets', i: 'assetNav', t: '정보화기기·보관', d: assets.length ? `${assets.length}대 등록` : '노트북·태블릿 등 기기를 관리합니다.', go: () => el('assetNav')?.click() },
+      { f: 'cctv', i: 'cameraNav', t: 'CCTV 설치 목록', d: `${camList().length}대${unplaced ? ` · 위치 미지정 ${unplaced}대` : ''}`, go: () => el('cameraNav').click() },
+      { f: null, i: 'planNav', t: '원본 학교 구조도', d: '학교 도면 원본을 봅니다.', go: () => el('planNav').click() },
     ].filter(x => !x.f || on(x.f));
   }
   function renderHome() {
     el('hmSchool').textContent = (el('sceneSchoolName')?.textContent || '학교').trim() + ' 현황판';
     el('hmDate').textContent = new Date().toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
     const list = tiles();
-    el('hmTiles').innerHTML = list.map((x, k) => `<button class="hm-tile" data-tile="${k}"><i>${x.i}</i><b>${h(x.t)}</b><span>${h(x.d)}</span></button>`).join('');
+    el('hmTiles').innerHTML = list.map((x, k) => `<button class="hm-tile" data-tile="${k}"><i>${window.CampusUI.icon(x.i)}</i><span><b>${h(x.t)}</b><span>${h(x.d)}</span></span></button>`).join('');
     el('hmTiles').onclick = e => { const b = e.target.closest('[data-tile]'); if (b) list[+b.dataset.tile].go(); };
     // 일정: 학교 생활 안내의 학사 일정. 2주 안 일정을 먼저, 없으면 가장 가까운 다음 일정을 보여 줍니다.
     const today = ymd(new Date()), limit = ymd(new Date(Date.now() + 14 * 864e5));
@@ -226,9 +238,38 @@
     el('hmEvents').innerHTML = ev.map(e => `<li><span>${h(md(e.start))}${e.end && e.end !== e.start ? ' ~ ' + h(md(e.end)) : ''}</span>
       <span class="hm-cat">${h(e.category || '일정')}</span><span>${h(e.title)}</span></li>`).join('')
       || `<li class="hm-empty">등록된 앞으로의 일정이 없습니다.${isAdmin() ? ' 일정은 「학교 생활 안내」의 학사 일정에서 넣을 수 있습니다.' : ''}</li>`;
+    renderToday();
     const n = todos().length;
     el('hmTodo').hidden = !isAdmin() || !n; el('hmTodoCount').textContent = n;
   }
+
+  // 오늘 내 수업: 시간표에서 받아 5분마다 새로 봅니다.
+  let todayAt = 0;
+  function renderToday(force) {
+    const box = el('hmToday');
+    if (!on('timetable') || !window.CampusTimetable) return;
+    if (force || Date.now() - todayAt > 300000) {
+      todayAt = Date.now();
+      window.CampusTimetable.today(force).then(t => { today = t; paintToday(); }).catch(() => { today = { state: 'error' }; todayAt = 0; paintToday(); });
+    }
+    if (!box.innerHTML) paintToday();
+  }
+  function paintToday() {
+    const t = today, note = text => `<p class="hm-empty">${text}</p>`;
+    const inside = !t ? note('불러오는 중…')
+      : t.state === 'none' ? note('아직 확정된 시간표가 없습니다.')
+      : t.state === 'signin' || t.state === 'hidden' ? note('교직원 로그인을 하면 오늘 수업이 보입니다.') + '<button type="button" data-hm-login>교직원 로그인</button>'
+      : t.state === 'nolessons' ? note('확정된 시간표에 선생님 수업이 없습니다.')
+      : t.state === 'error' ? note('시간표를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.')
+      : !t.schoolDay ? note('오늘은 수업이 없는 요일입니다.')
+      : (t.rows.map(r => `<li><span class="ui-pill">${r.p}교시</span><span><b>${h(r.classes || '전체')}</b> ${h(r.subjects)}${r.swapped ? ' <span class="ui-pill warn">교체</span>' : ''}</span><small>${h([r.time, r.room].filter(Boolean).join(' · '))}</small></li>`)
+        .concat(t.gone.map(g => `<li class="gone"><span class="ui-pill">${g.p}교시</span><span>${h(g.c)} ${h(g.s)}</span><small>${h(g.to)} 선생님이 대신</small></li>`)).join('') || note('오늘은 수업이 없습니다.'));
+    el('hmToday').innerHTML = `<h2>오늘 내 수업${t?.state === 'ok' ? `<small>${h(t.name)} 선생님${t.live ? '' : ' (이 PC에서 마지막으로 로그인)'}</small>` : ''}</h2>${inside.startsWith('<li') ? `<ul class="hm-lessons">${inside}</ul>` : inside}`;
+  }
+  window.addEventListener('campus-staff-session', () => renderToday(true));
+  window.addEventListener('campus-staff-logout', () => renderToday(true));
+
+  document.addEventListener('click', e => { if (e.target.closest('[data-hm-login]')) el('staffLoginButton')?.click(); });
 
   // ---------------------------------------------------------------- 통합 검색
   function searchIndex() {
@@ -243,7 +284,7 @@
       go: () => (placed(a) && window.CampusDeviceMap ? window.CampusDeviceMap.locate(a) : el('assetNav')?.click()) }));
     if (on('cctv')) camList().forEach(c => out.push({ k: 'CCTV', t: `${c.number ?? ''}번 ${c.name || ''}`, d: [c.monitor, c.status].filter(Boolean).join(' · '), q: [c.number, c.name, c.monitor, c.note].join(' '), go: () => findCamera(c) }));
     if (on('timetable')) (window.CampusTimetable?.searchItems?.() || []).forEach(x => out.push(x));
-    [['학교 지도', 'sceneNav'], ['학교 생활 안내', 'staffNav', 'staff'], ['시간표', 'timetableNav', 'timetable'], ['프린터', 'printerNav', 'printers'], ['정보화기기·보관', 'assetNav', 'assets'],
+    [['기한 알림', 'remindersNav', 'reminders'], ['학교 지도', 'sceneNav'], ['학교 생활 안내', 'staffNav', 'staff'], ['시간표', 'timetableNav', 'timetable'], ['시수 점검', 'hoursNav', 'timetable'], ['프린터', 'printerNav', 'printers'], ['정보화기기·보관', 'assetNav', 'assets'],
       ['CCTV 설치 목록', 'cameraNav', 'cctv'], ['원본 학교 구조도', 'planNav'], ['자료 기준 및 확인사항', 'sourceNav']]
       .filter(([, id, f]) => el(id) && (!f || on(f))).forEach(([t, id]) => out.push({ k: '메뉴', t, d: '', q: t, go: () => el(id).click() }));
     if (isAdmin()) [['학교 설정', () => openSettings()], ['관리 화면', () => show('admin')]].forEach(([t, go]) => out.push({ k: '메뉴', t, d: '', q: t + ' 설정 관리', go }));
@@ -325,25 +366,28 @@
   function renderAdmin() {
     if (!isAdmin()) return;
     const list = todos();
-    el('adTodo').innerHTML = list.map((x, k) => `<button class="hm-tile warn" data-todo="${k}"><b>${h(x.t)}</b><span>${h(x.d)}</span><br><em>고치기 →</em></button>`).join('')
+    el('adTodo').innerHTML = list.map((x, k) => `<button class="hm-tile warn" data-todo="${k}"><b>${h(x.t)}</b><span>${h(x.d)}</span><br><em>고치기</em></button>`).join('')
       || '<p class="hm-empty">지금 확인할 것이 없습니다.</p>';
     el('adTodo').onclick = e => { const b = e.target.closest('[data-todo]'); if (b) list[+b.dataset.todo].go(); };
     const quick = [
-      { f: 'cctv', i: '＋', t: 'CCTV 등록', d: '지도에서 새 CCTV를 놓습니다.', go: () => editOn('add') },
-      { i: '▧', t: '건물 구조 편집', d: '건물·연결통로의 위치와 크기', go: () => editOn('editLayout') },
-      { i: '▦', t: '실내 편집', d: '층별 교실·공간 배치', go: () => editOn('editInterior') },
-      { i: '⛶', t: '부지·외부 시설', d: '운동장·주차장 등 바깥 시설', go: () => editOn('editSite') },
-      { i: '▤', t: '도면 올리기·AI 초안', d: '원본 구조도 파일과 AI 구조도 초안', go: () => el('planNav').click() },
-      { f: 'timetable', i: '▦', t: '시간표 가져오기', d: 'NEIS 엑셀 올리기, 겹침 확인, 확정', go: () => window.CampusTimetable?.open('manage') },
-      { f: 'staff', i: '☰', t: '학교 생활 안내 자료', d: '교직원·업무분장·가이드·학사 일정 편집', go: () => window.CampusStaff?.open('admin') },
-      { i: '⚙', t: '학교 설정', d: '사용할 기능, 학교 이름·교표, 비밀번호, 백업', go: () => openSettings() },
+      { f: 'cctv', t: 'CCTV 등록', d: '지도에서 새 CCTV를 놓습니다.', go: () => editOn('add') },
+      { t: '건물 구조 편집', d: '건물·연결통로의 위치와 크기', go: () => editOn('editLayout') },
+      { t: '실내 편집', d: '층별 교실·공간 배치', go: () => editOn('editInterior') },
+      { t: '부지·외부 시설', d: '운동장·주차장 등 바깥 시설', go: () => editOn('editSite') },
+      { t: '도면 올리기·AI 초안', d: '원본 구조도 파일과 AI 구조도 초안', go: () => el('planNav').click() },
+      { f: 'timetable', t: '시간표 자동 만들기', d: '시수표로 겹치지 않는 시간표 초안 만들기', go: () => el('makerNav')?.click() },
+      { f: 'timetable', t: '학기말 시수 점검', d: '학급·과목별 시수와 수업일수 확인', go: () => el('hoursNav')?.click() },
+      { f: 'timetable', t: '시간표 가져오기', d: 'NEIS 엑셀 올리기, 겹침 확인, 확정', go: () => window.CampusTimetable?.open('manage') },
+      { f: 'staff', t: '학교 생활 안내 자료', d: '교직원·업무분장·가이드·학사 일정 편집', go: () => window.CampusStaff?.open('admin') },
+      { t: '학교 설정', d: '사용할 기능, 학교 이름·교표, 비밀번호, 백업', go: () => openSettings() },
     ].filter(x => !x.f || features[x.f] !== 'off');
-    el('adQuick').innerHTML = quick.map((x, k) => `<button class="hm-tile" data-quick="${k}"><i>${x.i}</i><b>${h(x.t)}</b><span>${h(x.d)}</span></button>`).join('');
+    el('adQuick').innerHTML = quick.map((x, k) => `<button class="hm-tile" data-quick="${k}"><b>${h(x.t)}</b><span>${h(x.d)}</span></button>`).join('');
     el('adQuick').onclick = e => { const b = e.target.closest('[data-quick]'); if (b) quick[+b.dataset.quick].go(); };
   }
 
   // ---------------------------------------------------------------- 학교 설정 (흩어진 설정을 한 곳으로 옮깁니다)
   const FEAT = [
+    ['reminders', '기한 알림', '선생님이 마감을 정하고, 고른 선생님들에게 다가올 때 알립니다. 선생님 PC용 트레이 프로그램도 함께 씁니다.'],
     ['seats', '선생님 자리', '지도에 선생님 자리를 표시하고 이름으로 찾습니다.'],
     ['staff', '학교 생활 안내', '교직원 연락처, 업무분장, 업무 가이드, 학사 일정, 교직원 로그인'],
     ['timetable', '시간표', '학급·교사·교실 시간표, NEIS 엑셀 가져오기·내보내기'],
@@ -391,7 +435,7 @@
       n = next;
     }
     backup.querySelectorAll('p').forEach(p => { if (p.textContent.includes('왼쪽의')) p.textContent = '기존 화면에서 내려받은 JSON은 위의 「백업 데이터 불러오기」로 서버에 저장할 수 있습니다.'; });
-    tools.insertAdjacentHTML('beforeend', '<p><button type="button" id="adminToSettings">⚙ 학교 설정 열기</button> 사용할 기능, 학교 이름·교표, 조회 비밀번호, 백업은 학교 설정에 모았습니다.</p>');
+    tools.insertAdjacentHTML('beforeend', '<p><button type="button" id="adminToSettings">학교 설정 열기</button> 사용할 기능, 학교 이름·교표, 조회 비밀번호, 백업은 학교 설정에 모았습니다.</p>');
     el('adminToSettings').onclick = () => { el('adminDialog').close(); openSettings(); };
   }
   // 옮긴 칸의 안내·오류는 원래 창에 쓰이므로, 설정 창 아래에도 같이 보여 줍니다.
@@ -427,7 +471,7 @@
     el('featMsg').textContent = '저장하는 중…';
     try {
       const r = await window.CampusAPI.request('/api/features', { method: 'POST', headers: { 'X-CSRF-Token': authState.csrfToken }, body: JSON.stringify({ features: next }) });
-      features = r.features; applyFeatures(); apply(view);
+      features = r.features; applyFeatures(); refreshView();
       el('featMsg').textContent = '저장했습니다. 다른 선생님 화면에는 새로 열 때 반영됩니다.';
     } catch (e) { el('featMsg').textContent = e.message; }
   };
@@ -438,11 +482,11 @@
     const now = isAdmin(); if (now === wasAdmin) return; wasAdmin = now;
     if (!now) { setEdit(false); if (el('settingsDialog').open) el('settingsDialog').close(); }
     if (view === 'admin' && !now) window.history.replaceState(null, '', '#home');
-    applyFeatures(); apply(view === 'admin' && !now ? 'home' : view);
+    applyFeatures(); if (view === 'admin' && !now) view = 'home'; refreshView();
   }).observe(body, { attributes: true, attributeFilter: ['class'] });
-  setInterval(() => { if (view !== 'map' && !document.hidden) { if (view === 'home') renderHome(); else renderAdmin(); } }, 5000);
+  setInterval(() => { if (view !== 'map' && !document.hidden && !window.CampusUI.current()) { if (view === 'home') renderHome(); else renderAdmin(); } }, 5000);
 
-  window.CampusHome = { show, openSettings, features: () => ({ ...features }) };
+  window.CampusHome = { show, mark, view: () => view, openSettings, features: () => ({ ...features }) };
   apply(location.hash.slice(1) || 'home');
   loadFeatures(); refreshData();
 })();

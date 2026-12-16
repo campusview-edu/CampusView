@@ -16,6 +16,7 @@ CHOICES = {
     'assets': ('on', 'off'),         # 정보화기기·보관
     'cctv': ('all', 'admin', 'off'), # CCTV: 모두에게 / 관리자 화면에서만 / 사용 안 함
     'timetable': ('on', 'off'),      # 시간표
+    'reminders': ('on', 'off'),      # 기한 알림
 }
 
 
