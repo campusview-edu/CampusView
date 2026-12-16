@@ -77,7 +77,7 @@
   function pcBox() {
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
     return `<section class="ui-section"><h2>1. 프로그램 내려받기</h2>
-        <p>작업 표시줄 오른쪽 아래에서 조용히 돌다가, 기한이 다가오면 화면 오른쪽 아래에 알려 줍니다. CampusView를 열어 두지 않아도 됩니다.</p>
+        <p>기한이 다가오면 화면 오른쪽 아래에 알려 줍니다. CampusView를 열어 두지 않아도 됩니다.</p>
         <div class="ui-bar"><a class="ui-button" href="/CampusTray.exe" download>CampusTray.exe 내려받기</a></div>
         <p class="ui-note">처음 실행할 때 「Windows의 PC 보호」가 뜨면 [추가 정보] › [실행]을 누르세요. 학교에서 만든 서명 없는 프로그램이라 나오는 안내입니다.</p></section>
       <section class="ui-section"><h2>2. 연결 번호 넣기</h2>
