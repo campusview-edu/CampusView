@@ -50,6 +50,17 @@ _alerts_spec = importlib.util.spec_from_file_location('campus_alerts', ROOT / 's
 alerts = importlib.util.module_from_spec(_alerts_spec)
 _alerts_spec.loader.exec_module(alerts)
 alerts.bind(timetable, staff)
+def _module(name):
+    spec = importlib.util.spec_from_file_location('campus_' + name, ROOT / f'server/{name}.py')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+reminders = _module('reminders')
+reminders.bind(staff)
+hours = _module('hours')
+hours.bind(timetable, staff, swaps)
+maker = _module('maker')
+maker.bind(timetable, staff)
 SCHEMA = 'geoje-jungang-v2'
 MAX_BODY = 48 * 1024 * 1024
 SESSION_SECONDS = 8 * 3600
@@ -228,6 +239,8 @@ class Store:
             timetable.initialize(db, ROOT / 'server/timetable-seed.json')
             swaps.initialize(db)
             alerts.initialize(db)
+            reminders.initialize(db)
+            maker.initialize(db)
             seed = json.loads((ROOT / 'server/seed.json').read_text())
             if not validate_state(seed):
                 raise RuntimeError('Invalid bundled seed')
@@ -385,6 +398,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path.startswith('/api/'):
             with self.store.connect() as db:
+                if path.startswith('/api/agent/'):
+                    return reminders.agent_get(self, db, path)      # the tray program: its own token, not a cookie
                 if path not in OPEN_PATHS and not self.can_view(db):
                     return self.fail(401, '조회 비밀번호를 입력해야 볼 수 있습니다.')
                 if path.startswith('/api/plans'):
@@ -401,6 +416,12 @@ class Handler(BaseHTTPRequestHandler):
                     return swaps.get(self, db, path)
                 if path.startswith('/api/alerts/'):
                     return alerts.get(self, db, path)
+                if path.startswith('/api/reminders/'):
+                    return reminders.get(self, db, path)
+                if path.startswith('/api/hours/'):
+                    return hours.get(self, db, path)
+                if path.startswith('/api/maker/'):
+                    return maker.get(self, db, path)
                 if path == '/api/update':
                     if not self.require_admin(db):
                         return
@@ -424,8 +445,8 @@ class Handler(BaseHTTPRequestHandler):
                     row = db.execute('SELECT * FROM history WHERE revision=?', (int(path.rsplit('/', 1)[1]),)).fetchone()
                     return self.reply(200, json.loads(row['payload'])) if row else self.fail(404, '백업이 없습니다.')
             return self.fail(404, '요청한 기능이 없습니다.')
-        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
-        if path not in allowed:
+        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/reminders.js': 'reminders.js', '/hours.js': 'hours.js', '/maker.js': 'maker.js', '/ui.js': 'ui.js', '/ui.css': 'ui.css', '/CampusTray.exe': 'CampusTray.exe', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
+        if path not in allowed or (path == '/CampusTray.exe' and not (ROOT / 'dist/CampusTray.exe').exists()):
             return self.fail(404, '파일이 없습니다.')
         if path in ('/', '/index.html') or path in LOCKED_FILES:
             with self.store.connect() as db:
@@ -510,6 +531,14 @@ class Handler(BaseHTTPRequestHandler):
             # 학사일정 알림 (staff, timetable officers) and the NEIS import (administrator). Authorised in alerts.py.
             with self.store.connect() as db:
                 return alerts.mutate(self, db, path, data)
+        for prefix, module in (('/api/reminders/', reminders), ('/api/hours/', hours), ('/api/maker/', maker)):
+            if path.startswith(prefix) and self.command == 'POST':
+                # Deadlines (teachers), 시수 점검 and 시간표 만들기 (timetable officers) authorise themselves.
+                with self.store.connect() as db:
+                    return module.mutate(self, db, path, data)
+        if path.startswith('/api/agent/') and self.command == 'POST':
+            with self.store.connect() as db:
+                return reminders.agent_post(self, db, path, data)
         if path.startswith('/api/staff/') and self.command == 'POST':
             # Staff sign-in, onboarding progress and the staff/admin edits authorise themselves in staff.py.
             with self.store.connect() as db:

@@ -11,7 +11,7 @@ class Features(Base):
     def test_defaults_keep_todays_behaviour(self):
         status, out = self.client().get('/api/features')
         self.assertEqual(status, 200, out)
-        self.assertEqual(out['features'], {'seats': 'on', 'staff': 'on', 'printers': 'on', 'assets': 'on', 'cctv': 'all', 'timetable': 'on'})
+        self.assertEqual(out['features'], {'seats': 'on', 'staff': 'on', 'printers': 'on', 'assets': 'on', 'cctv': 'all', 'timetable': 'on', 'reminders': 'on'})
         self.assertEqual(out['choices']['cctv'], ['all', 'admin', 'off'])
 
     def test_only_admin_can_change(self):
@@ -26,7 +26,7 @@ class Features(Base):
         status, out = a.post('/api/features', {'features': {'printers': 'off'}})
         self.assertEqual(status, 200, out)
         seen = self.client().get('/api/features')[1]['features']
-        self.assertEqual(seen, {'seats': 'on', 'staff': 'off', 'printers': 'off', 'assets': 'on', 'cctv': 'admin', 'timetable': 'on'})
+        self.assertEqual(seen, {'seats': 'on', 'staff': 'off', 'printers': 'off', 'assets': 'on', 'cctv': 'admin', 'timetable': 'on', 'reminders': 'on'})
         a.post('/api/features', {'features': {'staff': 'on', 'printers': 'on', 'cctv': 'all'}})
 
     def test_bad_values_are_refused(self):
