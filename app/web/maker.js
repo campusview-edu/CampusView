@@ -1,0 +1,161 @@
+'use strict';
+// 시간표 자동 만들기: 시수표 → 조건 → 만들기 → 손으로 다듬기 → 시간표 초안. 배치는 server/maker.py가 합니다.
+// 관리자와 시간표 담당 선생님에게만 메뉴가 보입니다.
+(function () {
+  const { h, el, call, readFile } = window.CampusUI;
+  const DAY = ['월', '화', '수', '목', '금', '토'];
+  const STEPS = [['rows', '1. 시수표'], ['rules', '2. 조건'], ['run', '3. 만들기'], ['result', '4. 다듬기']];
+  let data = null, step = 'rows', plan = null, dirty = false, seconds = 20, view = '', held = null, options = [], timer = 0;
+
+  const ui = window.CampusUI.addScreen('maker', '시간표 만들기', '시수표와 조건을 넣으면 선생님·학급·특별실이 겹치지 않는 시간표를 짭니다.', () => open());
+  const range = n => Array.from({ length: n }, (_, i) => i);
+  const take = out => { data = { ...data, ...out }; if (out.plan) { plan = structuredClone(out.plan); dirty = false; } draw(); if (data.run?.running) watch(); };
+  const post = (action, body) => ui.act(async () => take(await call('/api/maker/' + action, body || {})));
+  const savePlan = async () => { if (dirty) take(await call('/api/maker/save', { plan })); };
+  const touch = () => { dirty = true; ui.body.querySelectorAll('[data-save]').forEach(b => { b.disabled = false; }); };
+
+  function draw() {
+    if (!data) { ui.body.innerHTML = '<section class="ui-section"><p class="ui-empty">불러오는 중입니다.</p></section>'; return; }
+    const top = ui.body.querySelector('.ui-scroll')?.scrollTop || 0;
+    ui.body.innerHTML = `<div class="ui-tabs" role="tablist">${STEPS.map(([k, t]) => `<button type="button" role="tab" aria-selected="${k === step}" data-step="${k}">${t}</button>`).join('')}</div>
+      ${({ rows: rowsStep, rules: rulesStep, run: runStep, result: resultStep })[step]()}`;
+    const box = ui.body.querySelector('.ui-scroll'); if (box) box.scrollTop = top;
+  }
+  const saveBar = next => `<div class="ui-bar end"><button type="button" data-save ${dirty ? '' : 'disabled'}>저장</button><button type="button" class="primary" data-next="${next}">저장하고 다음</button></div>`;
+  const list = (title, items, bad) => items.length ? `<p class="ui-status ${bad ? 'bad' : ''}"><b>${title}</b><br>${items.slice(0, 12).map(h).join('<br>')}${items.length > 12 ? `<br>외 ${items.length - 12}건` : ''}</p>` : '';
+
+  // ---------------------------------------------------------------- 1. 시수표
+  const cell = (i, k, v, extra = '') => `<td><input data-row="${i}" data-k="${k}" value="${h(v)}" ${extra}></td>`;
+  function rowsStep() {
+    const total = plan.rows.reduce((n, r) => n + r.hours, 0);
+    return `<section class="ui-section"><h2>누가 어느 반을 몇 시간 가르치나요 <small>${plan.rows.length}줄, 주 ${total}시간</small></h2>
+      <div class="ui-bar">${data.hasCurrent ? '<button type="button" data-do="current">지금 시간표에서 불러오기</button>' : ''}<a class="ui-button" href="/api/maker/template.xlsx" download>엑셀 양식 내려받기</a>
+        <button type="button" data-do="pick">엑셀 올리기</button><input type="file" id="mkFile" accept=".xlsx" hidden><span class="ui-fill"></span><button type="button" data-do="add">줄 더하기</button></div>
+      <p class="ui-note">학급은 1-1 또는 1-1·1-2처럼 적습니다. 연강은 이어서 하는 시간 수(보통 1)이고, 선택군은 같은 시간에 함께 여는 선택 과목끼리 같은 글자(A~Z)를 적습니다.</p>
+      ${plan.rows.length ? `<div class="ui-scroll"><table class="ui-table mk-rows"><thead><tr><th>학급</th><th>과목</th><th>교사</th><th>주당 시수</th><th>연강</th><th>선택군</th><th></th></tr></thead><tbody>${plan.rows.map((r, i) =>
+        `<tr>${cell(i, 'classes', r.classes.join('·'), 'aria-label="학급"')}${cell(i, 'subject', r.subject, 'maxlength="40" aria-label="과목"')}${cell(i, 'teacher', r.teacher, 'maxlength="20" list="mkTeachers" aria-label="교사"')}${cell(i, 'hours', r.hours, 'type="number" min="1" max="20" aria-label="주당 시수"')}${cell(i, 'run', r.run, 'type="number" min="1" max="4" aria-label="연강"')}${cell(i, 'group', r.group, 'maxlength="1" aria-label="선택군"')}<td><button type="button" class="ui-danger" data-del="${i}" aria-label="${i + 1}번째 줄 지우기">지우기</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="ui-empty">아직 시수표가 없습니다. 위에서 불러오거나 올리거나 직접 적어 주세요.</p>'}
+      <datalist id="mkTeachers">${data.teachers.map(t => `<option value="${h(t.name ?? t)}">`).join('')}</datalist>
+      ${saveBar('rules')}</section>`;
+  }
+  // ---------------------------------------------------------------- 2. 조건
+  function rulesStep() {
+    const r = plan.rules, days = range(data.days), perDay = p => Array.isArray(data.periods) ? Math.max(...data.periods.flat()) : p;
+    const max = perDay(data.periods), who = o => (o.type === 'all' ? '모든 선생님' : o.type === 'dept' ? `${o.who} 부서` : `${o.who} 선생님`);
+    const at = o => `${DAY[o.day]}요일 ${o.period ? o.period + '교시' : '하루 종일'}`;
+    const daySel = `<select name="day" aria-label="요일">${days.map(d => `<option value="${d}">${DAY[d]}요일</option>`).join('')}</select>`;
+    const perSel = all => `<select name="period" aria-label="교시">${all ? '<option value="0">하루 종일</option>' : ''}${range(max).map(p => `<option>${p + 1}</option>`).join('')}</select>`;
+    return `<section class="ui-section"><h2>선생님 하루</h2><div class="ui-fields"><label class="ui-field">하루 수업은 많아도<input type="number" min="1" max="12" data-rule="maxDay" value="${r.maxDay}"></label>
+        <label class="ui-field">이어서 하는 수업은 되도록<input type="number" min="1" max="12" data-rule="maxRun" value="${r.maxRun}"></label>
+        <label class="ui-field">점심은 몇 교시 뒤인가요<input type="number" min="0" max="12" data-rule="lunchAfter" value="${r.lunchAfter}"></label></div>
+        <div class="ui-checks"><label><input type="checkbox" data-rule="useRooms" ${r.useRooms ? 'checked' : ''}>교과교실 규칙을 지켜 같은 특별실을 동시에 쓰지 않게 하기</label></div></section>
+      <section class="ui-section"><h2>수업을 비우는 시간</h2><p>교과협의회, 부장회의, 시간강사 출근하지 않는 날처럼 수업을 넣지 않을 시간입니다.</p>
+        ${r.off.length ? `<ul class="ui-rows">${r.off.map((o, i) => `<li class="ui-row wide"><div><b>${h(who(o))}</b><small>${at(o)}</small></div><div class="ui-row-actions"><button type="button" class="ui-danger" data-off="${i}">지우기</button></div></li>`).join('')}</ul>` : ''}
+        <form class="ui-bar" id="mkOff"><select name="who" aria-label="누구"><option value="all:">모든 선생님</option>${data.depts.length ? `<optgroup label="부서">${data.depts.map(d => `<option value="dept:${h(d)}">${h(d)}</option>`).join('')}</optgroup>` : ''}<optgroup label="선생님">${[...new Set(plan.rows.map(x => x.teacher))].sort().map(t => `<option value="teacher:${h(t)}">${h(t)}</option>`).join('')}</optgroup></select>${daySel}${perSel(true)}<button>더하기</button></form></section>
+      <section class="ui-section"><h2>미리 정해 둔 시간 <small>창체·동아리</small></h2><p>이 시간에는 해당 학급 수업을 넣지 않습니다.</p>
+        ${plan.fixed.length ? `<ul class="ui-rows">${plan.fixed.map((f, i) => `<li class="ui-row wide"><div><b>${h(f.subject)}</b><small>${f.cls ? h(f.cls) : f.grade ? f.grade + '학년' : '전교'} · ${DAY[f.day]}요일 ${f.period}교시</small></div><div class="ui-row-actions"><button type="button" class="ui-danger" data-fixed="${i}">지우기</button></div></li>`).join('')}</ul>` : ''}
+        <form class="ui-bar" id="mkFixed"><input name="subject" required maxlength="40" placeholder="예: 자율활동" aria-label="이름"><select name="kind" aria-label="종류"><option>창체</option><option>동아리</option></select>
+          <select name="target" aria-label="대상"><option value="g0">전교</option>${[...new Set(data.classes.map(c => c.split('-')[0]))].map(g => `<option value="g${g}">${g}학년</option>`).join('')}${data.classes.map(c => `<option>${h(c)}</option>`).join('')}</select>${daySel}${perSel(false)}<button>더하기</button></form></section>${saveBar('run')}`;
+  }
+  // ---------------------------------------------------------------- 3. 만들기
+  function runStep() {
+    const r = data.run || {};
+    return `<section class="ui-section"><h2>시간표 만들기</h2>${list('먼저 고쳐 주세요', data.errors, true)}${list('알아 두세요', data.warnings)}
+      ${r.error ? `<p class="ui-status bad">${h(r.error)}</p>` : ''}
+      ${r.running ? `<p>${h(r.phase || '만드는 중')} (${r.placed}/${r.total}시간 배치${r.left ? `, ${Math.ceil(r.left)}초 남음` : ''})</p><progress class="mk-bar" max="${r.total || 1}" value="${r.placed || 0}"></progress><div class="ui-bar"><button type="button" data-do="stop">지금까지 만든 것으로 멈추기</button></div>`
+        : `<p>오래 돌릴수록 이어지는 수업과 빈 시간이 줄어듭니다. ${data.result ? '고정해 둔 수업은 그 자리에 두고 나머지를 다시 짭니다.' : ''}</p><div class="ui-bar"><select id="mkSec" aria-label="만드는 시간">${[10, 20, 60, 180].map(s => `<option value="${s}" ${s === seconds ? 'selected' : ''}>${s < 60 ? s + '초' : s / 60 + '분'}</option>`).join('')}</select>
+          <button type="button" class="primary" data-do="start" ${data.errors.length || !plan.rows.length ? 'disabled' : ''}>${data.result ? '다시 만들기' : '만들기'}</button></div>`}</section>
+      ${data.load.length ? `<section class="ui-section"><h2>선생님별 주당 시수</h2><div class="ui-scroll"><table class="ui-table"><thead><tr><th>교사</th><th class="num">주당 시수</th></tr></thead><tbody>${data.load.map(x => `<tr><td>${h(x.name)}</td><td class="num">${x.hours}</td></tr>`).join('')}</tbody></table></div></section>` : ''}`;
+  }
+  // ---------------------------------------------------------------- 4. 다듬기
+  function resultStep() {
+    const r = data.result;
+    if (!r) return '<section class="ui-section"><p class="ui-empty">아직 만든 시간표가 없습니다.</p><button type="button" class="primary" data-step="run">만들러 가기</button></section>';
+    const teachers = [...new Set(r.items.concat(r.missing).flatMap(x => x.lessons.map(l => l.teacher)))].sort();
+    const classes = data.classes.filter(c => r.items.some(x => x.classes.includes(c)));
+    if (!view) view = 'c:' + (classes[0] || '');
+    const id = view.slice(2), byCls = view[0] === 'c';
+    const mine = r.items.filter(x => (byCls ? x.classes.includes(id) : x.lessons.some(l => l.teacher === id)));
+    const max = Math.max(...[data.periods].flat(3)), picked = held !== null && r.items.concat(r.missing).find(x => x.id === held);
+    const box = (d, p) => {
+      const here = mine.filter(x => x.day === d && p >= x.period && p < x.period + x.size), opt = options.find(o => o.day === d && o.period === p);
+      const fix = here.length ? null : plan.fixed.find(f => f.day === d && f.period === p && byCls && (f.cls ? f.cls === id : !f.grade || String(f.grade) === id.split('-')[0]));
+      const text = here.map(x => { const ls = x.lessons.filter(l => (byCls ? l.classes.includes(id) : l.teacher === id)); return `<button type="button" class="mk-lesson ${x.id === held ? 'on' : ''}" data-hold="${x.id}"><b>${h(ls.map(l => l.subject).join('/'))}</b><small>${h(byCls ? ls.map(l => l.teacher).join('/') : ls.flatMap(l => l.classes).join('·'))}${x.pin ? ' · 고정' : ''}</small></button>`; }).join('');
+      return `<td>${text}${fix ? `<span class="ui-note">${h(fix.subject)}</span>` : ''}${opt && opt.kind !== 'no' && !here.some(x => x.id === held) ? `<button type="button" class="mk-move ${opt.kind}" data-move="${d}:${p}" title="${h(opt.text)}">${opt.kind === 'ok' ? '여기로' : '맞바꾸기'}</button>` : ''}</td>`;
+    };
+    return `${r.missing.length ? `<section class="ui-section"><h2>자리를 찾지 못한 수업 ${r.missing.length}개</h2><p>누르면 넣을 수 있는 자리가 아래 표에 나옵니다. 조건을 느슨하게 하고 다시 만들어도 됩니다.</p><div class="ui-bar">${r.missing.map(x => `<button type="button" data-hold="${x.id}">${h(x.label || x.lessons.map(l => l.subject + ' ' + l.teacher).join('/'))} (${h(x.classes.join('·'))})</button>`).join('')}</div></section>` : ''}
+      <section class="ui-section"><h2>만든 시간표 <small>${r.missing.length ? `${r.missing.length}개 못 넣음` : '모두 배치'} · 하루 최대 ${r.busiest}시간 · 선생님 빈 시간 합계 ${r.gaps}시간</small></h2>
+        ${list('이어지는 수업이 긴 선생님', r.longRuns)}
+        <div class="ui-bar"><select id="mkView" aria-label="볼 시간표"><optgroup label="학급">${classes.map(c => `<option value="c:${h(c)}" ${view === 'c:' + c ? 'selected' : ''}>${h(c)}</option>`).join('')}</optgroup><optgroup label="교사">${teachers.map(t => `<option value="t:${h(t)}" ${view === 't:' + t ? 'selected' : ''}>${h(t)}</option>`).join('')}</optgroup></select>
+          <span class="ui-fill"></span><button type="button" class="primary" data-do="draft" ${r.missing.length ? 'title="못 넣은 수업이 빠진 채로 보냅니다"' : ''}>시간표 초안으로 보내기</button></div>
+        ${picked ? `<div class="ui-bar mk-held"><span><b>${h(picked.lessons.map(l => l.subject + ' ' + l.teacher).join(', '))}</b>을(를) 옮길 자리를 고르세요.${options.some(o => o.kind !== 'no') ? '' : ' 지금 옮길 수 있는 자리가 없습니다.'}</span>${picked.day !== undefined ? `<button type="button" data-do="pin">${picked.pin ? '고정 풀기' : '이 자리에 고정'}</button>` : ''}<button type="button" data-do="drop">그만두기</button></div>` : '<p class="ui-note">수업을 누르면 옮길 수 있는 자리가 표시됩니다. 고정하면 다시 만들어도 그 자리에 남습니다.</p>'}
+        <div class="ui-scroll"><table class="ui-table mk-grid"><thead><tr><th></th>${range(data.days).map(d => `<th>${DAY[d]}</th>`).join('')}</tr></thead><tbody>${range(max).map(p => `<tr><th>${p + 1}</th>${range(data.days).map(d => box(d, p + 1)).join('')}</tr>`).join('')}</tbody></table></div></section>`;
+  }
+
+  // ---------------------------------------------------------------- 누르기
+  function watch() {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      try {
+        const { run } = await call('/api/maker/run'); data.run = run;
+        if (run.running) { if (ui.isOpen() && step === 'run') draw(); return watch(); }
+        take(await call('/api/maker/data')); if (!run.error && data.result) { step = 'result'; held = null; options = []; draw(); }
+      } catch { watch(); }
+    }, 1000);
+  }
+  async function act(what) {
+    if (what === 'pick') el('mkFile').click();
+    else if (what === 'current') { if (!plan.rows.length || confirm('지금 적어 둔 시수표를 확정 시간표의 내용으로 바꿀까요?')) post('from-current'); }
+    else if (what === 'add') { const last = plan.rows.at(-1); plan.rows.push({ classes: last ? last.classes : [data.classes[0] || '1-1'], subject: '', teacher: '', hours: 1, run: 1, group: '' }); dirty = true; draw(); const b = ui.body.querySelector('.ui-scroll'); b.scrollTop = b.scrollHeight; b.querySelector('tbody tr:last-child input').focus(); }
+    else if (what === 'start') ui.act(async () => { await savePlan(); const out = await call('/api/maker/start', { seconds }); data.run = out.run || { running: true, placed: 0, total: 0 }; draw(); watch(); });
+    else if (what === 'stop') post('stop');
+    else if (what === 'drop') { held = null; options = []; draw(); }
+    else if (what === 'pin') { const x = data.result.items.find(i => i.id === held); post('pin', { id: held, pin: !x.pin }); }
+    else if (what === 'draft') {
+      if (confirm(`${data.hasDraft ? '지금 있는 시간표 초안을 이것으로 바꿉니다. ' : ''}시간표 [관리] 탭에 초안으로 넣을까요?\n거기서 겹침을 확인하고 확정해야 선생님들에게 보입니다.`)) ui.act(async () => { await call('/api/maker/draft', {}); toast('초안으로 보냈습니다. 확인한 뒤 확정해 주세요.'); await window.CampusTimetable.open('manage'); });
+    }
+  }
+  ui.body.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const d = b.dataset;
+    if (d.step) { step = d.step; draw(); }
+    else if (d.do) act(d.do);
+    else if (d.save !== undefined) ui.act(async () => { await savePlan(); toast('저장했습니다.'); });
+    else if (d.next) ui.act(async () => { await savePlan(); step = d.next; draw(); window.scrollTo(0, 0); });
+    else if (d.del) { plan.rows.splice(+d.del, 1); dirty = true; draw(); }
+    else if (d.off) { plan.rules.off.splice(+d.off, 1); dirty = true; draw(); }
+    else if (d.fixed) { plan.fixed.splice(+d.fixed, 1); dirty = true; draw(); }
+    else if (d.hold) { held = +d.hold; options = []; ui.act(async () => { options = (await call('/api/maker/options', { id: held })).options; draw(); }); }
+    else if (d.move) { const [day, period] = d.move.split(':').map(Number); ui.act(async () => { const out = await call('/api/maker/move', { id: held, day, period }); held = null; options = []; take(out); }); }
+  });
+  ui.body.addEventListener('change', e => {
+    const t = e.target, d = t.dataset;
+    if (t.id === 'mkFile') { const f = t.files[0]; if (f) ui.act(async () => { take(await call('/api/maker/upload', { file: await readFile(f) })); toast(`시수표 ${plan.rows.length}줄을 읽었습니다.`); }); }
+    else if (t.id === 'mkSec') seconds = +t.value;
+    else if (t.id === 'mkView') { view = t.value; draw(); }
+    else if (d.k) { plan.rows[+d.row][d.k] = d.k === 'classes' ? t.value.split(/[·,\s]+/).filter(Boolean) : ['hours', 'run'].includes(d.k) ? +t.value : d.k === 'group' ? t.value.trim().toUpperCase() : t.value.trim(); touch(); }
+    else if (d.rule) { plan.rules[d.rule] = t.type === 'checkbox' ? t.checked : +t.value; touch(); }
+  });
+  ui.body.addEventListener('submit', e => {
+    e.preventDefault(); const f = e.target;
+    if (f.id === 'mkOff') { const [type, who] = f.who.value.split(/:(.*)/s); plan.rules.off.push({ type, who, day: +f.day.value, period: +f.period.value }); }
+    else { const v = f.target.value, g = v[0] === 'g'; plan.fixed.push({ grade: g ? +v.slice(1) : +v.split('-')[0], cls: g ? '' : v, day: +f.day.value, period: +f.period.value, subject: f.subject.value, kind: f.kind.value }); }
+    dirty = true; draw();
+  });
+
+  async function open() {
+    ui.dialog.showModal(); draw();
+    await ui.act(async () => { const out = await call('/api/maker/data'); if (dirty) delete out.plan; take(out); });
+    if (!data) ui.body.innerHTML = '';
+  }
+  window.addEventListener('beforeunload', e => { if (dirty) e.preventDefault(); });
+
+  // 시간표를 관리할 수 있는 사람에게만 메뉴를 보여 줍니다
+  async function permit() {
+    try { await window.CampusTimetable.reload(); } catch { /* 시간표를 못 읽으면 메뉴를 숨깁니다 */ }
+    document.body.classList.toggle('can-maker', !!window.CampusTimetable.data()?.canManage);
+  }
+  let admin = null;
+  new MutationObserver(() => { const now = document.body.classList.contains('is-admin'); if (now !== admin) { admin = now; permit(); } }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  ['campus-staff-session', 'campus-staff-logout'].forEach(n => window.addEventListener(n, () => { if (n.endsWith('logout')) { data = plan = null; dirty = false; } permit(); }));
+  window.CampusMaker = { open };
+})();
