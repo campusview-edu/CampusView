@@ -135,8 +135,49 @@ def _row_order(r):
     return (class_key(r['classes'][0]), r['group'], r['subject'], r['teacher'])
 
 
-def from_current(db):
-    """Who teaches what, read back from the confirmed timetable."""
+def _pieces(at, lunch=0):
+    """How lessons follow one another, longest first: {(0,1),(0,2),(3,5)} -> [2, 1]. Periods on both sides of lunch are apart."""
+    out, last = [], None
+    for day, period in sorted(at):
+        if last == (day, period - 1) and not (lunch and period == lunch + 1):
+            out[-1] += 1
+        else:
+            out.append(1)
+        last = (day, period)
+    return sorted(out, reverse=True)
+
+
+def _parts(at, lunch):
+    """(rows, whether they say exactly how these lessons stand). A row is (시수, 연강) and means 'as many of this length as
+    fit, the rest one by one', so 2+1+1 takes two rows: (2, 2) and (2, 1)."""
+    pieces = _pieces(at, lunch)
+    run, same = pieces[0], pieces == _pieces(at)
+    if run <= 4 and pieces == [run] * (len(at) // run) + [1] * (len(at) % run):
+        return [(len(at), run)], same
+    if run <= 4 and len(pieces) <= 5:                       # more than one a day could not be spread over the week
+        return [(size * pieces.count(size), size) for size in sorted(set(pieces), reverse=True)], same
+    return [(len(at), 1)], False
+
+
+def _group_letters(names):
+    """{(grade, name)} -> {name: letter}. A row takes one letter, a timetable may call its groups 'A1' or '가'."""
+    grades, used, out = {}, {}, {}
+    for grade, name in names:
+        grades.setdefault(name, set()).add(grade)
+    for name in sorted(grades, key=lambda n: (not GROUP.fullmatch(n), n)):
+        taken = set().union(*(used.get(g, set()) for g in grades[name]))
+        first = [name] if GROUP.fullmatch(name) else [name[0].upper()]
+        letter = next((c for c in first + [chr(65 + i) for i in range(26)] if GROUP.fullmatch(c) and c not in taken), None)
+        if letter is None:
+            raise ValueError('한 학년의 선택군이 26개를 넘어 불러올 수 없습니다. 시수표 엑셀을 올려 주세요.')
+        out[name] = letter
+        for g in grades[name]:
+            used.setdefault(g, set()).add(letter)
+    return out
+
+
+def from_current(db, lunch):
+    """Who teaches what, read back from the confirmed timetable: rows, fixed times, and what the officer should look at."""
     row = tt.version(db, status='current')
     if not row:
         raise ValueError('확정된 시간표가 없습니다. 시수표 엑셀을 올리거나 직접 적어 주세요.')
@@ -153,10 +194,33 @@ def from_current(db):
             entry['at'].add(at)
         else:
             plain.setdefault((x['cls'], x['subject'], x['teacher']), set()).add(at)
-    rows = [{'classes': [c], 'subject': s, 'teacher': t, 'hours': len(at), 'run': 1, 'group': ''} for (c, s, t), at in plain.items()]
-    rows += [{'classes': sorted(v['classes'], key=class_key), 'subject': s, 'teacher': t, 'hours': len(v['at']), 'run': 1, 'group': b}
-             for (_, b, s, t), v in blocks.items()]
-    return sorted(rows, key=_row_order), fixed
+    rows, notes, unlike = [], [], []
+    for (c, s, t), at in plain.items():
+        parts, same = _parts(at, lunch)
+        rows += [{'classes': [c], 'subject': s, 'teacher': t, 'hours': hours, 'run': run, 'group': ''} for hours, run in parts]
+        if not same:
+            unlike.append(f'{c} {s} {t}')
+    letters = _group_letters({(g, b) for g, b, _, _ in blocks})
+    together = {}                                           # subjects of a 선택군 with the same hours move as one, so they share one 연강
+    for (g, b, s, t), v in blocks.items():
+        together.setdefault((g, b, len(v['at'])), []).append(_parts(v['at'], lunch))
+    for (g, b, s, t), v in blocks.items():
+        found = together[(g, b, len(v['at']))]
+        alike = all(p == found[0][0] and len(p) == 1 for p, _ in found)
+        rows.append({'classes': sorted(v['classes'], key=class_key), 'subject': s, 'teacher': t, 'hours': len(v['at']),
+                     'run': found[0][0][0][1] if alike else 1, 'group': letters[b]})
+        if not alike or not all(same for _, same in found):
+            unlike.append(f'{g}학년 선택군 {letters[b]} {s} {t}')
+    doubles = sum(1 for r in rows if r['run'] > 1)
+    if doubles:
+        notes.append(f'이어서 하는 수업 {doubles}줄을 찾아 「연강」에 적었습니다. 따로 하는 시간이 더 있으면 줄을 나눴습니다. 우연히 이어진 수업이면 연강을 1로 고쳐 주세요.')
+    if unlike:
+        notes.append('이어지는 모양을 「연강」으로 적을 수 없거나 점심을 사이에 두고 이어진 수업입니다. 연강을 확인해 주세요: '
+                     + ', '.join(sorted(unlike)[:12]) + (f' 외 {len(unlike) - 12}줄' if len(unlike) > 12 else ''))
+    renamed = [f'{b} → {c}' for b, c in sorted(letters.items()) if b != c]
+    if renamed:
+        notes.append('선택군 이름을 한 글자로 바꿨습니다: ' + ', '.join(renamed))
+    return sorted(rows, key=_row_order), fixed, notes
 
 
 def read_rows(blob):
@@ -657,12 +721,14 @@ def mutate(handler, db, path, data):
         return handler.reply(200, {'run': run_state()})
     if RUN['running']:
         return handler.fail(409, '시간표를 만드는 중입니다. 끝나거나 멈춘 뒤에 바꿔 주세요.')
+    notes = []
     try:
         if path == '/api/maker/save':
             _save(db, 'plan', clean_plan(data.get('plan')))
         elif path == '/api/maker/from-current':
-            rows, fixed = from_current(db)
-            _save(db, 'plan', clean_plan({**_load(db, 'plan', default_plan()), 'rows': rows, 'fixed': fixed}))
+            plan = _load(db, 'plan', default_plan())
+            rows, fixed, notes = from_current(db, plan['rules']['lunchAfter'])
+            _save(db, 'plan', clean_plan({**plan, 'rows': rows, 'fixed': fixed}))
         elif path == '/api/maker/upload':
             try:
                 blob = base64.b64decode(str(data.get('file', '')), validate=True)
@@ -678,7 +744,7 @@ def mutate(handler, db, path, data):
         else:
             return handler.fail(404, '요청한 기능이 없습니다.')
         db.commit()
-        return handler.reply(200, _overview(db))
+        return handler.reply(200, {**_overview(db), 'notes': notes})
     except LookupError as e:
         return handler.fail(409, str(e))
     except ValueError as e:
