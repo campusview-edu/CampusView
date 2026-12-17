@@ -43,6 +43,8 @@ def initialize(db):
     db.execute('CREATE INDEX IF NOT EXISTS asset_history_asset ON asset_history(asset_id, seq)')
     db.execute('''CREATE TABLE IF NOT EXISTS seats(
         room TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL)''')
+    db.execute('''CREATE TABLE IF NOT EXISTS furniture(
+        room TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL)''')
 
 
 def _num(v, lo, hi, what):
@@ -185,6 +187,41 @@ def clean_seats(seats):
             seat['staffId'] = staff_id   # link to the staff master (교직원 마스터), shown as a staff card
         out.append(seat)
     return out
+
+
+# 실 내부 구조도의 가구: app/web/props/icons/top/ 의 그림 이름과 같아야 한다. 값은 (이름, 기본 폭 m, 기본 깊이 m).
+FURNITURE = {
+    'desk_student': ('학생 책상', .7, .5), 'chair_student': ('학생 의자', .4, .4), 'desk_teacher': ('교사 책상', 1.4, .7), 'chair_office': ('사무용 의자', .6, .6),
+    'desk_pc': ('컴퓨터 책상', 1.2, .7), 'table_round': ('원형 탁자', 1.6, 1.6), 'sofa': ('소파', 1.8, .8), 'bed_clinic': ('보건실 침대', 1.0, 2.0),
+    'lab_bench': ('실험대', 2.4, 1.0), 'lectern': ('교탁', 1.2, .6), 'blackboard': ('칠판', 3.6, .3), 'locker': ('사물함', 2.4, .5),
+    'cabinet': ('문서 캐비닛', .9, .45), 'bookshelf': ('책꽂이', 1.2, .35), 'printer_mfp': ('복합기', .8, .7), 'printer_small': ('소형 프린터', .45, .4),
+    'server_rack': ('서버 랙', .6, 1.0), 'network_switch': ('네트워크 함', .5, .2), 'wifi_ap': ('무선 AP', .3, .3), 'cctv': ('CCTV', .2, .2),
+    'door_swing': ('문', .9, .9), 'plant': ('화분', .5, .5), 'toilet_stall': ('화장실 칸', 1.0, 1.5), 'sink': ('세면대', .6, .5)}
+FURNITURE_LIMIT = 300
+
+
+def clean_furniture(items):
+    if not isinstance(items, list) or len(items) > FURNITURE_LIMIT:
+        raise ValueError(f'가구는 한 실에 {FURNITURE_LIMIT}개까지 둘 수 있습니다.')
+    out, ids = [], set()
+    for f in items:
+        if not isinstance(f, dict):
+            raise ValueError('가구 정보 형식이 올바르지 않습니다.')
+        fid, kind, rot = f.get('id'), f.get('kind'), f.get('rot', 0)
+        if not isinstance(fid, str) or not re.fullmatch(r'[0-9a-z]{1,24}', fid) or fid in ids:
+            raise ValueError('가구 번호가 올바르지 않습니다.')
+        if kind not in FURNITURE:
+            raise ValueError('가구 종류가 올바르지 않습니다.')
+        if isinstance(rot, bool) or rot not in (0, 90, 180, 270):
+            raise ValueError('가구 방향은 0·90·180·270도만 쓸 수 있습니다.')
+        ids.add(fid)
+        out.append({'id': fid, 'kind': kind, 'x': _num(f.get('x'), 0, 100, '가구 X'), 'y': _num(f.get('y'), 0, 100, '가구 Y'),
+                    'w': _num(f.get('w'), .5, 100, '가구 폭'), 'd': _num(f.get('d'), .5, 100, '가구 깊이'), 'rot': int(rot)})
+    return out
+
+
+def furniture_rooms(db):
+    return {r['room']: json.loads(r['payload']) for r in db.execute('SELECT * FROM furniture')}
 
 
 def _blank(v):
@@ -695,6 +732,8 @@ def get(handler, db, path):
         return handler.reply(200, {'history': asset_history(db, m[1])})
     if path == '/api/devices/seats':
         return handler.reply(200, {'rooms': seat_rooms(db)})
+    if path == '/api/devices/furniture':
+        return handler.reply(200, {'rooms': furniture_rooms(db), 'kinds': {k: {'name': v[0], 'w': v[1], 'd': v[2]} for k, v in FURNITURE.items()}})
     if path == '/api/devices/collect.cmd':
         return send_file(handler, collect_script(), '프린터정보수집.cmd')
     m = re.fullmatch(r'/api/devices/printers/([0-9a-f]{16})/connect\.cmd', path)
@@ -809,6 +848,19 @@ def mutate(handler, db, path, data, session):
                 db.execute('DELETE FROM seats WHERE room=?', (room,))
             db.commit()
             return handler.reply(200, {'rooms': seat_rooms(db)})
+        if path == '/api/devices/furniture':
+            room = data.get('room')
+            if not isinstance(room, str) or not SEAT_ROOM.fullmatch(room):
+                return handler.fail(400, '실 정보가 올바르지 않습니다.')
+            items = clean_furniture(data.get('items'))
+            if items:
+                if db.execute('SELECT COUNT(*) FROM furniture WHERE room<>?', (room,)).fetchone()[0] >= 1000:
+                    return handler.fail(400, '가구 배치는 1000개 실까지 저장할 수 있습니다.')
+                db.execute('INSERT OR REPLACE INTO furniture VALUES(?,?,?,?)', (room, json.dumps(items, ensure_ascii=False), now(), user))
+            else:
+                db.execute('DELETE FROM furniture WHERE room=?', (room,))
+            db.commit()
+            return handler.reply(200, {'rooms': furniture_rooms(db)})
         if path == '/api/devices/printers/delete':
             db.execute('DELETE FROM printers WHERE id=?', (str(data.get('id', '')),))
             db.commit()
