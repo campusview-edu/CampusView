@@ -28,6 +28,14 @@ class UiRules(unittest.TestCase):
             self.assertIn(src, server)
             self.assertIn(f"'{src}'", build)
 
+    def test_map3d_is_wired_into_the_map_page(self):
+        index = (WEB / 'index.html').read_text(encoding='utf-8')
+        app = (WEB / 'app.js').read_text(encoding='utf-8')
+        for needle in ('id="view3d"', 'id="stage3d"', 'id="gl3d"', 'src="map3d.js'):
+            self.assertIn(needle, index)
+        self.assertIn('Map3D.open()', app)
+        self.assertIn('Map3D.close()', app)
+
     def test_both_copies_of_the_manual_match(self):
         self.assertEqual((REPO / 'docs/manual.html').read_text(encoding='utf-8'), (REPO / 'app/launchers/MANUAL-KO.html').read_text(encoding='utf-8'))
 
