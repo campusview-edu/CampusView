@@ -46,6 +46,7 @@ app/
   server/vault.py      보호 항목 암호화(표준 라이브러리, 키는 runtime\campus.key에 따로 보관)
   web/                 화면(HTML·JS·CSS), school-ui.js가 학교별 기본 문구를 적용
   web/devices-printer.js  프린터 메뉴·창(원본 화면 파일과 분리)
+  web/map3d.js            입체 3D 구조도(WebGL2, 구조도 자료를 읽어 그림)
   web/devices-map.js      지도 표시층, 정보화기기·보관, 관리대장 엑셀, 실 배치도·자리 찾기
   web/access.js           조회 비밀번호 설정·새 버전 알림·조회 끝내기
   web/home.js             홈 화면(통합 검색·기능 타일·일정), 관리 화면, 학교 설정 창, 학교별 「사용할 기능」
@@ -95,7 +96,7 @@ docs/                  GitHub Pages 다운로드 안내 페이지·사용설명�
 .\build\build.ps1 -Test
 
 # 학교 자료를 넣은 설치파일(로컬 전용)
-.\build\build.ps1 -School <학교폴더> -Version 1.2.4 -Test
+.\build\build.ps1 -School <학교폴더> -Version 1.2.5 -Test
 ```
 
 - 결과물은 `out\`에 생깁니다.
@@ -108,8 +109,8 @@ docs/                  GitHub Pages 다운로드 안내 페이지·사용설명�
 2. 태그를 올립니다.
 
 ```powershell
-git tag v1.2.4
-git push origin v1.2.4
+git tag v1.2.5
+git push origin v1.2.5
 ```
 
 GitHub Actions가 Windows에서 빌드·시험한 뒤 Releases에 `setup.exe`와 ZIP을 올립니다. 다운로드 안내 페이지는 자동으로 최신 파일을 가리킵니다.

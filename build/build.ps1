@@ -111,7 +111,7 @@ if ($Test) {
         if ($null -eq $brand.logo) { $ok = $false }
         $staffData = Invoke-RestMethod "http://127.0.0.1:$port/api/staff/data" -UseBasicParsing
         if ($null -eq $staffData.onboarding) { $ok = $false }
-        foreach ($asset in 'app.js', 'plans.js', 'devices-printer.js', 'devices-map.js', 'access.js', 'staff.js', 'home.js', 'timetable.js', 'swaps.js', 'alerts.js', 'ui.js', 'ui.css', 'reminders.js', 'hours.js', 'maker.js', 'CampusTray.exe', 'lock.html', 'lock.js', 'site-editor.js', 'sync.js', 'school.js', 'school-ui.js', 'data.js', 'style.css', 'school-logo.png', 'school-plan.png') {
+        foreach ($asset in 'app.js', 'plans.js', 'devices-printer.js', 'devices-map.js', 'access.js', 'staff.js', 'home.js', 'timetable.js', 'swaps.js', 'alerts.js', 'ui.js', 'ui.css', 'reminders.js', 'hours.js', 'maker.js', 'map3d.js', 'CampusTray.exe', 'lock.html', 'lock.js', 'site-editor.js', 'sync.js', 'school.js', 'school-ui.js', 'data.js', 'style.css', 'school-logo.png', 'school-plan.png') {
           $r = Invoke-WebRequest "http://127.0.0.1:$port/$asset" -UseBasicParsing
           if ($r.StatusCode -ne 200) { $ok = $false }
         }
