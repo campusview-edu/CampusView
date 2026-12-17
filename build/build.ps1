@@ -53,6 +53,8 @@ $Stage = Join-Path $OutDir $Name
 if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
 foreach ($d in 'dist', 'server', 'tools', 'python') { New-Item -ItemType Directory -Force (Join-Path $Stage $d) | Out-Null }
 Copy-Item (Join-Path $Repo 'app\web\*') (Join-Path $Stage 'dist')
+New-Item -ItemType Directory -Force (Join-Path $Stage 'dist\props') | Out-Null
+Copy-Item (Join-Path $Repo 'app\web\props\*') (Join-Path $Stage 'dist\props') -Recurse
 foreach ($f in 'school.js', 'data.js', 'school-logo.png', 'school-plan.png') { Copy-Item (Join-Path $SchoolDir $f) (Join-Path $Stage 'dist') }
 # Deadline reminders on a teacher's own PC, downloaded from the server.
 & (Join-Path $PSScriptRoot 'build-tray.ps1') -Out (Join-Path $Stage 'dist\CampusTray.exe')
@@ -111,7 +113,7 @@ if ($Test) {
         if ($null -eq $brand.logo) { $ok = $false }
         $staffData = Invoke-RestMethod "http://127.0.0.1:$port/api/staff/data" -UseBasicParsing
         if ($null -eq $staffData.onboarding) { $ok = $false }
-        foreach ($asset in 'app.js', 'plans.js', 'devices-printer.js', 'devices-map.js', 'access.js', 'staff.js', 'home.js', 'timetable.js', 'swaps.js', 'alerts.js', 'ui.js', 'ui.css', 'reminders.js', 'hours.js', 'maker.js', 'map3d.js', 'CampusTray.exe', 'lock.html', 'lock.js', 'site-editor.js', 'sync.js', 'school.js', 'school-ui.js', 'data.js', 'style.css', 'school-logo.png', 'school-plan.png') {
+        foreach ($asset in 'app.js', 'plans.js', 'devices-printer.js', 'devices-map.js', 'access.js', 'staff.js', 'home.js', 'timetable.js', 'swaps.js', 'alerts.js', 'ui.js', 'ui.css', 'reminders.js', 'hours.js', 'maker.js', 'map3d.js', 'CampusTray.exe', 'lock.html', 'lock.js', 'site-editor.js', 'sync.js', 'props/icons/top/sink.svg', 'school.js', 'school-ui.js', 'data.js', 'style.css', 'school-logo.png', 'school-plan.png') {
           $r = Invoke-WebRequest "http://127.0.0.1:$port/$asset" -UseBasicParsing
           if ($r.StatusCode -ne 200) { $ok = $false }
         }

@@ -3,7 +3,7 @@
 // app.js의 전역 함수(draw, project, elevation, roomsFor …)를 읽기만 하고, draw() 뒤에 표시층을 덧그립니다.
 (function () {
   const KIND_ICON = { '프린터': '🖨', '데스크톱': '🖥', '노트북': '💻', '태블릿·단말기': '📱', '모니터': '▭', '전자칠판·TV': '📺', '프로젝터': '📽', '네트워크 장비': '📶', '충전 보관함': '🔋', '기타': '▪' };
-  let printers = [], assets = [], kinds = [], statuses = [], seatRooms = {}, busy = false, editing = null, focusKey = null, picking = null, down = null;
+  let printers = [], assets = [], kinds = [], statuses = [], seatRooms = {}, furnRooms = {}, furnKinds = {}, busy = false, editing = null, focusKey = null, picking = null, down = null;
   const admin = () => typeof authState !== 'undefined' && !!authState.authenticated;
   const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const el = id => document.getElementById(id);
@@ -32,8 +32,8 @@
   }
   function say(dialog, text, error) { const s = dialog.querySelector('[role=status]'); if (s) { s.textContent = text || ''; s.classList.toggle('dv-error', !!error); } }
   async function load() {
-    const [p, a, s] = await Promise.all([api('/printers'), api('/assets'), api('/seats')]);
-    printers = p.printers; assets = a.assets; kinds = a.kinds; statuses = a.statuses; seatRooms = s.rooms;
+    const [p, a, s, f] = await Promise.all([api('/printers'), api('/assets'), api('/seats'), api('/furniture')]);
+    printers = p.printers; assets = a.assets; kinds = a.kinds; statuses = a.statuses; seatRooms = s.rooms; furnRooms = f.rooms; furnKinds = f.kinds;
     fillSeatNames(); redraw();
   }
   function redraw() { if (typeof draw === 'function') draw(); }
@@ -263,11 +263,17 @@
    <p class="dv-muted" id="rpHelp"></p>
    <div class="dv-bar" data-admin-only>
     <button id="rpAdd">＋ 자리 추가</button>
+    <span>가구</span><select id="rpKind" aria-label="추가할 가구"></select><button id="rpFAdd">＋ 가구 추가</button>
     <span>격자로 추가</span><input id="rpRows" type="number" min="1" max="20" value="2" style="width:60px"> 줄 × <input id="rpCols" type="number" min="1" max="20" value="4" style="width:60px"> 칸 <button id="rpGrid">추가</button>
-    <span style="flex:1"></span><button class="primary" id="rpSave">자리 저장</button>
+    <span style="flex:1"></span><button class="primary" id="rpSave">저장</button>
    </div>
    <p role="status"></p>
    <svg id="rpSvg" aria-label="실 배치도"></svg>
+   <fieldset id="rpFurnForm" hidden data-admin-only><legend>선택한 가구</legend>
+    <label>폭 m<input id="rpFW" type="number" min="0.1" step="0.1" style="width:80px"></label>
+    <label>깊이 m<input id="rpFD" type="number" min="0.1" step="0.1" style="width:80px"></label>
+    <div class="dv-bar"><button id="rpFRot">↻ 90° 돌리기</button><button id="rpFDel">가구 삭제</button></div>
+   </fieldset>
    <fieldset id="rpSeatForm" hidden data-admin-only><legend>선택한 자리</legend>
     <label>선생님 이름<input id="rpName" maxlength="40" placeholder="비워 두면 빈 자리"></label>
     <label>메모<input id="rpNote" maxlength="80" placeholder="예: 3학년 부장, 내선 123"></label>
@@ -586,10 +592,11 @@
     if (!r) return note('실 정보를 찾지 못했습니다. 실내 편집에서 실이 바뀌었는지 확인하세요.');
     const rect = roomRect(r.part, r.room), sx = rect.w * 7.3, sy = rect.d * 6.6, s = Math.min(900 / sx, 520 / sy);
     // 복도처럼 길쭉한 실도 자리를 놓을 수 있게 짧은 쪽을 최소 크기로 늘립니다(비율은 다소 달라짐).
-    rp = { key, ...r, rect, seats: JSON.parse(JSON.stringify(seatRooms[key] || [])), selected: seatId || null, dirty: false, W: Math.max(320, sx * s), H: Math.max(220, sy * s) };
+    rp = { key, ...r, rect, seats: JSON.parse(JSON.stringify(seatRooms[key] || [])), furn: JSON.parse(JSON.stringify(furnRooms[key] || [])), fsel: null, selected: seatId || null, dirty: false, W: Math.max(320, sx * s), H: Math.max(220, sy * s) };
     el('rpTitle').textContent = `${bname(r.part.id)} ${floorName(r.f)} · ${r.room.name}`;
-    el('rpHelp').textContent = admin() ? '자리를 끌어 옮기고, 클릭해 선생님 이름을 적은 뒤 [자리 저장]을 누르세요. 위쪽이 북쪽입니다.' : '위쪽이 북쪽입니다. 자리를 누르면 이름과 메모를 볼 수 있습니다.';
+    el('rpHelp').textContent = admin() ? '자리와 가구를 끌어 옮기고, 자리는 클릭해 선생님 이름을 적은 뒤 [저장]을 누르세요. 위쪽이 북쪽입니다.' : '위쪽이 북쪽입니다. 자리를 누르면 이름과 메모를 볼 수 있습니다.';
     say(el('roomPlanDialog'), seatId ? `'${rp.seats.find(s => s.id === seatId)?.name || ''}' 자리를 표시했습니다.` : '');
+    if (!el('rpKind').options.length) fillKinds();
     drawRoom(); el('roomPlanDialog').showModal();
   }
   function roomDevices() {
@@ -599,6 +606,10 @@
     const { W, H } = rp, svg = el('rpSvg');
     svg.setAttribute('viewBox', `0 0 ${W + PAD * 2} ${H + PAD * 2}`);
     let out = `<rect x="${PAD}" y="${PAD}" width="${W}" height="${H}" fill="white" stroke="#64748b" stroke-width="2"/>`;
+    for (const f of rp.furn) {
+      const x = PAD + W * f.x / 100, y = PAD + H * f.y / 100, w = W * f.w / 100, d = H * f.d / 100, sel = f.id === rp.fsel;
+      out += `<g data-furn="${h(f.id)}" transform="rotate(${f.rot} ${x + w / 2} ${y + d / 2})"><title>${h(furnKinds[f.kind]?.name || f.kind)}</title><image href="/props/icons/top/${h(f.kind)}.svg" x="${x}" y="${y}" width="${w}" height="${d}" preserveAspectRatio="none"/>${sel ? `<rect x="${x}" y="${y}" width="${w}" height="${d}" fill="none" stroke="#f59e0b" stroke-width="2.5" stroke-dasharray="5 3"/>` : ''}</g>`;
+    }
     for (const s of rp.seats) {
       const x = PAD + W * s.x / 100, y = PAD + H * s.y / 100, w = W * s.w / 100, d = H * s.d / 100, sel = s.id === rp.selected;
       const fs = Math.max(8, Math.min(14, w / Math.max(3, Array.from(s.name || '빈 자리').length) * 1.1, d / 2.6));
@@ -614,6 +625,9 @@
     }
     out += `<text x="${PAD + W / 2}" y="${PAD - 4}" text-anchor="middle" font-size="10" fill="#64748b">N · 북</text>`;
     svg.innerHTML = out;
+    const fs = rp.furn.find(f => f.id === rp.fsel);
+    el('rpFurnForm').hidden = !fs || !admin();
+    if (fs) { el('rpFW').value = Math.round(fs.w * rp.rect.w) / 100; el('rpFD').value = Math.round(fs.d * rp.rect.d) / 100; }
     const sel = rp.seats.find(s => s.id === rp.selected);
     el('rpSeatForm').hidden = !sel || !admin();
     if (sel) { el('rpName').value = sel.name; el('rpNote').value = sel.note; el('rpW').value = sel.w; el('rpD').value = sel.d; }
@@ -629,9 +643,10 @@
   function defaultSize() { return { w: clamp(78 / rp.W * 100, 3, 40), d: clamp(46 / rp.H * 100, 3, 40) }; }
   let seatDrag = null;
   el('rpSvg').onpointerdown = e => {
-    const g = e.target.closest('[data-seat]');
-    rp.selected = g ? g.dataset.seat : null;
-    if (g && admin()) { const s = rp.seats.find(s => s.id === g.dataset.seat), p = svgPoint(e); seatDrag = { s, dx: p.x - s.x, dy: p.y - s.y }; el('rpSvg').setPointerCapture(e.pointerId); }
+    const g = e.target.closest('[data-seat]'), fg = g ? null : e.target.closest('[data-furn]');
+    rp.selected = g ? g.dataset.seat : null; rp.fsel = fg ? fg.dataset.furn : null;
+    const it = g ? rp.seats.find(s => s.id === g.dataset.seat) : fg ? rp.furn.find(f => f.id === fg.dataset.furn) : null;
+    if (it && admin()) { const p = svgPoint(e); seatDrag = { s: it, dx: p.x - it.x, dy: p.y - it.y }; el('rpSvg').setPointerCapture(e.pointerId); }
     drawRoom();
   };
   el('rpSvg').onpointermove = e => {
@@ -662,9 +677,26 @@
       rp.seats.push({ id: newId(), name: '', note: '', x: Math.round((8 + j * cw + cw * .08) * 100) / 100, y: Math.round((8 + i * cd + cd * .12) * 100) / 100, w: Math.round(cw * .84 * 100) / 100, d: Math.round(cd * .7 * 100) / 100 });
     rp.dirty = true; rp.selected = null; drawRoom(); say(el('roomPlanDialog'), `${R * C}자리를 추가했습니다. 자리를 눌러 이름을 적으세요.`);
   };
+  const fillKinds = () => { el('rpKind').innerHTML = Object.entries(furnKinds).map(([k, v]) => `<option value="${h(k)}">${h(v.name)}</option>`).join(''); };
+  const selFurn = () => rp.furn.find(f => f.id === rp.fsel);
+  el('rpFAdd').onclick = () => {
+    if (!el('rpKind').options.length) fillKinds();
+    if (rp.furn.length >= 300) return say(el('roomPlanDialog'), '한 실에 가구 300개까지 둘 수 있습니다.', true);
+    const k = el('rpKind').value, spec = furnKinds[k]; if (!spec) return;
+    const w = clamp(spec.w / rp.rect.w * 100, 1, 100), d = clamp(spec.d / rp.rect.d * 100, 1, 100), n = rp.furn.length % 8;
+    const f = { id: newId(), kind: k, w: Math.round(w * 100) / 100, d: Math.round(d * 100) / 100, rot: 0, x: clamp(50 - w / 2 + n * 2, 0, 100 - w), y: clamp(50 - d / 2 + n * 2, 0, 100 - d) };
+    rp.furn.push(f); rp.fsel = f.id; rp.selected = null; rp.dirty = true; drawRoom();
+  };
+  for (const [id, k, side] of [['rpFW', 'w', 'w'], ['rpFD', 'd', 'd']]) el(id).onchange = () => {
+    const f = selFurn(); if (!f) return; f[k] = Math.round(clamp((+el(id).value || 0.1) / rp.rect[side] * 100, 0.5, 100) * 100) / 100;
+    f[k === 'w' ? 'x' : 'y'] = clamp(f[k === 'w' ? 'x' : 'y'], 0, 100 - f[k]); rp.dirty = true; drawRoom();
+  };
+  el('rpFRot').onclick = () => { const f = selFurn(); if (f) { f.rot = (f.rot + 90) % 360; rp.dirty = true; drawRoom(); } };
+  el('rpFDel').onclick = () => { rp.furn = rp.furn.filter(f => f.id !== rp.fsel); rp.fsel = null; rp.dirty = true; drawRoom(); };
   el('rpSave').onclick = () => act(el('roomPlanDialog'), async () => {
+    furnRooms = (await api('/furniture', { room: rp.key, items: rp.furn.map(({ id, kind, x, y, w, d, rot }) => ({ id, kind, x, y, w, d, rot })) })).rooms;
     seatRooms = (await api('/seats', { room: rp.key, seats: rp.seats.map(({ id, name, note, x, y, w, d, staffId }) => ({ id, name: name.trim(), note: note.trim(), x, y, w, d, ...(staffId ? { staffId } : {}) })) })).rooms;
-    rp.dirty = false; fillSeatNames(); redraw(); say(el('roomPlanDialog'), '자리 배치를 저장했습니다.');
+    rp.dirty = false; fillSeatNames(); redraw(); say(el('roomPlanDialog'), '자리와 가구 배치를 저장했습니다.');
   });
   el('roomPlanDialog').querySelector('.close').onclick = () => { if (rp?.dirty && admin() && !confirm('저장하지 않은 자리 변경이 있습니다. 닫을까요?')) return; el('roomPlanDialog').close(); };
   el('roomPlanDialog').addEventListener('cancel', e => { if (rp?.dirty && admin() && !confirm('저장하지 않은 자리 변경이 있습니다. 닫을까요?')) e.preventDefault(); });
