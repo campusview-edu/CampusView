@@ -218,6 +218,57 @@ class Maker(PlanningBase):
         self.assertEqual(status, 200, out)
         self.assertEqual(out['plan']['rows'], plan['rows'])
 
+    def current_at(self, where, args, change):
+        """Change the confirmed timetable for one test and put it back afterwards."""
+        db = sqlite3.connect(self.db_path)
+        before = db.execute('SELECT * FROM tt_slots').fetchall()
+
+        def back():
+            db = sqlite3.connect(self.db_path)
+            db.execute('DELETE FROM tt_slots')
+            db.executemany(f'INSERT INTO tt_slots VALUES({",".join("?" * len(before[0]))})', before)
+            db.commit()
+            db.close()
+        self.addCleanup(back)
+        self.assertGreater(db.execute(f'UPDATE tt_slots SET {change} WHERE {where}', args).rowcount, 0)
+        db.commit()
+        db.close()
+
+    def test_double_lessons_are_read_back_from_the_timetable(self):
+        out = self.start_from_current()
+        doubles = [r for r in out['plan']['rows'] if r['run'] > 1]
+        self.assertTrue(doubles)
+        self.assertIn(f'이어서 하는 수업 {len(doubles)}줄', out['notes'][0])
+        data = self.run_maker(5)
+        self.assertEqual(data['result']['missing'], [])
+        self.check_no_overlap(data)
+        for r in doubles:
+            sizes = [x['size'] for x in data['result']['items'] if any((y['subject'], y['teacher'], y['classes']) == (r['subject'], r['teacher'], r['classes']) for y in x['lessons'])]
+            self.assertIn(r['run'], sizes)
+        self.assertEqual(self.a.get('/api/maker/data')[1].get('notes', []), [])
+
+    def test_how_lessons_stand_becomes_a_run(self):
+        parts = self.server_mod.maker._parts
+        self.assertEqual(parts({(0, 1), (0, 2)}, 4), ([(2, 2)], True))
+        self.assertEqual(parts({(0, 1), (0, 2), (2, 3)}, 4), ([(3, 2)], True))
+        self.assertEqual(parts({(0, 1), (0, 3), (2, 3)}, 4), ([(3, 1)], True))
+        self.assertEqual(parts({(0, 1), (0, 2), (1, 1), (2, 1)}, 4), ([(2, 2), (2, 1)], True))
+        self.assertEqual(parts({(0, 4), (0, 5)}, 4), ([(2, 1)], False))                 # over lunch: two lessons, but say so
+        self.assertEqual(parts({(0, 4), (0, 5)}, 3), ([(2, 2)], True))
+        self.assertEqual(parts({(0, p) for p in range(1, 6)}, 0), ([(5, 1)], False))
+
+    def test_group_names_longer_than_a_letter_are_renamed(self):
+        before = {r['group'] for r in self.start_from_current()['plan']['rows']} - {''}
+        name = sorted(before)[0]
+        self.current_at('block=?', (name,), "block='가'")
+        out = self.start_from_current()
+        self.assertEqual(len({r['group'] for r in out['plan']['rows']} - {''}), len(before))
+        self.assertTrue(any('가 → ' in n for n in out['notes']))
+        letters = self.server_mod.maker._group_letters
+        self.assertEqual(letters({(2, 'A'), (2, 'A1'), (2, 'A2'), (3, 'B1')}), {'A': 'A', 'A1': 'B', 'A2': 'C', 'B1': 'B'})
+        with self.assertRaises(ValueError):
+            letters({(2, f'가{i}') for i in range(27)})
+
     def test_teachers_who_are_not_officers_are_kept_out(self):
         self.assertEqual(self.client().get('/api/maker/data')[0], 401)
         t = self.staff('T001')

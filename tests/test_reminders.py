@@ -125,6 +125,25 @@ class Deadlines(ReminderBase):
         self.make(owner, id=rid, date='2027-04-20')
         self.assertFalse(self.me(b)['items'][0]['done'])
 
+    def test_can_be_edited_after_a_recipient_left(self):
+        owner = self.teacher('T001')
+        rid = self.make(owner)[1]['id']
+
+        def active(value):
+            db = sqlite3.connect(self.db_path)
+            body = json.loads(db.execute("SELECT payload FROM staff WHERE id='T003'").fetchone()[0])
+            db.execute("UPDATE staff SET payload=? WHERE id='T003'", (json.dumps({**body, 'active': value}, ensure_ascii=False),))
+            db.commit()
+            db.close()
+        active(False)
+        self.addCleanup(active, True)
+        self.assertEqual(self.make(owner)[0], 400)                      # a new one still cannot name someone who left
+        self.assertEqual(self.make(owner, id=rid, people=['T003'])[0], 400)
+        status, out = self.make(owner, id=rid, title='점수 제출(고침)')
+        self.assertEqual(status, 200, out)
+        item = self.me(owner)['items'][0]
+        self.assertEqual((item['title'], [p['id'] for p in item['people']]), ('점수 제출(고침)', ['T002']))
+
     def test_bad_input_is_refused(self):
         c = self.teacher('T001')
         for bad in ({'title': ' '}, {'date': '2027-04-31'}, {'date': '2027-04-01'}, {'people': []}, {'people': ['T999']}, {'leads': []},

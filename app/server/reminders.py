@@ -243,7 +243,11 @@ def write(db, uid, action, data):
         old = None
         if rid:
             old = _own(db, uid, rid)
-        item = clean(data, {p['id'] for p in directory(db)}, uid, old)
+        known = {p['id'] for p in directory(db)}
+        if old and isinstance(data.get('people'), list):     # someone already on it who has since left the list just drops out
+            gone = {r['staff_id'] for r in db.execute('SELECT staff_id FROM rm_people WHERE item_id=?', (rid,))} - known
+            data = {**data, 'people': [p for p in data['people'] if not isinstance(p, str) or p not in gone]}
+        item = clean(data, known, uid, old)
         at = stamp()
         if old:
             db.execute('UPDATE rm_items SET title=?, note=?, due_date=?, due_time=?, leads=?, closed=0, updated_at=? WHERE id=?',

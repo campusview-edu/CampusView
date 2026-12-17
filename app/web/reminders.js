@@ -92,7 +92,8 @@
 
   // ---------------------------------------------------------------- 만들기·고치기
   function openEdit(item) {
-    const d = el('rmEdit'), chosen = new Set(item ? item.people.map(p => p.id) : []);
+    const d = el('rmEdit'), known = new Set(info.people.map(p => p.id)), was = item ? item.people : [];
+    const chosen = new Set(was.filter(p => known.has(p.id)).map(p => p.id)), gone = was.filter(p => !known.has(p.id));   // 명렬에서 빠진 선생님은 저장할 때 빠집니다
     const ymd = t => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
     const tomorrow = ymd(new Date(Date.now() + 864e5)), leads = new Set(item ? item.leads : ['d3', 'd1', 'd0']);
     const other = [...leads].filter(l => !LEADS.some(([k]) => k === l));       // 다른 화면에서 정한 때는 그대로 둡니다
@@ -106,7 +107,8 @@
       <fieldset><legend>누구에게 알릴까요</legend>
         <div class="ui-bar"><input type="search" id="rmFind" placeholder="이름으로 찾기" aria-label="이름으로 찾기"><select id="rmDept" aria-label="부서"><option value="">모든 부서</option>${depts.map(x => `<option>${h(x)}</option>`).join('')}</select>
           <button type="button" data-all="1">보이는 사람 모두</button><button type="button" data-all="">모두 빼기</button></div>
-        <div class="ui-people" id="rmPeople"></div><p class="ui-note" id="rmChosen" aria-live="polite"></p></fieldset>
+        <div class="ui-people" id="rmPeople"></div><p class="ui-note" id="rmChosen" aria-live="polite"></p>
+        ${gone.length ? `<p class="ui-note">교직원 명렬에서 빠진 선생님 ${gone.length}명은 저장하면 받는 사람에서도 빠집니다.</p>` : ''}</fieldset>
       <p class="ui-status" role="alert"></p>
       <div class="ui-bar end"><button type="button" data-cancel>취소</button><button type="submit" class="primary">${item ? '저장' : '만들기'}</button></div></form>`;
     const form = d.querySelector('form'), status = d.querySelector('.ui-status');
