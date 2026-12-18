@@ -19,6 +19,9 @@
     el('toggle').textContent = admin ? '조회 비밀번호로 보기' : '관리자로 로그인';
     (admin ? el('adminUser') : el('viewPassword')).focus();
   };
+  fetch('/api/version', { credentials: 'same-origin' }).then(r => r.json()).then(v => {
+    if (v.version && el('version')) el('version').textContent = 'CampusView ' + v.version;
+  }).catch(() => {});
   fetch('/api/plans/branding', { credentials: 'same-origin' }).then(r => r.json()).then(b => {
     if (b.name) { el('school').textContent = b.name + ' 현황판'; document.title = b.name + ' 현황판'; }
     if (b.logo) { el('logo').src = b.logo.startsWith('/') ? b.logo : '/' + b.logo; el('logo').hidden = false; }

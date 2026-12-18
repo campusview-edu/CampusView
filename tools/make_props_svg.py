@@ -123,28 +123,28 @@ def textures():
     R = random.Random(7)
     # 교실 바닥: 베이지 비닐 타일 2x2, 줄눈, 잔점
     dots = ''.join(c(R.uniform(3, 97), R.uniform(3, 97), R.uniform(.4, .9), '#d9c9a4', ' opacity=".55"') for _ in range(70))
-    out['floor_class_tile'] = ('교실 바닥', r(0, 0, 100, 100, 0, '#efe3c8') + r(0, 0, 50, 50, 0, '#f1e6cd') + r(50, 50, 50, 50, 0, '#f1e6cd') + dots
-                               + '<g stroke="#d6c6a0" stroke-width="1.600">' + p('M0 0H100M0 50H100M0 100H100M0 0V100M50 0V100M100 0V100') + '</g>')
+    out['floor_class_tile'] = ('교실 바닥', r(0, 0, 100, 100, 0, '#e2cfa6') + r(0, 0, 50, 50, 0, '#f3e8d2') + r(50, 50, 50, 50, 0, '#f3e8d2') + dots
+                               + '<g stroke="#a88c5a" stroke-width="3">' + p('M0 0H100M0 50H100M0 100H100M0 0V100M50 0V100M100 0V100') + '</g>')
     # 복도 바닥: 연회색 테라조
     chips = ''
     for _ in range(150):
         col = R.choice(['#c4c9d0', '#f4f5f7', '#b8bec6', '#e6d9c6', '#d3d8de', '#9aa3ad'])
         chips += e(R.uniform(3, 97), R.uniform(3, 97), R.uniform(.7, 2.2), R.uniform(.5, 1.6), col, ' opacity=".85" stroke="none"')
-    out['floor_corridor_tile'] = ('복도 바닥', r(0, 0, 100, 100, 0, '#dfe2e6') + chips)
+    out['floor_corridor_tile'] = ('복도 바닥', r(0, 0, 100, 100, 0, '#d3d8de') + chips + '<g stroke="#8f99a5" stroke-width="2.4">' + p('M0 0H100M0 100H100M0 0V100M100 0V100') + '</g>')
     # 교무실 바닥: 연한 나무 널
     planks = ''
     for i in range(5):
         y = i * 20
         shift = 0 if i % 2 == 0 else 25
-        planks += r(0, y, 100, 20, 0, ['#ecd5b0', '#e8cea6', '#efd9b7', '#e9d1aa', '#ecd5b0'][i])
+        planks += r(0, y, 100, 20, 0, ['#e6c79a', '#d9b583', '#efd6ae', '#dcba8a', '#e6c79a'][i])
         for j in range(R.randint(2, 3)):
             gy = y + R.uniform(4, 16)
             planks += p(f'M{R.uniform(0, 40):.1f} {gy:.1f}h{R.uniform(20, 50):.1f}', x_=' stroke="#d4b98e" stroke-width=".7" opacity=".8"')
-        planks += p(f'M{shift} {y}v20M{shift + 50} {y}v20', x_=' stroke="#c9ad80" stroke-width="1"')
-    out['floor_office_tile'] = ('교무실 바닥', planks + p('M0 0H100M0 20H100M0 40H100M0 60H100M0 80H100M0 100H100', x_=' stroke="#c9ad80" stroke-width="1.200"'))
+        planks += p(f'M{shift} {y}v20M{shift + 50} {y}v20', x_=' stroke="#9c7b4c" stroke-width="1.6"')
+    out['floor_office_tile'] = ('교무실 바닥', planks + p('M0 0H100M0 20H100M0 40H100M0 60H100M0 80H100M0 100H100', x_=' stroke="#9c7b4c" stroke-width="2"'))
     # 벽 페인트: 아주 약한 질감
-    spots = ''.join(c(R.uniform(2, 98), R.uniform(2, 98), R.uniform(.5, 2.4), R.choice(['#e9e2d2', '#faf6ec']), ' opacity=".5"') for _ in range(90))
-    out['wall_paint_tile'] = ('벽 페인트', r(0, 0, 100, 100, 0, '#f3eee2') + spots)
+    spots = ''.join(c(R.uniform(2, 98), R.uniform(2, 98), R.uniform(.5, 2.4), R.choice(['#ddd3bd', '#fbf8f1']), ' opacity=".7"') for _ in range(90))
+    out['wall_paint_tile'] = ('벽 페인트', r(0, 0, 100, 100, 0, '#efe8d8') + spots)
 
     bars = lambda xs, y, cols: ''.join(r(x, y, w, 3.200, 1.600, col) for (x, w), col in zip(xs, cols))
     # 업무 프로그램 화면

@@ -76,3 +76,19 @@ Filename: "{app}\01-Start-Local.cmd"; Description: "지금 현황판 시작하�
 #if FileExists(AddBackslash(CompilerPath) + "Languages\Korean.isl")
 ko.FinishedLabel=설치가 끝났습니다. 현황판을 시작한 뒤 브라우저에서 http://localhost:8766/ 에 접속하세요.%n%n편집 자료와 관리자 계정은 설치 폴더의 runtime 폴더에 저장되며, 프로그램을 제거해도 지워지지 않습니다.
 #endif
+
+[Code]
+// 설치·업데이트 전에 켜져 있는 CampusView 서버를 닫습니다(다른 폴더에서 켠 예전 현황판 포함).
+// python.exe 가운데 명령줄에 server\server.py가 있고, 그 python 폴더 옆에 PACKAGE-INFO.json이 있는 것만 닫습니다.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+  Script: String;
+begin
+  Script := 'Get-CimInstance Win32_Process | Where-Object { $_.Name -eq ''python.exe'' -and $_.CommandLine -like ''*server\server.py*'' -and $_.ExecutablePath -and ' +
+    '(Test-Path (Join-Path (Split-Path (Split-Path $_.ExecutablePath)) ''PACKAGE-INFO.json'')) } | ' +
+    'ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }';
+  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "' + Script + '"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Result := '';
+end;

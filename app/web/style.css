@@ -43,4 +43,5 @@ body:not(.is-admin) [data-admin-only]{display:none!important}#adminDialog{width:
 .g3d-dev{position:absolute;transform:translate(-50%,-100%);display:flex;gap:2px;align-items:center;height:24px;padding:0 6px;border-radius:7px;border:1.5px solid #0f766e;background:#fff;color:#1f2937;font-size:12px;cursor:pointer;pointer-events:auto;box-shadow:0 1px 4px rgba(0,0,0,.3)}.g3d-dev img{width:17px;height:17px}.g3d-dev i{font-style:normal}.g3d-dev b{font-weight:650;margin-right:4px}.g3d-dev b:last-child{margin-right:0}.g3d-dev.store{background:#fef3c7;border-color:#b45309}
 .bar3d{position:absolute;left:12px;top:12px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:6px 12px;border-radius:8px;background:rgba(255,255,255,.92);border:1px solid var(--line);font-size:12px}
 .bar3d label{display:flex;gap:6px;align-items:center;white-space:nowrap}.bar3d span{color:var(--muted)}
+.bar3d .hint3d{flex-basis:100%;color:#334155}
 .canvas-wrap.is3d :is(.hint,.zoom,.compass,.scene-caption){display:none}
