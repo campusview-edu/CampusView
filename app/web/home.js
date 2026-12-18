@@ -62,7 +62,7 @@
   .hm-feat input[type=checkbox]{width:20px;height:20px;margin:0}.hm-feat select{margin:0}
   .hm-set-body section>*:is(button,select){margin:6px 6px 0 0}
   .hm-set-body #viewLockBox,.hm-set-body #updateBox{background:none!important;border:0!important;padding:0!important;margin:0!important}
-  .hm-set-body #viewLockBox>strong,.hm-set-body #updateBox>strong{display:none}
+  .hm-set-body #viewLockBox>strong:first-child,.hm-set-body #updateBox>strong{display:none}
   .hm-set-body #jsonFile{display:none!important}
   .hm-set-body section>strong{display:block;margin-top:18px}
   .hm-set-body label>input[type=checkbox]{display:inline-block;width:auto;margin:0 6px 0 0;vertical-align:middle}
@@ -213,6 +213,7 @@
     const s = staffData, unplaced = camList().filter(c => !camPlaced(c)).length;
     return [
       { f: 'reminders', i: 'remindersNav', t: '기한 알림', d: '마감을 정하고 받을 선생님을 고르면 다가올 때 알려 줍니다.', go: () => el('remindersNav')?.click() },
+      ...(window.CampusTrayInfo?.available && window.CampusTrayInfo.windowsPc ? [{ f: 'reminders', i: 'remindersNav', t: '알림 프로그램 받기', d: '내 PC에 「CampusView 알림」을 받아 기한을 화면 구석에서 알림받습니다.', go: () => window.CampusTrayInfo.download() }] : []),
       { f: 'staff', i: 'staffNav', t: '학교 생활 안내', d: s ? `교직원 ${s.staff.filter(x => x.active !== false).length}명 · 업무 가이드 ${s.guides.length}개 · 첫 주 체크리스트` : '교직원 연락처·업무분장·업무 가이드', go: () => el('staffNav')?.click() },
       { f: 'timetable', i: 'timetableNav', t: '시간표', d: window.CampusSwaps?.count?.() ? `답하거나 승인할 교체 요청 ${window.CampusSwaps.count()}건이 있습니다.` : window.CampusAlerts?.count?.() ? `확인할 학사일정 알림 ${window.CampusAlerts.count()}건이 있습니다.` : '내 시간표와 학급·교사·교실 시간표, 날짜별 교체를 봅니다.',
         go: () => window.CampusTimetable?.open(window.CampusSwaps?.count?.() ? 'swap' : undefined) },
@@ -398,7 +399,7 @@
   <dialog id="settingsDialog" aria-label="학교 설정"><div class="modal-title"><h2>학교 설정</h2><button type="button" class="close" id="setClose" aria-label="닫기">✕</button></div>
    <div class="hm-set"><nav id="setMenu" aria-label="설정 메뉴">
      <button data-sec="features" class="on">사용할 기능</button><button data-sec="brand">학교 이름·교표</button>
-     <button data-sec="lock">조회 비밀번호</button><button data-sec="update">새 버전 알림</button>
+     <button data-sec="lock">조회 비밀번호·로그인 창</button><button data-sec="update">새 버전 알림</button>
      <button data-sec="backup">백업·복원</button><button data-sec="password">관리자 비밀번호</button></nav>
     <div class="hm-set-body">
      <section data-sec="features"><h3>사용할 기능</h3>
@@ -408,7 +409,7 @@
        <select id="feat-cctv"><option value="all">모두에게 보이기</option><option value="admin">관리자만 보기</option><option value="off">쓰지 않음</option></select></label>
       <button class="primary" id="featSave" type="button">사용할 기능 저장</button><p id="featMsg" role="status"></p></section>
      <section data-sec="brand" hidden><h3>학교 이름·교표</h3><p class="hm-lead">화면 왼쪽 위와 지도 아래에 보이는 학교 이름과 교표입니다.</p></section>
-     <section data-sec="lock" hidden><h3>조회 비밀번호</h3></section>
+     <section data-sec="lock" hidden><h3>조회 비밀번호·첫 화면 로그인 창</h3></section>
      <section data-sec="update" hidden><h3>새 버전 알림</h3></section>
      <section data-sec="backup" hidden><h3>백업·복원</h3><p class="hm-lead">편집한 학교 자료를 파일로 내려받거나 다시 불러옵니다.</p></section>
      <section data-sec="password" hidden><h3>관리자 비밀번호</h3></section>

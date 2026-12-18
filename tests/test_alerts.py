@@ -250,7 +250,9 @@ class Alerts(AlertBase):
         status, body = self.client().get('/alerts.js')
         self.assertEqual(status, 200)
         self.assertIn(b'CampusAlerts', body)
-        _, page = self.client().get('/')
+        c = self.client()
+        c.cookies['campusview_guest'] = '1'      # past the first-screen login window (1.2.8)
+        _, page = c.get('/')
         self.assertIn(b'alerts.js', page)
 
 

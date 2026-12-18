@@ -15,6 +15,12 @@
  button.link{background:none;border:0;color:#2563eb;font-weight:400;font-size:12px;margin-top:14px}
  #logo{height:46px}
  #error{color:#b33333;font-size:13px;min-height:1.2em}
+ #tabs{display:flex;gap:4px;margin:16px 0 4px;border-bottom:1px solid #e2e8f0}
+ #tabs button{width:auto;margin:0;background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:#64748b;font-weight:600;padding:8px 10px}
+ #tabs button[aria-selected=true]{color:#2563eb;border-bottom-color:#2563eb}
+ .hint{margin:10px 0 0;font-size:12px}
+ #staffPickList button{display:block;text-align:left;background:white;color:#21344d;border:1px solid #dfe6e1;font-weight:400;margin-top:6px}
+ #staffPickList button.on{border-color:#2563eb;background:#eff6ff}
  [hidden]{display:none!important}
 </style>
 </head>
@@ -22,10 +28,28 @@
 <main>
  <img id="logo" alt="" hidden>
  <h1 id="school">학교 현황판</h1>
- <p>학교 관리자가 정한 <b>조회 비밀번호</b>를 입력하면 볼 수 있습니다.</p>
- <form id="viewForm">
-  <label>조회 비밀번호<input id="viewPassword" type="password" autocomplete="current-password" maxlength="128" required autofocus></label>
+ <p id="lead">교직원은 이름과 비밀번호로 로그인하세요.</p>
+ <div id="tabs" role="tablist">
+  <button type="button" role="tab" data-tab="staff" aria-selected="true">교직원</button>
+  <button type="button" role="tab" data-tab="view" aria-selected="false" hidden>조회 비밀번호</button>
+  <button type="button" role="tab" data-tab="admin" aria-selected="false">관리자</button>
+ </div>
+ <form id="staffForm">
+  <label>이름<input id="staffName" autocomplete="username" maxlength="40" required placeholder="예: 김민준"></label>
+  <div id="staffPick" hidden><p>같은 이름이 여러 명입니다. 본인을 고르세요.</p><div id="staffPickList"></div></div>
+  <label>비밀번호<input id="staffPass" type="password" autocomplete="current-password" maxlength="128" required></label>
+  <div id="staffNew" hidden>
+   <p>처음 등록입니다. 앞으로 쓸 본인 비밀번호(8자 이상)를 정하세요. 등록이 끝나면 초기 비밀번호는 다시 쓸 수 없습니다.</p>
+   <label>새 비밀번호<input id="staffNew1" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>
+   <label>새 비밀번호 확인<input id="staffNew2" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>
+  </div>
+  <button id="staffSubmit">로그인</button>
+  <p class="hint">처음이면 학교에서 안내받은 <b>초기 비밀번호</b>를 넣으세요.</p>
+ </form>
+ <form id="viewForm" hidden>
+  <label>조회 비밀번호<input id="viewPassword" type="password" autocomplete="current-password" maxlength="128" required></label>
   <button>보기</button>
+  <p class="hint">학교 관리자가 선생님들께 알려 준 비밀번호입니다. 로그인 없이 현황판만 봅니다.</p>
  </form>
  <form id="adminForm" hidden>
   <label>관리자 아이디<input id="adminUser" autocomplete="username" maxlength="40" required></label>
@@ -33,7 +57,7 @@
   <button>관리자로 로그인</button>
  </form>
  <p id="error" role="alert"></p>
- <button type="button" class="link" id="toggle">관리자로 로그인</button>
+ <button type="button" class="link" id="guest" hidden>로그인 없이 보기</button>
  <p id="version" style="margin-top:18px;font-size:12px;color:#64748b"></p>
 </main>
 <script src="/lock.js"></script>

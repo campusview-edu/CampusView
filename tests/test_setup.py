@@ -132,6 +132,7 @@ class Static(unittest.TestCase):
     def test_manuals_match(self):
         self.assertEqual(self.read('docs/manual.html'), self.read('app/launchers/MANUAL-KO.html'))
         self.assertIn('(1.2.7)', self.read('docs/manual.html'))
+        self.assertIn('(1.2.8)', self.read('docs/manual.html'))
 
     def test_textures_have_contrast(self):
         def lum(hexcolor):

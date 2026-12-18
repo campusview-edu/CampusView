@@ -57,7 +57,7 @@ New-Item -ItemType Directory -Force (Join-Path $Stage 'dist\props') | Out-Null
 Copy-Item (Join-Path $Repo 'app\web\props\*') (Join-Path $Stage 'dist\props') -Recurse
 foreach ($f in 'school.js', 'data.js', 'school-logo.png', 'school-plan.png') { Copy-Item (Join-Path $SchoolDir $f) (Join-Path $Stage 'dist') }
 # Deadline reminders on a teacher's own PC, downloaded from the server.
-& (Join-Path $PSScriptRoot 'build-tray.ps1') -Out (Join-Path $Stage 'dist\CampusTray.exe')
+& (Join-Path $PSScriptRoot 'build-tray.ps1') -Out (Join-Path $Stage 'dist\CampusTray.exe') -Version $Version
 Copy-Item (Join-Path $Repo 'app\server\*.py') (Join-Path $Stage 'server')
 Copy-Item (Join-Path $SchoolDir 'seed.json') (Join-Path $Stage 'server')
 # Optional per-school plan files / branding imported into the DB on first run.
@@ -107,13 +107,13 @@ if ($Test) {
       Start-Sleep -Milliseconds 500
       try {
         $state = Invoke-RestMethod "http://127.0.0.1:$port/api/state" -UseBasicParsing
-        $page = Invoke-WebRequest "http://127.0.0.1:$port/" -UseBasicParsing
+        $page = Invoke-WebRequest "http://127.0.0.1:$port/" -UseBasicParsing -Headers @{ Cookie = 'campusview_guest=1' }   # past the first-screen login window
         $ok = (@($state.cameras).Count -eq $info.cameraCount) -and ($page.Content -match 'school\.js')
         $brand = Invoke-RestMethod "http://127.0.0.1:$port/api/plans/branding" -UseBasicParsing
         if ($null -eq $brand.logo) { $ok = $false }
         $staffData = Invoke-RestMethod "http://127.0.0.1:$port/api/staff/data" -UseBasicParsing
         if ($null -eq $staffData.onboarding) { $ok = $false }
-        foreach ($asset in 'app.js', 'plans.js', 'devices-printer.js', 'devices-map.js', 'access.js', 'staff.js', 'home.js', 'timetable.js', 'swaps.js', 'alerts.js', 'ui.js', 'ui.css', 'reminders.js', 'hours.js', 'maker.js', 'setup.js', 'map3d.js', 'CampusTray.exe', 'lock.html', 'lock.js', 'site-editor.js', 'sync.js', 'props/icons/top/sink.svg', 'school.js', 'school-ui.js', 'data.js', 'style.css', 'school-logo.png', 'school-plan.png') {
+        foreach ($asset in 'app.js', 'plans.js', 'devices-printer.js', 'devices-map.js', 'access.js', 'staff.js', 'home.js', 'timetable.js', 'swaps.js', 'alerts.js', 'ui.js', 'ui.css', 'reminders.js', 'tray.js', 'hours.js', 'maker.js', 'setup.js', 'map3d.js', 'CampusTray.exe', 'lock.html', 'lock.js', 'site-editor.js', 'sync.js', 'props/icons/top/sink.svg', 'school.js', 'school-ui.js', 'data.js', 'style.css', 'school-logo.png', 'school-plan.png') {
           $r = Invoke-WebRequest "http://127.0.0.1:$port/$asset" -UseBasicParsing
           if ($r.StatusCode -ne 200) { $ok = $false }
         }

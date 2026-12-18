@@ -100,6 +100,7 @@ OPEN_PATHS = {'/api/session', '/api/plans/branding', '/api/plans/logo', '/api/ve
 # 처음 설정 순서표: 관리자가 끝냄으로 표시하는 단계. admin·lock·lan은 서버가 상태를 보고 스스로 채웁니다.
 SETUP_STEPS = ('admin', 'brand', 'features', 'lock', 'staff', 'timetable', 'lan')
 LOCKED_FILES = {'/data.js', '/school-plan.png'}
+GUEST_COOKIE = 'campusview_guest'   # 「로그인 없이 보기」를 고른 브라우저(로그인 창을 건너뜀)
 BIDS = ['D', 'B', 'C', 'hall', 'A']
 CIDS = ['BD', 'BC', 'BC', 'BH', 'BH', 'BH', 'HA']
 NAMES = set(BIDS + CIDS + ['outside', 'unknown'])
@@ -465,6 +466,22 @@ class Handler(BaseHTTPRequestHandler):
         return bool(token) and db.execute('SELECT 1 FROM viewer_sessions WHERE token_hash=? AND expires>?',
                                           (hashlib.sha256(token.encode()).hexdigest(), time.time())).fetchone() is not None
 
+    def login_screen(self, db):
+        """학교 설정: 첫 화면에 로그인 창을 띄울지. 기본은 띄움."""
+        row = db.execute("SELECT value FROM settings WHERE key='loginScreen'").fetchone()
+        return json.loads(row['value']).get('show', True) if row else True
+
+    def chose_guest(self):
+        try:
+            return SimpleCookie(self.headers.get('Cookie', '')).get(GUEST_COOKIE) is not None
+        except Exception:
+            return False
+
+    def needs_login_window(self, db):
+        """잠금이 꺼져 있어도 로그인 창부터 보여 줄 때: 학교 설정이 켜져 있고, 아직 아무 방법으로도 들어오지 않은 브라우저."""
+        return self.login_screen(db) and not self.session(db) and staff.current(self, db) is None \
+            and not self.viewer(db) and not self.chose_guest()
+
     def can_view(self, db):
         return not self.view_lock(db) or bool(self.session(db)) or self.viewer(db) or staff.current(self, db) is not None
 
@@ -519,7 +536,9 @@ class Handler(BaseHTTPRequestHandler):
                 if path.startswith('/api/maker/'):
                     return maker.get(self, db, path)
                 if path == '/api/version':
-                    return self.reply(200, {'name': 'CampusView', 'version': updates.installed_version(ROOT)})
+                    version = updates.installed_version(ROOT)
+                    tray = (ROOT / 'dist/CampusTray.exe').exists()
+                    return self.reply(200, {'name': 'CampusView', 'version': version, 'tray': tray, 'trayVersion': version if tray else None})
                 if path == '/api/setup-steps':
                     if not self.require_admin(db):
                         return
@@ -533,7 +552,8 @@ class Handler(BaseHTTPRequestHandler):
                     session = self.session(db)
                     needs_setup = db.execute('SELECT COUNT(*) FROM admins').fetchone()[0] == 0
                     return self.reply(200, {'authenticated': bool(session), 'username': session['username'] if session else None, 'csrfToken': session['csrf'] if session else None, 'needsSetup': needs_setup, 'canSetup': needs_setup and self.local_setup(),
-                                            'viewLocked': bool(self.view_lock(db)), 'viewer': not session and self.viewer(db)})
+                                            'viewLocked': bool(self.view_lock(db)), 'viewer': not session and self.viewer(db),
+                                            'loginScreen': self.login_screen(db)})
                 if path == '/api/state':
                     row = db.execute('SELECT * FROM state WHERE id=1').fetchone()
                     if parse_qs(urlsplit(self.path).query).get('since') == [str(row['revision'])]:
@@ -550,15 +570,18 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r'/props/((?:icons/(?:top|device)|textures)/[a-z0-9_]{1,40}\.svg)', path)
         if m:
             return self.send_static('props/' + m[1]) if (ROOT / 'dist/props' / m[1]).is_file() else self.fail(404, '파일이 없습니다.')
-        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/reminders.js': 'reminders.js', '/hours.js': 'hours.js', '/maker.js': 'maker.js', '/setup.js': 'setup.js', '/map3d.js': 'map3d.js', '/ui.js': 'ui.js', '/ui.css': 'ui.css', '/CampusTray.exe': 'CampusTray.exe', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
+        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/reminders.js': 'reminders.js', '/tray.js': 'tray.js', '/hours.js': 'hours.js', '/maker.js': 'maker.js', '/setup.js': 'setup.js', '/map3d.js': 'map3d.js', '/ui.js': 'ui.js', '/ui.css': 'ui.css', '/CampusTray.exe': 'CampusTray.exe', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
         if path not in allowed or (path == '/CampusTray.exe' and not (ROOT / 'dist/CampusTray.exe').exists()):
             return self.fail(404, '파일이 없습니다.')
         if path in ('/', '/index.html') or path in LOCKED_FILES:
             with self.store.connect() as db:
                 allowed_view = self.can_view(db)
+                login_window = allowed_view and path in ('/', '/index.html') and self.needs_login_window(db)
             if not allowed_view:
                 if path in LOCKED_FILES:
                     return self.fail(401, '조회 비밀번호를 입력해야 볼 수 있습니다.')
+                return self.send_static('lock.html')
+            if login_window:
                 return self.send_static('lock.html')
         return self.send_static(allowed[path])
 
@@ -670,6 +693,12 @@ class Handler(BaseHTTPRequestHandler):
                 db.execute("INSERT OR REPLACE INTO settings VALUES('setupSteps',?)", (json.dumps(saved),))
                 db.commit()
                 return self.reply(200, self.setup_steps(db))
+            if path == '/api/login-screen' and self.command == 'POST':
+                if not isinstance(data.get('show'), bool) or set(data) != {'show'}:
+                    return self.fail(400, '설정 형식이 올바르지 않습니다.')
+                db.execute("INSERT OR REPLACE INTO settings VALUES('loginScreen',?)", (json.dumps({'show': data['show']}),))
+                db.commit()
+                return self.reply(200, {'loginScreen': data['show']})
             if path == '/api/view-lock' and self.command == 'POST':
                 enabled, password = data.get('enabled'), data.get('password')
                 if not isinstance(enabled, bool) or password is not None and not isinstance(password, str):
