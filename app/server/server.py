@@ -5,12 +5,15 @@ import base64
 import binascii
 import hashlib
 import hmac
+import http.client
 import ipaddress
 import json
 import math
 import mimetypes
+import os
 import re
 import secrets
+import socket
 import sqlite3
 import ssl
 import threading
@@ -67,7 +70,9 @@ SESSION_SECONDS = 8 * 3600
 HASH_ROUNDS = 600_000
 COOKIE = 'campus_session'
 VIEW_COOKIE = 'campus_view'   # shared viewing password session (read-only, never admin)
-OPEN_PATHS = {'/api/session', '/api/plans/branding', '/api/plans/logo'}
+OPEN_PATHS = {'/api/session', '/api/plans/branding', '/api/plans/logo', '/api/version'}
+# 처음 설정 순서표: 관리자가 끝냄으로 표시하는 단계. admin·lock·lan은 서버가 상태를 보고 스스로 채웁니다.
+SETUP_STEPS = ('admin', 'brand', 'features', 'lock', 'staff', 'timetable', 'lan')
 LOCKED_FILES = {'/data.js', '/school-plan.png'}
 BIDS = ['D', 'B', 'C', 'hall', 'A']
 CIDS = ['BD', 'BC', 'BC', 'BH', 'BH', 'BH', 'HA']
@@ -355,6 +360,19 @@ class Handler(BaseHTTPRequestHandler):
             token = ''
         return db.execute('SELECT * FROM sessions WHERE token_hash=? AND expires>?', (hashlib.sha256(token.encode()).hexdigest(), time.time())).fetchone()
 
+    def setup_saved(self, db):
+        row = db.execute("SELECT value FROM settings WHERE key='setupSteps'").fetchone()
+        saved = json.loads(row['value']) if row else {}
+        return saved if isinstance(saved, dict) else {}
+
+    def setup_steps(self, db):
+        saved = self.setup_saved(db)
+        marked = {k: bool(v) for k, v in (saved.get('done') or {}).items() if k in SETUP_STEPS}
+        lan = not ipaddress.ip_address(self.server.server_address[0]).is_loopback
+        auto = {'admin': True, 'lock': bool(self.view_lock(db)), 'lan': lan}
+        done = {k: marked.get(k, False) or auto.get(k, False) for k in SETUP_STEPS}
+        return {'steps': list(SETUP_STEPS), 'done': done, 'auto': auto, 'hidden': bool(saved.get('hidden')), 'port': self.server.server_port}
+
     def view_lock(self, db):
         row = db.execute("SELECT value FROM settings WHERE key='viewLock'").fetchone()
         lock = json.loads(row['value']) if row else None
@@ -422,6 +440,12 @@ class Handler(BaseHTTPRequestHandler):
                     return hours.get(self, db, path)
                 if path.startswith('/api/maker/'):
                     return maker.get(self, db, path)
+                if path == '/api/version':
+                    return self.reply(200, {'name': 'CampusView', 'version': updates.installed_version(ROOT)})
+                if path == '/api/setup-steps':
+                    if not self.require_admin(db):
+                        return
+                    return self.reply(200, self.setup_steps(db))
                 if path == '/api/update':
                     if not self.require_admin(db):
                         return
@@ -448,7 +472,7 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r'/props/((?:icons/(?:top|device)|textures)/[a-z0-9_]{1,40}\.svg)', path)
         if m:
             return self.send_static('props/' + m[1]) if (ROOT / 'dist/props' / m[1]).is_file() else self.fail(404, '파일이 없습니다.')
-        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/reminders.js': 'reminders.js', '/hours.js': 'hours.js', '/maker.js': 'maker.js', '/map3d.js': 'map3d.js', '/ui.js': 'ui.js', '/ui.css': 'ui.css', '/CampusTray.exe': 'CampusTray.exe', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
+        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/reminders.js': 'reminders.js', '/hours.js': 'hours.js', '/maker.js': 'maker.js', '/setup.js': 'setup.js', '/map3d.js': 'map3d.js', '/ui.js': 'ui.js', '/ui.css': 'ui.css', '/CampusTray.exe': 'CampusTray.exe', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
         if path not in allowed or (path == '/CampusTray.exe' and not (ROOT / 'dist/CampusTray.exe').exists()):
             return self.fail(404, '파일이 없습니다.')
         if path in ('/', '/index.html') or path in LOCKED_FILES:
@@ -557,6 +581,17 @@ class Handler(BaseHTTPRequestHandler):
                     return self.fail(400, '설정 형식이 올바르지 않습니다.')
                 updates.set_enabled(self.store, data['enabled'])
                 return self.reply(200, {'enabled': data['enabled']})
+            if path == '/api/setup-steps' and self.command == 'POST':
+                saved = self.setup_saved(db)
+                if isinstance(data.get('hidden'), bool) and set(data) == {'hidden'}:
+                    saved['hidden'] = data['hidden']
+                elif data.get('step') in SETUP_STEPS and isinstance(data.get('done'), bool) and set(data) == {'step', 'done'}:
+                    saved.setdefault('done', {})[data['step']] = data['done']
+                else:
+                    return self.fail(400, '설정 형식이 올바르지 않습니다.')
+                db.execute("INSERT OR REPLACE INTO settings VALUES('setupSteps',?)", (json.dumps(saved),))
+                db.commit()
+                return self.reply(200, self.setup_steps(db))
             if path == '/api/view-lock' and self.command == 'POST':
                 enabled, password = data.get('enabled'), data.get('password')
                 if not isinstance(enabled, bool) or password is not None and not isinstance(password, str):
@@ -618,8 +653,47 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {**payload, 'revision': revision, 'updatedAt': updated, 'updatedBy': session['username']})
         return self.fail(404, '요청한 기능이 없습니다.')
 
+class Server(ThreadingHTTPServer):
+    # Windows의 SO_REUSEADDR는 이미 다른 프로그램이 쓰는 포트에도 붙게 해, 예전 현황판이 계속 답하는 일이 생깁니다.
+    # Windows에서는 포트를 혼자 쓰게(SO_EXCLUSIVEADDRUSE) 묶고, 이미 쓰는 중이면 시작하지 않습니다.
+    allow_reuse_address = os.name != 'nt'
+
+    def server_bind(self):
+        if os.name == 'nt' and hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def running_elsewhere(port, timeout=1.5):
+    """Return what already answers on this port: {'version': ...} for a CampusView, {} for something else, None if free."""
+    try:
+        with socket.create_connection(('127.0.0.1', port), timeout=timeout):
+            pass
+    except OSError:
+        return None
+    conn = http.client.HTTPConnection('127.0.0.1', port, timeout=timeout)
+    try:
+        conn.request('GET', '/api/version')
+        res = conn.getresponse()
+        body = json.loads(res.read(4096)) if res.status == 200 else {}
+        return {'version': body.get('version')} if isinstance(body, dict) and body.get('name') == 'CampusView' else {}
+    except (OSError, ValueError, http.client.HTTPException):
+        return {}
+    finally:
+        conn.close()
+
+
+def set_console_title(text):
+    if os.name == 'nt':
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetConsoleTitleW(text)
+        except Exception:  # a title is only a convenience
+            pass
+
+
 def make_server(host, port, db_path):
-    server = ThreadingHTTPServer((host, port), Handler)
+    server = Server((host, port), Handler)
     server.store = Store(db_path)
     server.tls = False
     server.daemon_threads = True
@@ -634,12 +708,24 @@ def main():
     args = parser.parse_args()
     if bool(args.cert) != bool(args.key):
         parser.error('--cert and --key must be used together')
-    server = make_server(args.host, args.port, args.db)
+    version = updates.installed_version(ROOT) or 'dev'
+    other = running_elsewhere(args.port) if args.port else None
+    if other is not None:
+        what = f"CampusView {other['version'] or '(unknown version)'}" if 'version' in other else 'another program'
+        print(f'Port {args.port} is already used by {what}. This CampusView {version} was not started.', flush=True)
+        print('Close the other CampusView window (or end python.exe in Task Manager) and start again.', flush=True)
+        raise SystemExit(2)
+    try:
+        server = make_server(args.host, args.port, args.db)
+    except OSError as err:
+        print(f'Could not open port {args.port}: {err}. Close the program using it and start again.', flush=True)
+        raise SystemExit(2)
+    set_console_title(f'CampusView {version} - http://localhost:{server.server_port}/')
     if args.cert:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(args.cert, args.key)
         server.socket = context.wrap_socket(server.socket, server_side=True); server.tls = True
-    print(f'Campus View: {"https" if server.tls else "http"}://localhost:{server.server_port} (bind={args.host})', flush=True)
+    print(f'CampusView {version}: {"https" if server.tls else "http"}://localhost:{server.server_port} (bind={args.host})', flush=True)
     print('First administrator: open the administrator menu on this server via localhost.', flush=True)
     try:
         server.serve_forever()

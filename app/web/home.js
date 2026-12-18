@@ -435,8 +435,9 @@
       n = next;
     }
     backup.querySelectorAll('p').forEach(p => { if (p.textContent.includes('왼쪽의')) p.textContent = '기존 화면에서 내려받은 JSON은 위의 「백업 데이터 불러오기」로 서버에 저장할 수 있습니다.'; });
-    tools.insertAdjacentHTML('beforeend', '<p><button type="button" id="adminToSettings">학교 설정 열기</button> 사용할 기능, 학교 이름·교표, 조회 비밀번호, 백업은 학교 설정에 모았습니다.</p>');
+    tools.insertAdjacentHTML('beforeend', '<p><button type="button" id="adminToSettings">학교 설정 열기</button> <button type="button" id="adminToLock">조회 비밀번호 설정</button> 사용할 기능, 학교 이름·교표, 조회 비밀번호, 백업은 학교 설정에 모았습니다.</p>');
     el('adminToSettings').onclick = () => { el('adminDialog').close(); openSettings(); };
+    el('adminToLock').onclick = () => { el('adminDialog').close(); openSettings('lock'); };
   }
   // 옮긴 칸의 안내·오류는 원래 창에 쓰이므로, 설정 창 아래에도 같이 보여 줍니다.
   const mirror = src => { if (!src) return; new MutationObserver(() => { if (el('settingsDialog').open) el('setStatus').textContent = src.textContent; }).observe(src, { childList: true, characterData: true, subtree: true }); };
