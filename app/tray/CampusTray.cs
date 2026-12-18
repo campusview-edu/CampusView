@@ -8,6 +8,12 @@
 // C# 5 and .NET Framework 4 only, so the csc.exe that is part of Windows builds it (build/build-tray.ps1).
 //   CampusTray.exe                      normal start
 //   CampusTray.exe --data <folder>      keep the settings in another folder (tests)
+//   CampusTray.exe --updated            started by an older copy that just replaced itself (see Updater)
+//
+// Updates: a few minutes after start and then every six hours it asks the same school server which tray program it
+// serves (/api/version). When that one is newer, it downloads /CampusTray.exe from the server, swaps the file and starts
+// again. The school server gets a new tray only when the school installs a new CampusView, so the trays follow the server.
+// BuildInfo (the version) is written by build/build-tray.ps1.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -37,9 +43,14 @@ namespace CampusTray
     // ------------------------------------------------------------------ start
     static class Program
     {
+        public static string[] Args = new string[0];
+        public static bool Updated;
+
         [STAThread]
         static void Main(string[] args)
         {
+            Args = args;
+            Updated = Array.IndexOf(args, "--updated") >= 0;
             int at = Array.IndexOf(args, "--data");
             if (at >= 0 && at + 1 < args.Length) Config.Folder = Path.GetFullPath(args[at + 1]);
             string tag = "CampusTray-" + BitConverter.ToString(MD5.Create().ComputeHash(Encoding.UTF8.GetBytes(Config.Folder.ToLowerInvariant()))).Replace("-", "");
@@ -52,7 +63,7 @@ namespace CampusTray
                 if (!first)
                 {
                     // A freshly downloaded copy replaces the one that is running; the same copy only brings it forward.
-                    if (Startup.IsInstalledCopy) { show.Set(); return; }
+                    if (Startup.IsInstalledCopy && !Updated) { show.Set(); return; }
                     quit.Set();
                     if (!Take(mutex, 8000)) { show.Set(); return; }
                 }
@@ -134,6 +145,66 @@ namespace CampusTray
             if (IsInstalledCopy) return;
             Directory.CreateDirectory(Path.GetDirectoryName(Installed));
             File.Copy(Application.ExecutablePath, Installed, true);
+        }
+    }
+
+    // ------------------------------------------------------------------ new versions from the school server
+    public static class Updater
+    {
+        public static readonly Version Current = Parse(BuildInfo.Version);
+        public static string Old { get { return Application.ExecutablePath + ".old"; } }
+
+        public static Version Parse(string s)
+        {
+            var m = Regex.Match(s ?? "", @"^(\d+)\.(\d+)\.(\d+)");
+            if (!m.Success) return null;
+            var v = new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value));
+            return v.Major == 0 && v.Minor == 0 && v.Build == 0 ? null : v;     // 0.0.0: a development build, never replaced
+        }
+
+        public static void CleanUp()
+        {
+            try { if (File.Exists(Old)) File.Delete(Old); } catch (Exception) { }
+        }
+
+        /// The version the school server offers, or null when it offers none (or this is a development build).
+        public static Version Offered(string server)
+        {
+            if (Current == null) return null;
+            var d = Api.Call(server, "", "/api/version", null);
+            object v;
+            return d.TryGetValue("trayVersion", out v) && v != null ? Parse(Convert.ToString(v)) : null;
+        }
+
+        /// Downloads the newer program from the same school server and puts it where this one is. True when it is ready to start.
+        public static bool Fetch(string server)
+        {
+            var offered = Offered(server);
+            if (offered == null || offered <= Current) return false;
+            string exe = Application.ExecutablePath, fresh = exe + ".new";
+            var req = (HttpWebRequest)WebRequest.Create(server + "/CampusTray.exe");
+            req.Proxy = null;
+            req.Timeout = req.ReadWriteTimeout = 60000;
+            req.AllowAutoRedirect = false;
+            req.UserAgent = "CampusTray";
+            using (var res = (HttpWebResponse)req.GetResponse())
+            using (var src = res.GetResponseStream())
+            using (var dst = File.Create(fresh)) src.CopyTo(dst);
+            // Only a Windows program that says it is newer than this one; anything else is thrown away.
+            Version got = null;
+            try { got = Parse(FileVersionInfo.GetVersionInfo(fresh).FileVersion); } catch (Exception) { }
+            byte[] head = new byte[2];
+            using (var f = File.OpenRead(fresh)) f.Read(head, 0, 2);
+            if (head[0] != 'M' || head[1] != 'Z' || got == null || got <= Current)
+            {
+                File.Delete(fresh);
+                return false;
+            }
+            CleanUp();
+            File.Move(exe, Old);                    // Windows lets a running program be renamed, not overwritten
+            try { File.Move(fresh, exe); }
+            catch (Exception) { File.Move(Old, exe); throw; }
+            return true;
         }
     }
 
@@ -355,6 +426,8 @@ namespace CampusTray
     {
         readonly NotifyIcon icon = new NotifyIcon();
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 60000 };
+        readonly System.Windows.Forms.Timer updates = new System.Windows.Forms.Timer { Interval = 3 * 60000 };
+        bool updating;
         readonly Control ui = new Control();
         readonly Dictionary<string, DateTime> snoozed = new Dictionary<string, DateTime>();
         readonly ToolStripMenuItem startup = new ToolStripMenuItem("Windows를 켤 때 자동으로 시작");
@@ -379,6 +452,7 @@ namespace CampusTray
             menu.Items.Add("연결 바꾸기", null, delegate { OpenConnect(); });
             menu.Items.Add("이 PC 연결 끊기", null, delegate { Disconnect(); });
             menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("새 버전 확인 (지금 " + (Updater.Current == null ? "개발용" : BuildInfo.Version) + ")", null, delegate { CheckUpdate(true); });
             menu.Items.Add("끝내기", null, delegate { Quit(); });
             menu.Opening += delegate { startup.Checked = Startup.On; };
             icon.ContextMenuStrip = menu;
@@ -387,6 +461,10 @@ namespace CampusTray
             icon.Visible = true;
             timer.Tick += delegate { Check(); };
             timer.Start();
+            Updater.CleanUp();
+            updates.Tick += delegate { updates.Interval = 6 * 3600 * 1000; CheckUpdate(false); };
+            updates.Start();
+            if (Program.Updated) icon.ShowBalloonTip(6000, "CampusView 알림", "새 버전 " + BuildInfo.Version + "(으)로 바뀌었습니다.", ToolTipIcon.Info);
             SystemEvents.PowerModeChanged += Resumed;
             ThreadPool.RegisterWaitForSingleObject(show, delegate { ui.BeginInvoke((Action)OpenList); }, null, -1, false);
             ThreadPool.RegisterWaitForSingleObject(quit, delegate { ui.BeginInvoke((Action)Quit); }, null, -1, true);
@@ -396,9 +474,30 @@ namespace CampusTray
 
         void Resumed(object s, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Resume) ui.BeginInvoke((Action)Check); }
 
+        async void CheckUpdate(bool asked)
+        {
+            if (updating) return;
+            if (!Config.Connected) { if (asked) OpenConnect(); return; }
+            updating = true;
+            string server = Config.Server, error = null;
+            bool ready = false;
+            try { ready = await Task.Run(() => Updater.Fetch(server)); }
+            catch (Exception e) { error = e is ApiError ? e.Message : "새 버전을 받지 못했습니다. " + e.Message; }
+            finally { updating = false; }
+            if (ready)
+            {
+                var args = new List<string>(Program.Args.Where(a => a != "--updated")) { "--updated" };
+                Process.Start(Application.ExecutablePath, string.Join(" ", args.Select(a => "\"" + a + "\"")));
+                Quit();
+            }
+            else if (asked)
+                icon.ShowBalloonTip(6000, "CampusView 알림", error ?? (Updater.Current == null ? "개발용 프로그램이라 스스로 바꾸지 않습니다." : "지금 쓰는 " + BuildInfo.Version + "이(가) 최신입니다."), error == null ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        }
+
         void Quit()
         {
             SystemEvents.PowerModeChanged -= Resumed;
+            updates.Stop();
             timer.Stop();
             icon.Visible = false;
             icon.Dispose();

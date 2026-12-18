@@ -480,6 +480,7 @@
       if (res.needNewPassword) { el('slNew').hidden = false; el('slSubmit').textContent = '등록하고 로그인'; el('slNew1').focus(); return; }
       el('slNew1').value = el('slNew2').value = el('slPassword').value = ''; el('slSubmit').textContent = '로그인';
       await loadSession(); el('staffLoginDialog').close(); priv = {};
+      window.dispatchEvent(new Event('campus-staff-login'));
       if (typeof toast === 'function') toast(`${me.staff.name} 선생님, 환영합니다.`);
       if (el('staffDialog').open) render();
     } catch (x) { el('slError').textContent = x.message; } finally { el('slSubmit').disabled = false; }

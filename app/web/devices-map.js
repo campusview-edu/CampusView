@@ -66,7 +66,7 @@
   function rooms(part, f) { try { return roomsFor(interiorPartId(part), f).filter(r => r.type !== 'door'); } catch { return []; } }
   function hitTest(x, y, f) {
     if (f === 0) return { b: 'outside' };
-    const hits = parts().filter(p => inside(p, x, y) && (f === 5 || f === -1 || p.fs.includes(f))).sort((a, b) => !!a.fill === !!b.fill ? 0 : a.fill ? -1 : 1);
+    const hits = parts().filter(p => inside(p, x, y) && (f === ROOF || f < 0 && bfOf(p) >= -f || p.fs.includes(f))).sort((a, b) => !!a.fill === !!b.fill ? 0 : a.fill ? -1 : 1);
     for (const p of hits) {
       const room = rooms(p, f).find(r => inside(roomRect(p, r), x, y));
       if (room) return { b: p.id, roomId: room.id, room: room.name };
@@ -90,7 +90,7 @@
   }
   function shown(d) {
     if (!placed(d)) return false;
-    if (floor === 'all' ? d.f === -1 : floor !== String(d.f)) return false;
+    if (floor === 'all' ? d.f < 0 : floor !== String(d.f)) return false;
     return belongsToBuilding(d.b || 'unknown', selectedBuilding());
   }
   function groupKey(d) { return d.roomId ? `${d.b}|${d.f}|${d.roomId}` : `${d.b}|${d.f}|@${Math.round(d.x / 2)},${Math.round(d.y / 2)}`; }
@@ -169,7 +169,7 @@
     const s = t.closest?.('[data-dv-seat]');
     if (s) { e.stopPropagation(); return openRoom(s.dataset.dvRoom, s.dataset.dvSeat); }
     const r = t.closest?.('[data-room]');
-    if (r && !t.closest('[data-camera]') && el('seatLayerToggle').checked && r.dataset.roomFloor !== '5') {
+    if (r && !t.closest('[data-camera]') && el('seatLayerToggle').checked && r.dataset.roomFloor !== String(ROOF)) {
       const part = interiorPart(r.dataset.roomBuilding), f = +r.dataset.roomFloor, room = part && rooms(part, f).find(x => x.id === r.dataset.room);
       if (room) { e.stopPropagation(); openRoom(roomKey(part, f, room)); }
     }
@@ -271,7 +271,7 @@
     <label>IP 주소<input id="asIp" maxlength="45" placeholder="10.1.2.30" style="width:140px"></label>
     <label>시리얼<input id="asSerial" maxlength="300" placeholder="여러 개면 쉼표로"></label><br>
     <label>건물<select id="asB"></select></label>
-    <label>층<select id="asF"><option value="">-</option><option value="-1">지하</option><option value="1">1층</option><option value="2">2층</option><option value="3">3층</option><option value="4">4층</option><option value="5">옥상</option><option value="0">실외</option></select></label>
+    <label>층<select id="asF"><option value="">-</option>${floorOptionsHtml()}</select></label>
     <label>실 이름<input id="asRoom" maxlength="60" placeholder="예: 2층 창고"></label>
     <label class="dv-loc">지도 위치 <output id="asLoc"></output><button type="button" id="asPick">📍 지도에서 지정</button><button type="button" id="asUnpick">지우기</button></label>
     <label style="display:grid;width:100%">메모<input id="asNote" maxlength="300"></label>
@@ -419,8 +419,6 @@
     ['태블릿·단말기', ['태블릿단말기', '태블릿', '태블릿pc', '스마트기기', '단말기', '패드', '아이패드', '갤럭시탭', 'tablet']], ['모니터', ['모니터', 'monitor']],
     ['전자칠판·TV', ['전자칠판tv', '전자칠판', 'tv', '티비', '텔레비전']], ['프로젝터', ['프로젝터', '빔프로젝터', '빔']],
     ['네트워크 장비', ['네트워크장비', '네트워크', '스위치', '허브', '공유기', 'ap', '무선ap']], ['충전 보관함', ['충전보관함', '충전함', '보관함', '충전카트']], ['기타', ['기타']]];
-  const FLOOR_TEXT = { '-1': '지하', '0': '실외', '5': '옥상' };
-  const floorText = f => f === null || f === undefined || f === '' ? '' : FLOOR_TEXT[f] || f + '층';
   const STATUS_WORDS = { 정상: '사용', 사용중: '사용', 운영: '사용', 운용: '사용', 사용: '사용', 고장: '고장', 수리: '점검 필요', 점검: '점검 필요', 점검필요: '점검 필요', 보관: '보관', 대기: '보관', 미사용: '보관', 폐기: '폐기 예정', 폐기예정: '폐기 예정', 불용: '폐기 예정' };
   const parseStatus = v => { const s = norm(v); return !s ? undefined : statuses.find(x => norm(x) === s) ?? STATUS_WORDS[s] ?? null; };
   // 20230308, 2023.3.8, 2023-03-08, 2023년, 엑셀 날짜 숫자 → 2023-03-08 / 2023
@@ -442,18 +440,12 @@
   function findRoomAnywhere(name) {
     if (!name) return null;
     const hits = [];
-    for (const p of parts()) for (const f of [-1, 1, 2, 3, 4, 5]) for (const r of rooms(p, f)) if (norm(r.name) === norm(name)) hits.push({ b: p.id, f });
+    for (const p of parts()) for (const f of [...basementList(p), ...p.fs, ROOF]) for (const r of rooms(p, f)) if (norm(r.name) === norm(name)) hits.push({ b: p.id, f });
     const uniq = [...new Map(hits.map(x => [x.b + '|' + x.f, x])).values()];
     return uniq.length === 1 ? uniq[0] : uniq.length ? 'many' : null;
   }
   function parseKind(v) { const s = norm(v); if (!s) return undefined; return KIND_WORDS.find(([, w]) => w.includes(s))?.[0] ?? null; }
-  function parseFloor(v) {
-    const s = norm(v); if (!s) return undefined;
-    if (/^(지하|지하1층|b1|b1f|-1)$/.test(s)) return -1;
-    if (/^(옥상|rf|5)$/.test(s)) return 5;
-    if (/^(실외|외부|0)$/.test(s)) return 0;
-    const m = s.match(/^([1-4])(층|f)?$/); return m ? +m[1] : null;
-  }
+  const parseFloor = floorFromText;   // app.js: 지하1~3층, 1~10층, 옥상, 실외
   function parseBuilding(v) {
     const s = norm(v); if (!s) return undefined;
     return buildingIds().find(id => norm(id) === s || norm(bname(id)) === s || norm(bname(id)).replace(/동$/, '') === s.replace(/동$/, '')) ?? null;
@@ -481,14 +473,14 @@
     const guide = [['정보화기기 목록 작성 안내'], [''],
       ['1. 「정보화기기」 시트에 한 줄에 한 기기(또는 같은 곳에 모아 둔 같은 기기 묶음)를 적습니다. 종류는 꼭 적어야 합니다.'],
       ['2. 창고·보관함에 모아 둔 기기는 한 줄에 수량을 적고 상태를 「보관」으로 고릅니다. 예) 노트북 · 수량 30 · 보관 · 2층 창고'],
-      ['3. 종류·상태·건물·층은 칸을 누르면 나오는 목록에서 고릅니다. 층은 지하, 1층~4층, 옥상, 실외로 적습니다.'],
+      ['3. 종류·상태·건물·층은 칸을 누르면 나오는 목록에서 고릅니다. 층은 지하1층~지하3층, 1층~10층, 옥상, 실외로 적습니다.'],
       ['4. 시스템번호 칸은 현황판이 붙인 번호입니다. 지우거나 고치지 마세요. 새로 추가하는 줄은 비워 둡니다. 관리번호는 학교 관리대장의 번호를 적습니다.'],
       ['5. 시스템번호나 관리번호가 같은 줄은 그 기기를 수정합니다. 빈 칸은 기존 값을 유지합니다. 목록에서 지운 줄은 삭제되지 않으니 삭제는 화면에서 하세요. 도입일자는 2023-03-08, 20230308, 2023 모두 됩니다.'],
       ['6. 실 이름을 지도(실내 편집)의 실 이름과 똑같이 적으면 지도 위치가 자동으로 잡힙니다. 다르면 나중에 [지도에서 지정]으로 고칩니다.'],
       ['7. 다 적었으면 「Excel 통합 문서(*.xlsx)」로 저장하고 [엑셀 올리기]로 올립니다.'], [''],
       ['※ 기기 목록과 사용자 이름은 학교 내부 자료입니다. 외부로 보내거나 인터넷에 올리지 마세요.']];
     await download('/xlsx/template', { sheets: [
-      { name: '정보화기기', rows, widths: AS_COLS.map(c => c[2]), lists: { [AS_LIST_COL('kind')]: kinds, [AS_LIST_COL('status')]: statuses, [AS_LIST_COL('b')]: buildingIds().map(bname), [AS_LIST_COL('f')]: ['지하', '1층', '2층', '3층', '4층', '옥상', '실외'] } },
+      { name: '정보화기기', rows, widths: AS_COLS.map(c => c[2]), lists: { [AS_LIST_COL('kind')]: kinds, [AS_LIST_COL('status')]: statuses, [AS_LIST_COL('b')]: buildingIds().map(bname), [AS_LIST_COL('f')]: FLOOR_CHOICES.map(floorText) } },
       { name: '작성 안내', rows: guide, widths: [110], header: false }] }, `정보화기기_목록_${new Date().toISOString().slice(0, 10)}.xlsx`);
     say(el('assetDialog'), `엑셀 양식을 내려받았습니다(현재 ${assets.length}줄 포함). 고친 뒤 [엑셀 올리기]로 올리세요.`);
   });

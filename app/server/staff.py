@@ -504,10 +504,43 @@ def parse_import(db, rows):
 
 
 # ------------------------------------------------------------------ writes
+def _by_name(db, name, password):
+    """이름 → 교직원 코드. 고를 목록(list), 실패(status, message), 또는 코드(str)."""
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 40 or not isinstance(password, str) or len(password) > 128:
+        return 400, '이름과 비밀번호를 확인하세요.'
+    name = ' '.join(name.split())
+    rows = [r for r in db.execute('SELECT id, payload, pw_salt, pw_hash FROM staff')
+            if ' '.join(str(json.loads(r['payload']).get('name', '')).split()) == name and json.loads(r['payload']).get('active') is not False]
+    for r in rows:
+        if r['pw_hash'] and hmac.compare_digest(_hash(password, r['pw_salt']), r['pw_hash']):
+            return r['id']
+    fresh = [r for r in rows if not r['pw_hash']]
+    if len(fresh) > 1:
+        initial = db.execute("SELECT value FROM settings WHERE key='staffInitial'").fetchone()
+        initial = json.loads(initial['value']) if initial else None
+        if initial and hmac.compare_digest(_hash(password, initial['salt']), initial['hash']):
+            return [{'id': r['id'], 'dept': json.loads(r['payload']).get('dept', ''), 'subject': json.loads(r['payload']).get('subject', '')} for r in fresh]
+        return 401, '이름 또는 비밀번호가 일치하지 않습니다.'
+    if fresh:
+        return fresh[0]['id']
+    if rows:
+        return rows[0]['id']        # 등록을 마친 계정: 아래에서 비밀번호 불일치로 처리하고 기록을 남깁니다
+    return 401, '이름 또는 비밀번호가 일치하지 않습니다.'
+
+
 def _login(handler, db, data):
     if not handler.store.allowed_attempt(handler.client_address[0]):
         return handler.fail(429, '로그인 시도가 많습니다. 15분 뒤 다시 시도하세요.')
     sid, password, new = data.get('staffId'), data.get('password'), data.get('newPassword')
+    if sid is None and 'name' in data:
+        # 첫 화면 로그인 창: 명렬을 보여 주지 않고 이름을 직접 적습니다. 동명이인은 비밀번호로 가려내고,
+        # 처음 등록하는 동명이인이 여럿이면 초기 비밀번호가 맞은 뒤에만 부서·과목으로 고르게 합니다.
+        found = _by_name(db, data.get('name'), password)
+        if isinstance(found, tuple):
+            return handler.fail(*found)
+        if isinstance(found, list):
+            return handler.reply(200, {'choose': found})
+        sid = found
     if not isinstance(sid, str) or not STAFF_ID.fullmatch(sid) or not isinstance(password, str) or len(password) > 128 \
             or new is not None and (not isinstance(new, str) or len(new) > 128):
         return handler.fail(400, '이름과 비밀번호를 확인하세요.')
