@@ -12,5 +12,5 @@ window.CampusAPI={
  session(){return this.request('/api/session')},
  state(revision){return this.request('/api/state'+(revision===undefined?'':'?since='+revision))},
  auth(path,data,csrf){return this.request('/api/'+path,{method:'POST',headers:csrf?{'X-CSRF-Token':csrf}:{},body:JSON.stringify(data)})},
- save(state,revision,csrf){return this.request('/api/state',{method:'PUT',headers:{'If-Match':String(revision),'X-CSRF-Token':csrf},body:JSON.stringify({schema:'geoje-jungang-v2',...state})})}
+ save(state,revision,csrf){return this.request('/api/state',{method:'PUT',headers:{'If-Match':String(revision),'X-CSRF-Token':csrf},body:JSON.stringify({schema:'campusview-v3',...state})})}
 };

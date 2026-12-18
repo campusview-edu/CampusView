@@ -122,8 +122,9 @@ window.Map3D = (() => {
   const live = b => !b.deleted && b.fs && b.fs.length;
   const partId = b => interiorPartId(b);
   const shown = b => belongsToBuilding(b.id, selectedBuilding());
-  const floorY = f => (f - 1) * FH;
-  function maxFloor() { return floor === 'all' || ['-1', '0', 'unknown', '5'].includes(floor) ? 99 : +floor; }
+  const floorY = f => f < 0 ? f * FH : (f - 1) * FH;   // 지하 -1~-3은 땅 아래, 옥상(ROOF)은 따로 계산
+  // 고른 층까지만 그립니다. 지하 층을 고르면 그 층까지 땅 아래만 보입니다.
+  function maxFloor() { return floor === 'all' || ['0', 'unknown', String(ROOF)].includes(floor) ? 99 : +floor; }
 
   function furnish(g, type, x0, z0, w, d, y) {
     const desk = (x, z) => { g.box(x, y + .62, z, .9, .07, .6, C.desk); g.box(x - .38, y, z, .06, .62, .5, C.metal); g.box(x + .38, y, z, .06, .62, .5, C.metal); g.box(x, y + .38, z + .55, .42, .05, .4, C.chair); };
@@ -200,9 +201,9 @@ window.Map3D = (() => {
     ground = mesh(groundGeo());
     for (const [list, conn] of [[BLDGS, false], [CONNS, true]]) for (const b of list) {
       if (!live(b)) continue;
-      const fs = [...b.fs].filter(f => f >= 1).sort((a, c) => a - c), top = Math.max(...fs), floors = [];
+      const fs = [...(conn ? [] : basementList(b)), ...[...b.fs].filter(f => f >= 1).sort((a, c) => a - c)], top = Math.max(...b.fs), floors = [];
       for (const f of fs) floors.push({ f, floor: mesh(floorGeo(b, f, conn)), walls: Object.fromEntries('nsew'.split('').map(s => [s, mesh(wallGeo(b, f, s, conn))])) });
-      const base = fs[0] > 1 ? mesh(new Geo().box(b.x + b.w / 2, -.04, b.y + b.d / 2, b.w - .4, floorY(fs[0]) - .35 + .04, b.d - .4, C.base)) : null;
+      const base = b.fs[0] > 1 ? mesh(new Geo().box(b.x + b.w / 2, -.04, b.y + b.d / 2, b.w - .4, floorY(b.fs[0]) - .35 + .04, b.d - .4, C.base)) : null;
       parts.push({ b, conn, floors, top, base, roof: mesh(roofGeo(b, top)) });
     }
     dirty = true;
@@ -210,12 +211,12 @@ window.Map3D = (() => {
   const NORMAL = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] };
   const I4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   function items() {
-    const out = [[ground, I4]], cx = Math.sin(view.yaw), cz = Math.cos(view.yaw), maxF = maxFloor();
+    const maxF = maxFloor(), out = maxF < 0 ? [] : [[ground, I4]], cx = Math.sin(view.yaw), cz = Math.cos(view.yaw);
     for (const p of parts) {
       if (!shown(p.b)) continue;
-      const topShown = Math.min(maxF, p.top); if (p.base) out.push([p.base, I4]);
+      const topShown = Math.min(maxF, p.top); if (p.base && maxF > 0) out.push([p.base, I4]);
       for (const f of p.floors) {
-        if (f.f > topShown) continue; out.push([f.floor, I4]);
+        if (f.f > topShown || f.f < 0 && maxF > 0) continue; out.push([f.floor, I4]);
         const open = view.cut;
         for (const s of 'nsew') { const [u, v] = NORMAL[s]; if (open && u * cx + v * cz > .12) continue; out.push([f.walls[s], I4]); }
       }
@@ -226,12 +227,12 @@ window.Map3D = (() => {
   const colorOf = c => { try { return cameraColor(c, false); } catch { return '#dc2626'; } };
   function camPoint(c) {
     const b = BLDGS.find(b => b.id === c.b) || CONNS.find(b => b.id === c.b);
-    const y = c.f === 0 || c.f === null || c.f === undefined ? 3 : c.f === 5 ? (b ? Math.max(...b.fs) : 4) * FH + 1 : floorY(c.f) + 2.6, ground = c.f === 0 || c.f === null || c.f === undefined ? .15 : c.f === 5 ? y - 1 : floorY(c.f) + .2;
+    const y = c.f === 0 || c.f === null || c.f === undefined ? 3 : c.f === ROOF ? (b ? Math.max(...b.fs) : 4) * FH + 1 : floorY(c.f) + 2.6, ground = c.f === 0 || c.f === null || c.f === undefined ? .15 : c.f === ROOF ? y - 1 : floorY(c.f) + .2;
     return { x: c.x, y, z: c.y, ground };
   }
   function visibleCameras() {
     if (!document.getElementById('markers').checked) return [];
-    return filtered().filter(c => c.x !== null && c.y !== null && c.f !== -1 && c.f !== undefined);
+    return filtered().filter(c => c.x !== null && c.y !== null && (!(c.f < 0) || maxFloor() < 0) && c.f !== undefined);
   }
   function cameraGeo(list) {
     const g = new Geo(), cg = new Geo(); markers = [];
@@ -320,10 +321,10 @@ precision mediump float;void main(){}`;
   function deviceGroups() {
     const list = window.CampusDeviceMap?.badgeGroups?.() || [], maxF = maxFloor(), out = [];
     for (const g of list) {
-      if (g.f === -1 || !belongsToBuilding(g.b || 'unknown', selectedBuilding())) continue;
+      if (g.f < 0 && maxFloor() > 0 || !belongsToBuilding(g.b || 'unknown', selectedBuilding())) continue;
       if (g.f >= 1 && g.f <= 4 && g.f > maxF) continue;
       const part = [...BLDGS, ...CONNS].find(b => b.id === g.b && live(b)), roof = part ? Math.max(...part.fs) : 4;
-      const y = g.f === 0 ? 1.6 : g.f === 5 ? floorY(roof + 1) + 1 : floorY(g.f) + 1.6;
+      const y = g.f === 0 ? 1.6 : g.f === ROOF ? floorY(roof + 1) + 1 : floorY(g.f) + 1.6;
       out.push({ ...g, p: [g.x, y, g.y] });
     }
     return out;

@@ -64,7 +64,33 @@ hours = _module('hours')
 hours.bind(timetable, staff, swaps)
 maker = _module('maker')
 maker.bind(timetable, staff)
-SCHEMA = 'geoje-jungang-v2'
+SCHEMA = 'campusview-v3'
+OLD_SCHEMA = 'geoje-jungang-v2'
+# 층 번호(1.2.8~): 지하 -1~-3, 지상 1~10, 옥상 99, 실외 0. 지하층 수는 건물마다 bf(0~3)로 정한다.
+# 예전 v2 자료는 지하가 B·D동 한 층뿐이고 옥상이 5였다. upgrade_state가 v3로 바꾼다.
+ROOF = 99
+FLOORS = frozenset((-3, -2, -1, 0, *range(1, 11), ROOF))
+
+
+def upgrade_state(data):
+    """v2 자료(옥상=5, 지하는 B·D동만)를 v3로 바꾼 사본을 돌려준다. v2가 아니면 그대로 돌려준다."""
+    if not isinstance(data, dict) or data.get('schema') != OLD_SCHEMA:
+        return data
+    out = json.loads(json.dumps(data))
+    out['schema'] = SCHEMA
+    for c in out.get('cameras') if isinstance(out.get('cameras'), list) else []:
+        if isinstance(c, dict) and type(c.get('f')) is int and c['f'] == 5:
+            c['f'] = ROOF
+    structure = out.get('structure')
+    if isinstance(structure, dict) and isinstance(structure.get('buildings'), list):
+        for b in structure['buildings']:
+            if isinstance(b, dict) and b.get('id') in ('B', 'D') and 'bf' not in b:
+                b['bf'] = 1
+    if isinstance(out.get('interiors'), dict):
+        out['interiors'] = {(k[:-2] + ':' + str(ROOF) if isinstance(k, str) and k.endswith(':5') else k): v
+                            for k, v in out['interiors'].items()}
+    return out
+
 MAX_BODY = 48 * 1024 * 1024
 SESSION_SECONDS = 8 * 3600
 HASH_ROUNDS = 600_000
@@ -141,9 +167,7 @@ def validate_state(data):
         if 'installationType' in c and c['installationType'] not in ('installed', 'planned'):
             return False
         f = c.get('f')
-        if f is not None and (type(f) is not int or f not in (-1, 0, 1, 2, 3, 4, 5)):
-            return False
-        if f == -1 and c['b'] not in ('B', 'D'):
+        if f is not None and (type(f) is not int or f not in FLOORS):
             return False
         if not all(k in c and (c[k] is None or number(c[k]) and -100 <= c[k] <= 200) for k in ('x', 'y')):
             return False
@@ -184,12 +208,14 @@ def validate_state(data):
                 return False
             if 'deleted' in b and type(b['deleted']) is not bool: return False
             fs = b.get('fs')
-            if not isinstance(fs, list) or not 1 <= len(fs) <= 4 or any(type(f) is not int or f not in (1, 2, 3, 4) for f in fs) or fs != list(range(fs[0], fs[0] + len(fs))):
+            if not isinstance(fs, list) or not 1 <= len(fs) <= 10 or any(type(f) is not int or not 1 <= f <= 10 for f in fs) or fs != list(range(fs[0], fs[0] + len(fs))):
+                return False
+            if 'bf' in b and (key != 'buildings' or type(b['bf']) is not int or not 0 <= b['bf'] <= 3):
                 return False
     if not isinstance(interiors, dict) or len(interiors) > 250:
         return False
     for key, rooms in interiors.items():
-        if not re.fullmatch(r'(?:A|B|C|D|hall|custom-[a-z0-9-]{1,60}):[1-4]|(?:B|D):(?:-1|5)|conn-[0-6]:[1-4]', key) or not isinstance(rooms, list) or len(rooms) > 100:
+        if not re.fullmatch(r'(?:A|B|C|D|hall|custom-[a-z0-9-]{1,60}):(?:-[1-3]|[1-9]|10|99)|conn-[0-6]:(?:[1-9]|10)', key) or not isinstance(rooms, list) or len(rooms) > 100:
             return False
         room_ids = set()
         for r in rooms:
@@ -206,6 +232,9 @@ def validate_state(data):
                 return False
             room_ids.add(r['id'])
     building_ids = {b['id'] for b in structure['buildings']}
+    basements = {b['id']: b.get('bf', 0) for b in structure['buildings']}
+    # 지도에 놓인 지하 CCTV는 그 건물에 그 지하층이 있어야 한다(미배치 기록은 층만 기억해 둔다).
+    if any(type(c.get('f')) is int and c['f'] < 0 and c['positionStatus'] != '미배치' and basements.get(c['b'], 0) < -c['f'] for c in cameras): return False
     if any(c['b'].startswith('custom-') and c['b'] not in building_ids for c in cameras): return False
     if any(k.split(':')[0].startswith('custom-') and k.split(':')[0] not in building_ids for k in interiors): return False
     return True
@@ -246,16 +275,65 @@ class Store:
             alerts.initialize(db)
             reminders.initialize(db)
             maker.initialize(db)
-            seed = json.loads((ROOT / 'server/seed.json').read_text())
+            seed = upgrade_state(json.loads((ROOT / 'server/seed.json').read_text()))
             if not validate_state(seed):
                 raise RuntimeError('Invalid bundled seed')
             if not db.execute('SELECT 1 FROM state WHERE id=1').fetchone():
                 plans.import_seed_assets(db, ROOT)
             db.execute('INSERT OR IGNORE INTO state VALUES(1,1,?,?,?)', (now(), '초기 자료', json.dumps(seed, ensure_ascii=False)))
+        self.migrate_floors()
         try:
             self.path.chmod(0o600)
         except OSError:
             pass
+
+    def migrate_floors(self):
+        """1.2.8: 예전 층 자료(옥상 5, 지하는 B·D동 한 층)를 새 층 번호로 한 번만 바꾼다.
+
+        구조도·CCTV(state), 정보화기기·프린터의 층, 실 배치도의 자리·가구 열쇠를 함께 바꾸고,
+        바꾸기 전 DB를 runtime/campus-before-1.2.8.db 로 복사해 둔다. 저장 이력(history)은
+        그대로 두며, 내려받아 불러오면 화면이 같은 방식으로 바꾼다."""
+        with self.connect() as db:
+            if db.execute("SELECT 1 FROM settings WHERE key='floorModel' AND value='v3'").fetchone():
+                return
+            row = db.execute('SELECT payload FROM state WHERE id=1').fetchone()
+            payload = json.loads(row['payload']) if row else None
+            old_state = isinstance(payload, dict) and payload.get('schema') == OLD_SCHEMA
+            old_rooms = db.execute("SELECT COUNT(*) FROM seats WHERE room LIKE '%|5|%'").fetchone()[0] + \
+                db.execute("SELECT COUNT(*) FROM furniture WHERE room LIKE '%|5|%'").fetchone()[0]
+            old_devices = any(json.loads(r['payload']).get('f') == 5 for t in ('printers', 'assets')
+                              for r in db.execute(f'SELECT payload FROM {t}'))
+        if old_state or old_rooms or old_devices:
+            backup = self.path.with_name(self.path.stem + '-before-1.2.8' + self.path.suffix)
+            if not backup.exists():
+                src, dst = sqlite3.connect(self.path, timeout=10), sqlite3.connect(backup)
+                try:
+                    src.backup(dst)
+                finally:
+                    dst.close(); src.close()
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if old_state:
+                new = upgrade_state(payload)
+                if not validate_state(new):
+                    print('[CampusView] 층 자료를 새 방식으로 바꾼 결과를 확인하지 못했습니다. 바꾼 자료를 저장하되 백업 파일을 남겨 둡니다.')
+                db.execute('UPDATE state SET payload=? WHERE id=1', (json.dumps(new, ensure_ascii=False),))
+            for table in ('printers', 'assets'):
+                for r in db.execute(f'SELECT id, payload FROM {table}').fetchall():
+                    item = json.loads(r['payload'])
+                    if item.get('f') == 5 and type(item['f']) is int:
+                        item['f'] = ROOF
+                        db.execute(f'UPDATE {table} SET payload=? WHERE id=?', (json.dumps(item, ensure_ascii=False), r['id']))
+            for table in ('seats', 'furniture'):
+                for r in db.execute(f'SELECT * FROM {table}').fetchall():
+                    b, sep, rest = r['room'].partition('|')
+                    f, sep2, room = rest.partition('|')
+                    if sep and sep2 and f == '5':
+                        key = f'{b}|{ROOF}|{room}'
+                        db.execute(f'DELETE FROM {table} WHERE room=?', (r['room'],))
+                        db.execute(f'INSERT OR REPLACE INTO {table} VALUES(?,?,?,?)', (key, r['payload'], r['updated_at'], r['updated_by']))
+            db.execute("INSERT OR REPLACE INTO settings VALUES('floorModel','v3')")
+            db.commit()
 
     @contextmanager
     def connect(self):
@@ -634,6 +712,7 @@ class Handler(BaseHTTPRequestHandler):
                 token, csrf = self.store.issue_session(db, user['username']); db.commit()
                 return self.reply(200, {'authenticated': True, 'username': user['username'], 'csrfToken': csrf}, self.session_cookie(token))
             if path == '/api/state' and self.command == 'PUT':
+                data = upgrade_state(data)   # 1.2.7 이전 화면이 열려 있던 창에서 저장해도 v3로 받는다
                 try:
                     valid = validate_state(data)
                 except (TypeError, ValueError, KeyError):

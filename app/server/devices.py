@@ -58,7 +58,7 @@ def clean_place(data, out):
     f = data.get('f')
     if f in ('', None):
         out['f'] = None
-    elif isinstance(f, int) and not isinstance(f, bool) and -1 <= f <= 5:
+    elif isinstance(f, int) and not isinstance(f, bool) and (-3 <= f <= 10 or f == 99):   # 지하 -1~-3, 1~10층, 옥상 99, 실외 0
         out['f'] = f
     else:
         raise ValueError('층 값이 올바르지 않습니다.')
@@ -160,7 +160,7 @@ def clean_asset(data):
     return out
 
 
-SEAT_ROOM = re.compile(r'[A-Za-z0-9_\-]{1,40}\|-?[0-5]\|[^|\x00-\x1f]{1,100}')
+SEAT_ROOM = re.compile(r'[A-Za-z0-9_\-]{1,40}\|(?:-[1-3]|[0-9]|10|99)\|[^|\x00-\x1f]{1,100}')
 SEAT_LIMIT = 200
 
 

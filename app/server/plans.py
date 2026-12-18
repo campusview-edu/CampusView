@@ -67,8 +67,8 @@ def convert(raw, current, validate):
     for i,b in enumerate(buildings):
         if not isinstance(b,dict):raise ValueError('건물 형식이 올바르지 않습니다.')
         first,last=b.get('firstFloor'),b.get('lastFloor')
-        if type(first) is not int or type(last) is not int or not 1<=first<=last<=4:
-            raise ValueError('초안은 현재 1~4층만 지원합니다.')
+        if type(first) is not int or type(last) is not int or not 1<=first<=last<=10:
+            raise ValueError('초안은 현재 지상 1~10층만 지원합니다.')
         bid='custom-ai-'+secrets.token_hex(6)
         new={'id':bid,'name':b.get('name'),'fs':list(range(first,last+1)),**{k:b.get(k) for k in ('x','y','w','d')}}
         structure['buildings'].append(new)
