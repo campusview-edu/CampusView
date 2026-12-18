@@ -3,6 +3,18 @@
 // app.js의 전역 함수(draw, project, elevation, roomsFor …)를 읽기만 하고, draw() 뒤에 표시층을 덧그립니다.
 (function () {
   const KIND_ICON = { '프린터': '🖨', '데스크톱': '🖥', '노트북': '💻', '태블릿·단말기': '📱', '모니터': '▭', '전자칠판·TV': '📺', '프로젝터': '📽', '네트워크 장비': '📶', '충전 보관함': '🔋', '기타': '▪' };
+  // 지도 표시용 장비 배지(app/web/props/icons/device/). 종류와 이름으로 고르고, 맞는 배지가 없으면 위의 글자 아이콘을 씁니다.
+  const BADGE_TITLE = { dev_printer: '프린터', dev_server: '서버', dev_switch: '네트워크 스위치', dev_ap: '무선 AP', dev_cctv: 'CCTV·녹화기', dev_pc: '컴퓨터' };
+  function badgeOf(d) {
+    const name = `${d.name || ''} ${d.model || ''}`;
+    if (d.kind === '프린터') return 'dev_printer';
+    if (/서버|server|NAS|스토리지/i.test(name)) return 'dev_server';
+    if (/CCTV|NVR|DVR|녹화기|감시/i.test(name)) return 'dev_cctv';
+    if (d.kind === '네트워크 장비') return /(^|[^a-z])AP([^a-z]|$)|무선|와이파이|wi-?fi/i.test(name) ? 'dev_ap' : 'dev_switch';
+    if (['데스크톱', '노트북', '모니터'].includes(d.kind)) return 'dev_pc';
+    return null;
+  }
+  const badgeHref = b => `/props/icons/device/${b}.svg`;
   let printers = [], assets = [], kinds = [], statuses = [], seatRooms = {}, furnRooms = {}, furnKinds = {}, busy = false, editing = null, focusKey = null, picking = null, down = null;
   const admin = () => typeof authState !== 'undefined' && !!authState.authenticated;
   const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -34,9 +46,14 @@
   async function load() {
     const [p, a, s, f] = await Promise.all([api('/printers'), api('/assets'), api('/seats'), api('/furniture')]);
     printers = p.printers; assets = a.assets; kinds = a.kinds; statuses = a.statuses; seatRooms = s.rooms; furnRooms = f.rooms; furnKinds = f.kinds;
-    fillSeatNames(); redraw();
+    fillSeatNames(); redraw(); share();
   }
   function redraw() { if (typeof draw === 'function') draw(); }
+  // 입체 3D(map3d.js)가 가구 배치와 장비 배지를 읽어 그립니다. 자료가 바뀌면 다시 그리게 알립니다.
+  function share() {
+    window.CampusFurniture = { rooms: furnRooms, kinds: furnKinds };
+    window.Map3D?.sync();
+  }
 
   // ---------------------------------------------------------------- geometry
   function unproject(px, py, z) {
@@ -83,25 +100,36 @@
     return [...map].map(([key, list]) => ({ key, list, x: list.reduce((n, d) => n + d.x, 0) / list.length, y: list.reduce((n, d) => n + d.y, 0) / list.length, b: list[0].b, f: list[0].f }));
   }
   function summary(list) {
-    const count = {};
-    for (const d of list) count[d.kind] = (count[d.kind] || 0) + d.qty;
-    return Object.entries(count).sort((a, b) => b[1] - a[1]);
+    const count = new Map();
+    for (const d of list) {
+      const badge = badgeOf(d), key = badge || d.kind, it = count.get(key) || { badge, icon: KIND_ICON[d.kind] || '▪', title: badge ? BADGE_TITLE[badge] : d.kind, n: 0 };
+      it.n += d.qty; count.set(key, it);
+    }
+    return [...count.values()].sort((a, b) => b.n - a.n);
   }
   function layer() {
     let out = '';
     if (el('dvLayerToggle').checked) {
       for (const g of groups(items().filter(shown))) {
         const p = project(g.x, g.y, z(g.b, g.f, 2)), storage = g.list.every(d => d.status === '보관');
-        const parts = summary(g.list), label = (storage ? '📦 ' : '') + parts.slice(0, 3).map(([k, n]) => `${KIND_ICON[k] || '▪'}${n}`).join(' ') + (parts.length > 3 ? ' …' : '');
-        const width = Array.from(label).reduce((n, c) => n + (/[\x20-\x7e]/.test(c) ? 6.4 : 13), 12), top = p[1] - 30;
+        const parts = summary(g.list), top = p[1] - 32, slots = [];
+        let x = 6;
+        if (storage) { slots.push({ x, text: '📦' }); x += 17; }
+        for (const it of parts.slice(0, 3)) {
+          if (it.badge) { slots.push({ x, badge: it.badge }); x += 19; } else { slots.push({ x, text: it.icon }); x += 15; }
+          slots.push({ x, text: String(it.n) }); x += String(it.n).length * 6.6 + 6;
+        }
+        if (parts.length > 3) { slots.push({ x, text: '…' }); x += 12; }
+        const width = x + 2, left = p[0] - width / 2;
+        const inner = slots.map(s => s.badge ? `<image href="${badgeHref(s.badge)}" x="${left + s.x}" y="${top + 3}" width="17" height="17" pointer-events="none"/>`
+          : `<text x="${left + s.x}" y="${top + 16}" font-size="11" font-weight="600" fill="#1f2937" pointer-events="none">${h(s.text)}</text>`).join('');
         const title = `${where(g.list[0])}\n` + g.list.slice(0, 12).map(d => `${d.kind} · ${d.name}${d.qty > 1 ? ` ${d.qty}대` : ''} · ${d.status}`).join('\n') + (g.list.length > 12 ? `\n외 ${g.list.length - 12}건` : '');
         const focused = focusKey === g.key;
         out += `<g data-dv-group="${h(g.key)}" style="cursor:pointer" role="button" tabindex="0" aria-label="${h(title)}"><title>${h(title)}</title>
           ${focused ? `<circle cx="${p[0]}" cy="${p[1]}" r="22" fill="none" stroke="#f59e0b" stroke-width="4"><animate attributeName="r" values="12;30;12" dur="1.4s" repeatCount="indefinite"/></circle>` : ''}
-          <line x1="${p[0]}" y1="${p[1]}" x2="${p[0]}" y2="${top + 20}" stroke="${storage ? '#b45309' : '#0f766e'}" stroke-width="1.5"/>
+          <line x1="${p[0]}" y1="${p[1]}" x2="${p[0]}" y2="${top + 23}" stroke="${storage ? '#b45309' : '#0f766e'}" stroke-width="1.5"/>
           <circle cx="${p[0]}" cy="${p[1]}" r="3" fill="${storage ? '#b45309' : '#0f766e'}"/>
-          <rect x="${p[0] - width / 2}" y="${top}" width="${width}" height="20" rx="6" fill="${storage ? '#fef3c7' : 'white'}" stroke="${storage ? '#b45309' : '#0f766e'}" stroke-width="${focused ? 3 : 1.5}"/>
-          <text x="${p[0]}" y="${top + 14}" text-anchor="middle" font-size="11" font-weight="600" fill="#1f2937" pointer-events="none">${h(label)}</text></g>`;
+          <rect x="${left}" y="${top}" width="${width}" height="23" rx="6" fill="${storage ? '#fef3c7' : 'white'}" stroke="${storage ? '#b45309' : '#0f766e'}" stroke-width="${focused ? 3 : 1.5}"/>${inner}</g>`;
       }
     }
     if (el('seatLayerToggle').checked && /^-?[0-4]$/.test(floor)) {
@@ -621,7 +649,7 @@
     const devs = roomDevices();
     for (const d of devs) {
       const x = PAD + W * Math.max(0, Math.min(1, (d.x - rp.rect.x) / rp.rect.w)), y = PAD + H * Math.max(0, Math.min(1, (d.y - rp.rect.y) / rp.rect.d));
-      out += `<g pointer-events="visible"><title>${h(`${d.kind} · ${d.name}${d.qty > 1 ? ` ${d.qty}대` : ''} · ${d.status}`)}</title><circle cx="${x}" cy="${y}" r="11" fill="${d.status === '보관' ? '#fef3c7' : '#ccfbf1'}" stroke="#0f766e"/><text x="${x}" y="${y + 5}" text-anchor="middle" font-size="13" pointer-events="none">${KIND_ICON[d.kind] || '▪'}</text></g>`;
+      out += `<g pointer-events="visible"><title>${h(`${d.kind} · ${d.name}${d.qty > 1 ? ` ${d.qty}대` : ''} · ${d.status}`)}</title><circle cx="${x}" cy="${y}" r="11" fill="${d.status === '보관' ? '#fef3c7' : '#ccfbf1'}" stroke="#0f766e"/>${badgeOf(d) ? `<image href="${badgeHref(badgeOf(d))}" x="${x - 9}" y="${y - 9}" width="18" height="18" pointer-events="none"/>` : `<text x="${x}" y="${y + 5}" text-anchor="middle" font-size="13" pointer-events="none">${KIND_ICON[d.kind] || '▪'}</text>`}</g>`;
     }
     out += `<text x="${PAD + W / 2}" y="${PAD - 4}" text-anchor="middle" font-size="10" fill="#64748b">N · 북</text>`;
     svg.innerHTML = out;
@@ -696,7 +724,7 @@
   el('rpSave').onclick = () => act(el('roomPlanDialog'), async () => {
     furnRooms = (await api('/furniture', { room: rp.key, items: rp.furn.map(({ id, kind, x, y, w, d, rot }) => ({ id, kind, x, y, w, d, rot })) })).rooms;
     seatRooms = (await api('/seats', { room: rp.key, seats: rp.seats.map(({ id, name, note, x, y, w, d, staffId }) => ({ id, name: name.trim(), note: note.trim(), x, y, w, d, ...(staffId ? { staffId } : {}) })) })).rooms;
-    rp.dirty = false; fillSeatNames(); redraw(); say(el('roomPlanDialog'), '자리와 가구 배치를 저장했습니다.');
+    rp.dirty = false; fillSeatNames(); redraw(); share(); say(el('roomPlanDialog'), '자리와 가구 배치를 저장했습니다.');
   });
   el('roomPlanDialog').querySelector('.close').onclick = () => { if (rp?.dirty && admin() && !confirm('저장하지 않은 자리 변경이 있습니다. 닫을까요?')) return; el('roomPlanDialog').close(); };
   el('roomPlanDialog').addEventListener('cancel', e => { if (rp?.dirty && admin() && !confirm('저장하지 않은 자리 변경이 있습니다. 닫을까요?')) e.preventDefault(); });
@@ -728,11 +756,17 @@
   }
   el('seatSearch').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); findSeat(el('seatSearch').value); } });
   el('seatSearch').addEventListener('change', () => { if (el('seatNames').querySelector(`option[value="${CSS.escape(el('seatSearch').value)}"]`)) findSeat(el('seatSearch').value); });
-  el('dvLayerToggle').onchange = el('seatLayerToggle').onchange = redraw;
+  el('dvLayerToggle').onchange = el('seatLayerToggle').onchange = () => { redraw(); window.Map3D?.sync(); };
   el('dvPickCancel').onclick = () => endPick(null);
   document.addEventListener('keydown', e => { if (picking && e.key === 'Escape') endPick(null); });
 
   window.addEventListener('campus-devices-changed', () => { load().catch(() => {}); });
-  window.CampusDeviceMap = { pick, locate, reload: load, findStaffSeat };
+  // 입체 3D가 장비 배지를 그릴 때 쓰는 목록: 지도에 놓인 기기를 실·위치별로 묶고 배지별 대수를 셉니다.
+  function badgeGroups() {
+    if (!el('dvLayerToggle').checked) return [];
+    return groups(items().filter(placed)).map(g => ({ key: g.key, x: g.x, y: g.y, b: g.b, f: g.f, storage: g.list.every(d => d.status === '보관'), title: where(g.list[0]),
+      parts: summary(g.list).map(it => ({ badge: it.badge, href: it.badge ? badgeHref(it.badge) : null, icon: it.icon, title: it.title, n: it.n })) }));
+  }
+  window.CampusDeviceMap = { pick, locate, reload: load, findStaffSeat, badgeGroups, openSpot, badgeOf };
   load().catch(e => console.warn('기기 정보를 불러오지 못했습니다:', e.message));
 })();
