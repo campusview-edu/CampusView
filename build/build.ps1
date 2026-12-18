@@ -78,7 +78,8 @@ Copy-Item (Join-Path $PythonDir '*') (Join-Path $Stage 'python') -Recurse
 Get-ChildItem (Join-Path $Stage 'python') -Recurse -Include '__pycache__' -Directory | Remove-Item -Recurse -Force
 
 $Python = Join-Path $Stage 'python\python.exe'
-& $Python -X utf8 -B -I -c "import json,sys;sys.path.insert(0,r'$Stage\server');import server;d=json.load(open(r'$Stage\server\seed.json',encoding='utf-8'));sys.exit(0 if server.validate_state(d) else 1)"
+# The server reads the seed through upgrade_state (older seeds use the 1.2.7 floor numbers), so check it the same way.
+& $Python -X utf8 -B -I -c "import json,sys;sys.path.insert(0,r'$Stage\server');import server;d=json.load(open(r'$Stage\server\seed.json',encoding='utf-8'));sys.exit(0 if server.validate_state(server.upgrade_state(d)) else 1)"
 if ($LASTEXITCODE -ne 0) { throw "seed.json of '$School' fails server validation" }
 $seed = Get-Content (Join-Path $Stage 'server\seed.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 
