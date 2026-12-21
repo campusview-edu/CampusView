@@ -11,15 +11,21 @@ import urllib.error
 from pathlib import Path
 
 def _load_limits():
-    """층 상한은 limits.py 한 곳에서만 정한다(server.py가 먼저 올려 둔 것을 재사용)."""
+    """층 상한은 limits.py 한 곳에서만 정한다(server.py가 먼저 올려 둔 것을 재사용, 같은 파일일 때만)."""
     import importlib.util
     import sys
+    path = Path(__file__).resolve().with_name('limits.py')
     mod = sys.modules.get('campus_limits')
-    if mod is None:
-        spec = importlib.util.spec_from_file_location('campus_limits', Path(__file__).resolve().with_name('limits.py'))
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        sys.modules['campus_limits'] = mod
+    if mod is not None:
+        try:
+            if Path(mod.__file__).resolve() == path:
+                return mod
+        except (AttributeError, TypeError, OSError):
+            pass
+    spec = importlib.util.spec_from_file_location('campus_limits', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    sys.modules['campus_limits'] = mod
     return mod
 
 

@@ -191,7 +191,11 @@
   function endPick(value) { const p = picking; picking = null; el('dvPickBar').hidden = true; p?.resolve(value); }
   function pickAt(e) {
     if (!isFloorValue(floor)) return note('먼저 왼쪽 [층 선택]이나 층별 레이어에서 한 층을 고르세요.');
-    const f = +floor, sp = screenPoint(e), pt = unproject(sp.x, sp.y, z('', f, 2)), hit = hitTest(pt.x, pt.y, f);
+    const f = +floor, sp = screenPoint(e);
+    let pt = unproject(sp.x, sp.y, z('', f, 2));
+    // 옥상 높이는 건물마다 다르므로, 건물별 옥상 높이로 역투영해 발자국 안에 떨어지는 가장 높은 건물을 고릅니다.
+    if (f === ROOF) { const c = parts().map(p => ({ p, q: unproject(sp.x, sp.y, z(p.id, f, 2)) })).filter(c => inside(c.p, c.q.x, c.q.y)).sort((a, b) => Math.max(...b.p.fs) - Math.max(...a.p.fs))[0]; if (c) pt = c.q; }
+    const hit = hitTest(pt.x, pt.y, f);
     endPick({ f, x: Math.round(pt.x * 100) / 100, y: Math.round(pt.y * 100) / 100, ...hit });
   }
 

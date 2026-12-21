@@ -26,6 +26,7 @@ def floor_regex(outdoor=True, roof=True, basement=True):
         parts.append(str(OUTDOOR))
     if roof:
         parts.append(str(ROOF))
+    parts.sort(key=len, reverse=True)   # 긴 번호 먼저: match()/search()에서도 '10'이 '1'에 먼저 걸리지 않게
     return '(?:' + '|'.join(parts) + ')'
 
 

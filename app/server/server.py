@@ -176,7 +176,7 @@ def validate_state(data):
         if 'installationType' in c and c['installationType'] not in ('installed', 'planned'):
             return False
         f = c.get('f')
-        if f is not None and (type(f) is not int or f not in FLOORS):
+        if f is not None and not limits.floor_ok(f):
             return False
         if not all(k in c and (c[k] is None or number(c[k]) and -100 <= c[k] <= 200) for k in ('x', 'y')):
             return False

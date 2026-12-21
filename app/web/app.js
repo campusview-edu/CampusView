@@ -11,7 +11,7 @@ const floorName=f=>f===null||f===undefined?'층 미확인':f<0?`지하${-f}층`:
 const DEFAULT_LIMITS={maxFloor:20,maxBasement:5,roof:99,outdoor:0,maxBuildings:100,maxInteriorKeys:1000};
 let LIMITS={...DEFAULT_LIMITS};
 const validFloor=f=>Number.isInteger(f)&&(f===0||f===ROOF||f>=-LIMITS.maxBasement&&f<=LIMITS.maxFloor);
-const isFloorValue=v=>/^-?\d{1,2}$/.test(String(v))&&validFloor(+v);
+const isFloorValue=v=>/^(0|-?[1-9]\d?)$/.test(String(v))&&validFloor(+v);
 const floorRangeText=()=>`${LIMITS.maxBasement>0?`지하1층~지하${LIMITS.maxBasement}층, `:''}1층~${LIMITS.maxFloor}층`;
 const bfOf=b=>Number.isInteger(b?.bf)?b.bf:0;
 const basementList=b=>Array.from({length:bfOf(b)},(_,i)=>i-bfOf(b));
@@ -146,15 +146,17 @@ function floorButtons(){
 }
 function render(){if(window.Map3D){if(mode===4&&!(layoutSession||interiorSession||siteSession))Map3D.open();else{if(mode===4)mode=3;Map3D.close()}}syncLayoutUI();refreshMonitors();floorButtons();$('total').textContent=cameras.length;$('placed').textContent=cameras.filter(c=>placementLabel(c)==='배치').length;$('unplaced').textContent=cameras.filter(c=>placementLabel(c)==='미배치').length;$('undo').disabled=!history.length||!!draft||!!layoutSession||!!interiorSession||!!siteSession;const arr=filtered();$('count').textContent=`${arr.length}개 · 지도 ${arr.filter(c=>c.x!==null).length}개`;$('viewLabel').textContent=(interiorSession?interiorPartName(interiorBuilding()):selectedBuilding()==='all'?'전체 캠퍼스':NAMES[selectedBuilding()])+' · '+(floor==='all'?'전체 층':floor==='unknown'?'층 미확인':floorName(+floor));$('rows').innerHTML=arr.map(c=>`<tr><td>${c.number}</td><td>${esc(c.name==='-'?'촬영범위 미기재':c.name)}<small style="color:${cameraColor(c)}">${c.installationType==='planned'?'설치 희망':'설치됨'}</small>${c.name==='-'?'<small>원본 ‘-’ · 빈 채널 여부 미확인</small>':''}${SCHOOL.floorCheck.includes(c.number)?'<small>연결통로 층 확인 필요</small>':''}</td><td>${esc(c.monitor)}<small>CH ${c.channel??'미기재'}</small></td><td>${esc(NAMES[c.b])}<small>${floorName(c.f)}</small></td><td><span class="pill ${placementLabel(c)==='미배치'?'unknown':''}">${placementLabel(c)}</span></td><td>${c.status}</td><td><button data-detail="${esc(c.id)}">${authState.authenticated?'상세·편집':'상세'}</button></td></tr>`).join('')||'<tr><td colspan="7">조건에 맞는 기록이 없습니다. 필터를 초기화해 보세요.</td></tr>';$('rows').querySelectorAll('[data-detail]').forEach(b=>b.onclick=()=>edit(b.dataset.detail));$('view3').classList.toggle('selected',mode===3);$('view3d').classList.toggle('selected',mode===4);$('view2').classList.toggle('selected',mode===2);$('editBanner').hidden=!draft;document.querySelector('.viewer').classList.toggle('editing',!!draft);$('editText').textContent=draft?`${draft.number}번 · ${draft.name} / ${esc(NAMES[draft.b])} ${floorName(draft.f)} — ${editKind==='aim'?'방향 손잡이를 끌거나 바라볼 지점을 클릭하세요.':'지도를 클릭하거나 번호를 드래그하세요.'}`:'';$('aimControls').hidden=!draft;$('saveMove').textContent='위치·방향 저장';if(draft)syncAim();$('saveMove').disabled=!draft||draft.x===null;$('hint').textContent=draft?(editKind==='aim'?'방향 손잡이 드래그 → 방향 저장':'원하는 지점 클릭 / 선택 번호 드래그 → 위치 저장'):panTool?'드래그: 화면 이동 · 휠: 마우스 위치 중심 확대':mode===3?'드래그: 회전 · Shift+드래그: 화면 이동 · 휠: 마우스 위치 중심 확대':'번호 클릭: 상세 · 상세에서 「지도에서 위치 지정」';$('sceneNote').textContent=mode===2?'위 북 · 아래 남 · 번호는 엑셀 연번과 동일합니다.':floor==='all'?'지상층 CCTV를 함께 표시합니다. 지하는 지하 레이어에서 확인하세요.':'선택한 층은 선명하게, 다른 층 구조는 투명도 60%로 표시합니다.';syncLayoutUI();syncAccessUI();if(typeof syncSiteUI==='function')syncSiteUI();draw()}
 // 확대 하한: 10층 이하는 0.5 그대로, 더 높은 건물은 층 수에 비례해 낮춰 20층도 화면 위가 잘리지 않게 합니다.
-function minZoom(){const top=Math.max(10,...[...BLDGS,...CONNS].filter(b=>!b.deleted).map(b=>Math.max(...b.fs))),below=Math.max(0,maxBasement());return Math.max(.1,.5*10/Math.max(10,top+below*.5))}
+function minZoom(){const top=Math.max(10,...[...BLDGS,...CONNS].filter(b=>!b.deleted).map(b=>Math.max(...b.fs))),below=Math.max(0,maxBasement());return top<=10?.5:Math.max(.1,.5*10/(top+below*.5))}
 function fitDefaultView(){
  angle=-Math.PI/4;zoom=1;viewPan={x:0,y:0};
  const points=[];
  for(const b of [...BLDGS,...CONNS].filter(b=>!b.deleted))for(const x of [b.x,b.x+b.w])for(const y of [b.y,b.y+b.d])for(const z of [-bfOf(b)*21,Math.max(...b.fs)*21+22])points.push(project(x,y,z));
  if(!points.length)return;
+ // 10층을 넘는 건물은 꼭대기 위로 동 이름 라벨·안내 문구가 겹치지 않게 위쪽 여백을 따로 둡니다(10층 이하는 예전 그대로). 화면 단위 70을 비우고 그림을 그만큼 아래로 내립니다.
+ const headroom=Math.max(...[...BLDGS,...CONNS].filter(b=>!b.deleted).map(b=>Math.max(...b.fs)))>10?70:0;
  const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]),left=Math.min(...xs),right=Math.max(...xs),top=Math.min(...ys),bottom=Math.max(...ys);
- zoom=Math.max(minZoom(),Math.min(2.5,920/Math.max(1,right-left),620/Math.max(1,bottom-top)));
- const cy=mode===3?400:380;viewPan={x:500-(500+((left+right)/2-500)*zoom),y:405-(cy+((top+bottom)/2-cy)*zoom)};
+ zoom=Math.max(minZoom(),Math.min(2.5,920/Math.max(1,right-left),(620-headroom)/Math.max(1,bottom-top)));
+ const cy=mode===3?400:380;viewPan={x:500-(500+((left+right)/2-500)*zoom),y:405+headroom/2-(cy+((top+bottom)/2-cy)*zoom)};
 }
 function project(x,y,z=0){if(mode===2&&interiorSession){const b=interiorBuilding();return[80+(x-b.x)/b.w*840,170+(y-b.y)/b.d*420]}const pan=viewingOffset(),view=viewSite(),cx=view.x+view.w/2,cy=view.y+view.d/2,q=zoom*siteScale();if(mode===2)return[500+pan.x+(x-cx)*7.3*q,380+pan.y+(y-cy)*6.6*q];const X=(x-cx)*7.0,Y=(y-cy)*6.0;return[500+pan.x+(X*Math.cos(angle)-Y*Math.sin(angle))*q,400+pan.y+(X*Math.sin(angle)+Y*Math.cos(angle))*.63*q-z*q]}
 function elevation(c){if(c.f<0)return c.f*21+16;if(c.f===0||c.f===null)return 1;if(c.f===ROOF){const b=partById(c.b);return (b?Math.max(...b.fs):4)*21+3}return(c.f-1)*21+18}

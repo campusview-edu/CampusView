@@ -163,6 +163,25 @@ class Rules(unittest.TestCase):
         for key, ok in (('B|-5|r1', True), ('B|20|r1', True), ('B|10|r1', True), ('B|99|r1', True), ('B|21|r1', False), ('B|-6|r1', False)):
             self.assertEqual(bool(devices.SEAT_ROOM.fullmatch(key)), ok, key)
 
+    def test_device_floor_rejects_bool(self):
+        devices = self.mod.devices
+        for f in (True, False):
+            with self.assertRaises(ValueError, msg=repr(f)):
+                devices.clean_place({'f': f}, {})
+
+    def test_seat_room_floor_forms(self):
+        devices = self.mod.devices
+        for key, ok in (('B|0|r1', True), ('B|01|r1', False), ('B|-0|r1', False), ('B|00|r1', False), ('B|+1|r1', False)):
+            self.assertEqual(bool(devices.SEAT_ROOM.fullmatch(key)), ok, key)
+
+    def test_floor_regex_safe_with_match(self):
+        import re
+        lim = self.mod.limits
+        rx = re.compile(lim.floor_regex())
+        for n in ('1', '2', '9', '10', '19', '20', '-1', '-5', '0', '99'):
+            self.assertEqual(rx.match(n).group(0), n, n)
+        self.assertEqual(re.search(lim.floor_regex(), 'x20').group(0), '20')
+
     def test_ai_draft_allows_twenty_floors(self):
         current = self.state()
         raw = {'notes': '', 'buildings': [{'name': '본관', 'firstFloor': 1, 'lastFloor': 20, 'x': 10, 'y': 10, 'w': 20, 'd': 10,
@@ -284,6 +303,7 @@ class Api(Base):
         self.assertEqual(status, 200)
         lim = out['floorLimits']
         self.assertEqual((lim['maxFloor'], lim['maxBasement'], lim['roof'], lim['outdoor']), (20, 5, 99, 0))
+        self.assertEqual((lim['maxBuildings'], lim['maxInteriorKeys']), (100, 1000))
 
     def test_state_is_v3(self):
         status, state = self.client().get('/api/state')
