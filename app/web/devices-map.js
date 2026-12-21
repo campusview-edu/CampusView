@@ -132,7 +132,7 @@
           <rect x="${left}" y="${top}" width="${width}" height="23" rx="6" fill="${storage ? '#fef3c7' : 'white'}" stroke="${storage ? '#b45309' : '#0f766e'}" stroke-width="${focused ? 3 : 1.5}"/>${inner}</g>`;
       }
     }
-    if (el('seatLayerToggle').checked && /^-?[0-4]$/.test(floor)) {
+    if (el('seatLayerToggle').checked && isFloorValue(floor) && +floor !== ROOF) {
       const f = +floor;
       for (const [key, seats] of Object.entries(seatRooms)) {
         const r = roomFromKey(key);
@@ -190,7 +190,7 @@
   }
   function endPick(value) { const p = picking; picking = null; el('dvPickBar').hidden = true; p?.resolve(value); }
   function pickAt(e) {
-    if (!/^-?[0-5]$/.test(floor)) return note('먼저 왼쪽 [층 선택]이나 층별 레이어에서 한 층을 고르세요.');
+    if (!isFloorValue(floor)) return note('먼저 왼쪽 [층 선택]이나 층별 레이어에서 한 층을 고르세요.');
     const f = +floor, sp = screenPoint(e), pt = unproject(sp.x, sp.y, z('', f, 2)), hit = hitTest(pt.x, pt.y, f);
     endPick({ f, x: Math.round(pt.x * 100) / 100, y: Math.round(pt.y * 100) / 100, ...hit });
   }
@@ -445,7 +445,7 @@
     return uniq.length === 1 ? uniq[0] : uniq.length ? 'many' : null;
   }
   function parseKind(v) { const s = norm(v); if (!s) return undefined; return KIND_WORDS.find(([, w]) => w.includes(s))?.[0] ?? null; }
-  const parseFloor = floorFromText;   // app.js: 지하1~3층, 1~10층, 옥상, 실외
+  const parseFloor = floorFromText;   // app.js: 지하·지상(서버 floorLimits까지), 옥상, 실외
   function parseBuilding(v) {
     const s = norm(v); if (!s) return undefined;
     return buildingIds().find(id => norm(id) === s || norm(bname(id)) === s || norm(bname(id)).replace(/동$/, '') === s.replace(/동$/, '')) ?? null;
@@ -473,7 +473,7 @@
     const guide = [['정보화기기 목록 작성 안내'], [''],
       ['1. 「정보화기기」 시트에 한 줄에 한 기기(또는 같은 곳에 모아 둔 같은 기기 묶음)를 적습니다. 종류는 꼭 적어야 합니다.'],
       ['2. 창고·보관함에 모아 둔 기기는 한 줄에 수량을 적고 상태를 「보관」으로 고릅니다. 예) 노트북 · 수량 30 · 보관 · 2층 창고'],
-      ['3. 종류·상태·건물·층은 칸을 누르면 나오는 목록에서 고릅니다. 층은 지하1층~지하3층, 1층~10층, 옥상, 실외로 적습니다.'],
+      ['3. 종류·상태·건물·층은 칸을 누르면 나오는 목록에서 고릅니다. 층은 ' + floorRangeText() + ', 옥상, 실외로 적습니다.'],
       ['4. 시스템번호 칸은 현황판이 붙인 번호입니다. 지우거나 고치지 마세요. 새로 추가하는 줄은 비워 둡니다. 관리번호는 학교 관리대장의 번호를 적습니다.'],
       ['5. 시스템번호나 관리번호가 같은 줄은 그 기기를 수정합니다. 빈 칸은 기존 값을 유지합니다. 목록에서 지운 줄은 삭제되지 않으니 삭제는 화면에서 하세요. 도입일자는 2023-03-08, 20230308, 2023 모두 됩니다.'],
       ['6. 실 이름을 지도(실내 편집)의 실 이름과 똑같이 적으면 지도 위치가 자동으로 잡힙니다. 다르면 나중에 [지도에서 지정]으로 고칩니다.'],

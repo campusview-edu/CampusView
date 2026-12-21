@@ -122,8 +122,9 @@ window.Map3D = (() => {
   const live = b => !b.deleted && b.fs && b.fs.length;
   const partId = b => interiorPartId(b);
   const shown = b => belongsToBuilding(b.id, selectedBuilding());
-  const floorY = f => f < 0 ? f * FH : (f - 1) * FH;   // 지하 -1~-3은 땅 아래, 옥상(ROOF)은 따로 계산
+  const floorY = f => f < 0 ? f * FH : (f - 1) * FH;   // 지하 -1~-5는 땅 아래, 옥상(ROOF)은 따로 계산
   // 고른 층까지만 그립니다. 지하 층을 고르면 그 층까지 땅 아래만 보입니다.
+  // 99는 '층 제한 없음(옥상 포함 전부)'이라는 뜻의 예약값입니다. 서버 상한(지상 20)보다 커서 층 번호와 겹치지 않습니다.
   function maxFloor() { return floor === 'all' || ['0', 'unknown', String(ROOF)].includes(floor) ? 99 : +floor; }
 
   function furnish(g, type, x0, z0, w, d, y) {
@@ -267,6 +268,13 @@ precision mediump float;void main(){}`;
   const norm = v => { const l = Math.hypot(...v); return v.map(x => x / l); }, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   function look(e, t) { const z = norm([0, 1, 2].map(i => e[i] - t[i])), x = norm(cross([0, 1, 0], z)), y = cross(z, x); return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, e), -dot(y, e), -dot(z, e), 1]); }
   const SUN = norm([-.42, .78, .55]);
+  // 건물 높이(m): 가장 높은 층의 천장·옥상 난간까지(20층 ≈ 76m). 그림자 범위·시점·확대 한계가 이 높이를 따릅니다.
+  const heightOf = list => Math.max(0, ...list.filter(live).map(b => (Math.max(...b.fs) + 1) * FH));
+  // 그림자 지도: 해 방향 직교 투영. 낮은 건물은 거리 150·깊이 320·반경 site*.62 그대로, 높은 건물은 높이만큼 넓힙니다.
+  const shadowFor = (site, H) => ({ dist: 150 + H, span: 320 + 2 * H, R: Math.hypot(site.w, site.d) * .62 + H * .65 });
+  // 처음 시점: 40m(약 10층) 이하는 예전 값 그대로, 더 높으면 건물 전체가 보이게 물러서고 목표점을 위로 올립니다.
+  const viewFor = (site, H, asp) => ({ dist: Math.max(Math.max(site.w, site.d) * 1.6 / Math.min(1, asp), H * 2.4), ty: Math.max(0, H - 40) * .4 });
+  const maxDist = () => Math.min(1800, Math.max(600, viewFor(SITE, heightOf([...BLDGS, ...CONNS]), 1).dist * 3));
   // SVG를 256×256 그림으로 바꿔 무늬 배열의 한 층에 올립니다. 화면 보안 규칙(img-src 'self' data:) 안에서 동작하도록 data: 주소로 읽습니다.
   function loadTextures() {
     const canvas = document.createElement('canvas'); canvas.width = canvas.height = TEX; const ctx = canvas.getContext('2d');
@@ -305,8 +313,8 @@ precision mediump float;void main(){}`;
     const r = Math.min(2, devicePixelRatio || 1), w = Math.round(cv.clientWidth * r), h = Math.round(cv.clientHeight * r); if (!w || !h) return;
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; dirty = true; } if (!dirty) return; dirty = false;
     del(camMesh); del(coneMesh); const [cg, kg] = cameraGeo(visibleCameras()); camMesh = mesh(cg); coneMesh = mesh(kg);
-    const list = items(), ce = [SITE.x + SITE.w / 2, 0, SITE.y + SITE.d / 2], R = Math.hypot(SITE.w, SITE.d) * .62, lv = look(ce.map((v, i) => v + SUN[i] * 150), ce);
-    const L = mul(new Float32Array([1 / R, 0, 0, 0, 0, 1 / R, 0, 0, 0, 0, -2 / 320, 0, 0, 0, -1, 1]), lv);
+    const list = items(), ce = [SITE.x + SITE.w / 2, 0, SITE.y + SITE.d / 2], sh = shadowFor(SITE, heightOf([...BLDGS, ...CONNS])), R = sh.R, lv = look(ce.map((v, i) => v + SUN[i] * sh.dist), ce);
+    const L = mul(new Float32Array([1 / R, 0, 0, 0, 0, 1 / R, 0, 0, 0, 0, -2 / sh.span, 0, 0, 0, -1, 1]), lv);
     const pass = (pr, set) => { for (const [m] of set) { gl.bindVertexArray(m.vao); gl.drawArrays(gl.TRIANGLES, 0, m.n); } };
     gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFb); gl.viewport(0, 0, SM, SM); gl.clear(gl.DEPTH_BUFFER_BIT); gl.useProgram(depth.p); gl.uniformMatrix4fv(depth.u.L, false, L); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 3); pass(depth, [...list, [camMesh]]); gl.disable(gl.POLYGON_OFFSET_FILL);
     const n = 5, f = 2000, t = 1 / Math.tan(.35), asp = w / h;
@@ -353,13 +361,13 @@ precision mediump float;void main(){}`;
     });
     cv.addEventListener('pointerup', () => { drag = null; }); cv.addEventListener('pointercancel', () => { drag = null; });
     cv.addEventListener('contextmenu', e => e.preventDefault());
-    cv.addEventListener('wheel', e => { e.preventDefault(); view.dist = Math.max(20, Math.min(600, view.dist * (e.deltaY > 0 ? 1.12 : 1 / 1.12))); dirty = true; }, { passive: false });
+    cv.addEventListener('wheel', e => { e.preventDefault(); view.dist = Math.max(20, Math.min(maxDist(), view.dist * (e.deltaY > 0 ? 1.12 : 1 / 1.12))); dirty = true; }, { passive: false });
     labels.addEventListener('click', e => { const dv = e.target.closest('[data-dev]'); if (dv && !draft && !layoutSession && !interiorSession && !siteSession) return window.CampusDeviceMap?.openSpot(dv.dataset.dev); const b = e.target.closest('[data-cam]'); if (b && typeof edit === 'function' && !draft && !layoutSession && !interiorSession && !siteSession) edit(b.dataset.cam); });
     document.getElementById('cut3d').addEventListener('change', e => { view.cut = e.target.checked; dirty = true; });
     document.getElementById('reset3d').addEventListener('click', () => { fit(); dirty = true; });
     new ResizeObserver(() => { dirty = true; }).observe(cv);
   }
-  function fit() { const asp = cv && cv.clientHeight ? cv.clientWidth / cv.clientHeight : 1.6; Object.assign(view, { yaw: -.5, pitch: .55, dist: Math.max(SITE.w, SITE.d) * 1.6 / Math.min(1, asp), tx: SITE.x + SITE.w / 2, ty: 0, tz: SITE.y + SITE.d / 2 }); }
+  function fit() { const asp = cv && cv.clientHeight ? cv.clientWidth / cv.clientHeight : 1.6; Object.assign(view, { yaw: -.5, pitch: .55, ...viewFor(SITE, heightOf([...BLDGS, ...CONNS]), asp), tx: SITE.x + SITE.w / 2, tz: SITE.y + SITE.d / 2 }); }
 
   function open() {
     if (active) { sync(); return; } const root = ROOT(); if (ok === false) return;
@@ -373,5 +381,5 @@ precision mediump float;void main(){}`;
     if (s !== sig) { sig = s; build(); } dirty = true;
   }
   // furnitureGeo·textureLayers는 자동 시험(tests/test_map3d.py)이 가구 모양을 확인할 때 씁니다.
-  return { open, close, sync, get active() { return active; }, furnitureGeo: (kind, w, d) => furnitureGeo(kind, w, d).a, placeFurniture: (it, q) => { const g = new Geo(); putFurniture(g, it, q, 0); return g.a; }, textureLayers: LAYERS, stride: STRIDE };
+  return { open, close, sync, get active() { return active; }, furnitureGeo: (kind, w, d) => furnitureGeo(kind, w, d).a, placeFurniture: (it, q) => { const g = new Geo(); putFurniture(g, it, q, 0); return g.a; }, textureLayers: LAYERS, stride: STRIDE, heightOf, shadowFor, viewFor, maxDist, floorY, floorGeo: (b, f, c) => floorGeo(b, f, c).a, wallGeo: (b, f, side, c) => wallGeo(b, f, side, c).a };
 })();
