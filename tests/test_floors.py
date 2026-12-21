@@ -1,4 +1,4 @@
-"""Automatic tests for 1.2.8 floors: 지하 1~3층, 지상 1~10층, 옥상 99, and the one-time conversion of
+"""Automatic tests for 1.2.8 floors: 지하 1~5층, 지상 1~20층, 옥상 99, and the one-time conversion of
 saved 1.2.7 data (옥상 5, 지하는 B·D동 한 층) to the new floor numbers.
 
 Standard library only:  python -m unittest discover -s tests -v
@@ -86,25 +86,27 @@ class Rules(unittest.TestCase):
     def building(self, d, bid):
         return next(b for b in d['structure']['buildings'] if b['id'] == bid)
 
-    def test_ten_floors(self):
+    def test_twenty_floors(self):
         d = self.state()
-        self.building(d, 'A')['fs'] = list(range(1, 11))
+        self.building(d, 'A')['fs'] = list(range(1, 21))
         self.assertTrue(self.mod.validate_state(d))
-        self.building(d, 'A')['fs'] = list(range(1, 12))
-        self.assertFalse(self.mod.validate_state(d))
+        self.building(d, 'A')['fs'] = list(range(1, 22))
+        self.assertFalse(self.mod.validate_state(d), '21 floors rejected')
         self.building(d, 'A')['fs'] = [3, 4, 5, 6, 7, 8, 9, 10]
         self.assertTrue(self.mod.validate_state(d))
         self.building(d, 'A')['fs'] = [1, 3]
         self.assertFalse(self.mod.validate_state(d))
 
-    def test_connections_reach_ten_floors_too(self):
+    def test_connections_reach_twenty_floors_too(self):
         d = self.state()
-        d['structure']['connections'][0]['fs'] = list(range(1, 11))
+        d['structure']['connections'][0]['fs'] = list(range(1, 21))
         self.assertTrue(self.mod.validate_state(d))
+        d['structure']['connections'][0]['fs'] = list(range(1, 22))
+        self.assertFalse(self.mod.validate_state(d))
 
     def test_basement_count(self):
         d = self.state()
-        for n, ok in ((0, True), (3, True), (4, False), (-1, False), (True, False), ('2', False)):
+        for n, ok in ((0, True), (3, True), (5, True), (6, False), (-1, False), (True, False), ('2', False)):
             self.building(d, 'A')['bf'] = n
             self.assertEqual(self.mod.validate_state(d), ok, n)
 
@@ -128,27 +130,29 @@ class Rules(unittest.TestCase):
     def test_unplaced_record_keeps_its_floor(self):
         d = self.state()
         cam = next(c for c in d['cameras'] if c['id'] == 'CCTV-b1')
-        cam.update(b='A', f=-3, x=None, y=None, positionStatus='미배치')
+        cam.update(b='A', f=-5, x=None, y=None, positionStatus='미배치')
         self.assertTrue(self.mod.validate_state(d))
 
     def test_camera_floor_values(self):
         d = self.state()
         cam = next(c for c in d['cameras'] if c['id'] == 'CCTV-4f')
-        for f, ok in ((5, True), (10, True), (99, True), (0, True), (11, False), (-4, False), (98, False), (True, False)):
+        self.building(d, 'B')['fs'] = list(range(1, 21))
+        self.building(d, 'B')['bf'] = 5
+        for f, ok in ((5, True), (10, True), (20, True), (99, True), (0, True), (21, False), (-5, True), (-6, False), (98, False), (True, False)):
             cam['f'] = f
             self.assertEqual(self.mod.validate_state(d), ok, f)
 
     def test_interior_keys(self):
         d = self.state()
         room = d['interiors']['A:2']
-        for key, ok in (('A:10', True), ('A:-3', True), ('C:99', True), ('hall:7', True), ('conn-0:10', True),
-                        ('A:11', False), ('A:-4', False), ('A:5x', False), ('conn-0:99', False), ('conn-0:-1', False), ('A:0', False)):
+        for key, ok in (('A:10', True), ('A:20', True), ('A:-3', True), ('A:-5', True), ('C:99', True), ('hall:7', True), ('conn-0:10', True), ('conn-0:20', True),
+                        ('A:21', False), ('A:-6', False), ('conn-0:21', False), ('A:5x', False), ('conn-0:99', False), ('conn-0:-1', False), ('A:0', False)):
             d['interiors'] = {key: room}
             self.assertEqual(self.mod.validate_state(d), ok, key)
 
     def test_device_floors(self):
         devices = self.mod.devices
-        for f, ok in ((-3, True), (10, True), (99, True), (0, True), (11, False), (-4, False), (50, False)):
+        for f, ok in ((-5, True), (-3, True), (10, True), (20, True), (99, True), (0, True), (21, False), (-6, False), (50, False)):
             out = {}
             if ok:
                 devices.clean_place({'f': f}, out)
@@ -156,18 +160,33 @@ class Rules(unittest.TestCase):
             else:
                 with self.assertRaises(ValueError):
                     devices.clean_place({'f': f}, out)
-        for key, ok in (('B|-3|r1', True), ('B|10|r1', True), ('B|99|r1', True), ('B|11|r1', False), ('B|-4|r1', False)):
+        for key, ok in (('B|-5|r1', True), ('B|20|r1', True), ('B|10|r1', True), ('B|99|r1', True), ('B|21|r1', False), ('B|-6|r1', False)):
             self.assertEqual(bool(devices.SEAT_ROOM.fullmatch(key)), ok, key)
 
-    def test_ai_draft_allows_ten_floors(self):
+    def test_ai_draft_allows_twenty_floors(self):
         current = self.state()
-        raw = {'notes': '', 'buildings': [{'name': '본관', 'firstFloor': 1, 'lastFloor': 10, 'x': 10, 'y': 10, 'w': 20, 'd': 10,
-                                           'rooms': [{'name': '10-1', 'floor': 10, 'type': 'classroom', 'x': 0, 'y': 0, 'w': 50, 'd': 50}]}]}
+        raw = {'notes': '', 'buildings': [{'name': '본관', 'firstFloor': 1, 'lastFloor': 20, 'x': 10, 'y': 10, 'w': 20, 'd': 10,
+                                           'rooms': [{'name': '10-1', 'floor': 20, 'type': 'classroom', 'x': 0, 'y': 0, 'w': 50, 'd': 50}]}]}
         out = self.mod.plans.convert(raw, current, self.mod.validate_state)
-        self.assertEqual(out['structure']['buildings'][-1]['fs'], list(range(1, 11)))
-        raw['buildings'][0]['lastFloor'] = 11
+        self.assertEqual(out['structure']['buildings'][-1]['fs'], list(range(1, 21)))
+        raw['buildings'][0]['lastFloor'] = 21
         with self.assertRaises(ValueError):
             self.mod.plans.convert(raw, current, self.mod.validate_state)
+
+
+class LimitsConfig(unittest.TestCase):
+    def test_single_source(self):
+        tmp = Path(tempfile.mkdtemp(prefix='campusview-floors-'))
+        try:
+            stage(tmp)
+            mod = load('campus_server_floor_limits', tmp / 'server/server.py')
+            lim = mod.limits
+            self.assertIs(mod.plans.limits, lim)
+            self.assertIs(mod.devices.limits, lim)
+            self.assertEqual((lim.MAX_FLOOR, lim.MAX_BASEMENT), (20, 5))
+            self.assertEqual(mod.FLOORS, lim.FLOORS)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 class Migration(unittest.TestCase):
@@ -260,6 +279,12 @@ class Api(Base):
         conn.close()
         return res.status, out
 
+    def test_session_exposes_floor_limits(self):
+        status, out = self.client().get('/api/session')
+        self.assertEqual(status, 200)
+        lim = out['floorLimits']
+        self.assertEqual((lim['maxFloor'], lim['maxBasement'], lim['roof'], lim['outdoor']), (20, 5, 99, 0))
+
     def test_state_is_v3(self):
         status, state = self.client().get('/api/state')
         self.assertEqual(status, 200)
@@ -273,18 +298,18 @@ class Api(Base):
         self.assertEqual(out['schema'], 'campusview-v3')
         self.assertEqual({c['id']: c['f'] for c in out['cameras']}['CCTV-roof'], 99)
 
-    def test_save_ten_floors_and_three_basements(self):
+    def test_save_twenty_floors_and_five_basements(self):
         a = self.admin()
         state = a.get('/api/state')[1]
         rev = state.pop('revision')
         for k in ('updatedAt', 'updatedBy'):
             state.pop(k, None)
         b = state['structure']['buildings'][0]
-        b['fs'], b['bf'] = list(range(1, 11)), 3
-        state['interiors'][b['id'] + ':-3'] = [{'id': 'r', 'name': '주차장', 'type': 'other', 'x': 0, 'y': 0, 'w': 100, 'd': 100}]
+        b['fs'], b['bf'] = list(range(1, 21)), 5
+        state['interiors'][b['id'] + ':-5'] = [{'id': 'r', 'name': '주차장', 'type': 'other', 'x': 0, 'y': 0, 'w': 100, 'd': 100}]
         status, out = self.put(a, state, rev)
         self.assertEqual(status, 200, out)
-        self.assertEqual(out['structure']['buildings'][0]['bf'], 3)
+        self.assertEqual(out['structure']['buildings'][0]['bf'], 5)
 
 
 if __name__ == '__main__':
