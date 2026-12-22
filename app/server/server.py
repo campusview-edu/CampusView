@@ -70,19 +70,44 @@ hours.bind(timetable, staff, swaps)
 maker = _module('maker')
 maker.bind(timetable, staff)
 SCHEMA = 'campusview-v3'
-OLD_SCHEMA = 'geoje-jungang-v2'
+# 예전(v2) 백업·저장본을 알아보기 위한 식별자 값이다. 학교 이름(지명)과 무관하며, 값을 바꾸면 옛 백업을 못 읽는다.
+LEGACY_SCHEMA = 'geoje-jungang-v2'
 # 층 번호(1.2.8~): 지하 -1~-5, 지상 1~20, 옥상 99, 실외 0 (상한은 limits.py 한 곳). 지하층 수는 건물마다 bf로 정한다.
 # 예전 v2 자료는 지하가 B·D동 한 층뿐이고 옥상이 5였다. upgrade_state가 v3로 바꾼다.
 ROOF = limits.ROOF
 FLOORS = limits.FLOORS
 
-INTERIOR_KEY = re.compile(r'(?:A|B|C|D|hall|custom-[a-z0-9-]{1,60}):' + limits.floor_regex(outdoor=False)
-                          + r'|conn-[0-6]:' + limits.floor_regex(outdoor=False, roof=False, basement=False))
+# 건물·통로 id는 학교가 정하는 설정 데이터다. 형식만 검사하고, 어떤 id가 있어야 하는지는 정하지 않는다.
+PART_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,79}')
+RESERVED_IDS = frozenset(('outside', 'unknown', 'all'))
+INTERIOR_KEY = re.compile(r'(' + PART_ID.pattern + r'):' + limits.floor_regex(outdoor=False))
+CONN_INTERIOR_KEY = re.compile(r'conn-(0|[1-9]\d{0,5}):' + limits.floor_regex(outdoor=False, roof=False, basement=False))
+# 구조가 없거나 비어 있는 시드를 위한 최소 기본: 건물 1개, 통로 0개.
+MINIMAL_STRUCTURE = {'buildings': [{'id': 'main', 'name': '본관', 'x': 30, 'y': 40, 'w': 40, 'd': 10, 'fs': [1]}], 'connections': []}
+# v2 옛 자료 전용: 그때는 지하가 B·D동 한 층뿐이었다. 일반 구조 검증과는 무관하다.
+LEGACY_V2_BASEMENT_IDS = ('B', 'D')
+
+
+def part_id_ok(v):
+    return isinstance(v, str) and bool(PART_ID.fullmatch(v)) and v not in RESERVED_IDS and not re.fullmatch(r'conn-\d+', v)
+
+
+def interior_key_ok(key, building_ids, conn_count):
+    """interiors 키: '<건물 id>:<층>' 또는 'conn-<통로 번호>:<층>'. 건물·통로는 구조에 있어야 한다."""
+    if not isinstance(key, str):
+        return False
+    m = CONN_INTERIOR_KEY.fullmatch(key)
+    if m:
+        return int(m[1]) < conn_count
+    m = INTERIOR_KEY.fullmatch(key)
+    return bool(m) and m[1] in building_ids
 
 
 def upgrade_state(data):
-    """v2 자료(옥상=5, 지하는 B·D동만)를 v3로 바꾼 사본을 돌려준다. v2가 아니면 그대로 돌려준다."""
-    if not isinstance(data, dict) or data.get('schema') != OLD_SCHEMA:
+    """v2 자료(옥상=5, 지하는 B·D동만)를 v3로 바꾼 사본을 돌려준다. v2가 아니면 그대로 돌려준다.
+
+    옛 자료 전용 변환이다. 건물 id 'B'·'D'는 v2 시절 자료에만 쓰는 값이며 v3 검증은 id를 가리지 않는다."""
+    if not isinstance(data, dict) or data.get('schema') != LEGACY_SCHEMA:
         return data
     out = json.loads(json.dumps(data))
     out['schema'] = SCHEMA
@@ -92,7 +117,7 @@ def upgrade_state(data):
     structure = out.get('structure')
     if isinstance(structure, dict) and isinstance(structure.get('buildings'), list):
         for b in structure['buildings']:
-            if isinstance(b, dict) and b.get('id') in ('B', 'D') and 'bf' not in b:
+            if isinstance(b, dict) and b.get('id') in LEGACY_V2_BASEMENT_IDS and 'bf' not in b:
                 b['bf'] = 1
     if isinstance(out.get('interiors'), dict):
         out['interiors'] = {(k[:-2] + ':' + str(ROOF) if isinstance(k, str) and k.endswith(':5') else k): v
@@ -109,9 +134,6 @@ OPEN_PATHS = {'/api/session', '/api/plans/branding', '/api/plans/logo', '/api/ve
 SETUP_STEPS = ('admin', 'brand', 'features', 'lock', 'staff', 'timetable', 'lan')
 LOCKED_FILES = {'/data.js', '/school-plan.png'}
 GUEST_COOKIE = 'campusview_guest'   # 「로그인 없이 보기」를 고른 브라우저(로그인 창을 건너뜀)
-BIDS = ['D', 'B', 'C', 'hall', 'A']
-CIDS = ['BD', 'BC', 'BC', 'BH', 'BH', 'BH', 'HA']
-NAMES = set(BIDS + CIDS + ['outside', 'unknown'])
 TYPES = {'classroom', 'stairs', 'corridor', 'restroom', 'office', 'other', 'door'}
 
 def now():
@@ -156,10 +178,58 @@ def valid_photo(photo):
     except (ValueError, binascii.Error):
         return False
 
+def validate_structure(structure):
+    """건물·통로 구조 검증. 건물은 1개 이상(limits.MAX_BUILDINGS까지), id는 겹치지 않고, 통로는 0개 이상이다.
+    통로의 from·to를 적었다면 둘 다 구조에 있는 서로 다른 건물이어야 한다. 몇 동인지, 어떤 id인지는 가리지 않는다.
+    통과하면 (건물 id 집합, {건물 id: 지하층 수}, 통로 id 집합)을, 아니면 None을 돌려준다."""
+    if not isinstance(structure, dict) or not validate_site(structure):
+        return None
+    site = structure.get('site', {'x': 0, 'y': 0, 'w': 100, 'd': 100})
+    buildings, connections = structure.get('buildings'), structure.get('connections')
+    if not isinstance(buildings, list) or not 1 <= len(buildings) <= limits.MAX_BUILDINGS:
+        return None
+    if not isinstance(connections, list) or len(connections) > limits.MAX_CONNECTIONS:
+        return None
+    if any(not isinstance(b, dict) or not part_id_ok(b.get('id')) for b in buildings):
+        return None
+    building_ids = {b['id'] for b in buildings}
+    if len(building_ids) != len(buildings):
+        return None
+    conn_ids = set()
+    for key, arr in (('buildings', buildings), ('connections', connections)):
+        for b in arr:
+            if not isinstance(b, dict) or not all(number(b.get(k)) for k in ('x', 'y', 'w', 'd')) or b['w'] < 1 or b['d'] < 1 \
+                    or b['x'] < site['x'] or b['y'] < site['y'] or b['x'] + b['w'] > site['x'] + site['w'] or b['y'] + b['d'] > site['y'] + site['d']:
+                return None
+            if 'name' in b and not text(b['name'], 60, True):
+                return None
+            if 'deleted' in b and type(b['deleted']) is not bool:
+                return None
+            fs = b.get('fs')
+            if not isinstance(fs, list) or not 1 <= len(fs) <= limits.MAX_FLOOR or any(type(f) is not int or not 1 <= f <= limits.MAX_FLOOR for f in fs) or fs != list(range(fs[0], fs[0] + len(fs))):
+                return None
+            if 'bf' in b and (key != 'buildings' or type(b['bf']) is not int or not 0 <= b['bf'] <= limits.MAX_BASEMENT):
+                return None
+            if key == 'connections':
+                if not part_id_ok(b.get('id')) or b['id'] in building_ids:
+                    return None
+                if ('from' in b) != ('to' in b):
+                    return None
+                if 'from' in b and (not isinstance(b['from'], str) or not isinstance(b['to'], str) or b['from'] not in building_ids or b['to'] not in building_ids or b['from'] == b['to']):
+                    return None
+                conn_ids.add(b['id'])
+    return building_ids, {b['id']: b.get('bf', 0) for b in buildings}, conn_ids
+
+
 def validate_state(data):
     if not isinstance(data, dict) or data.get('schema') != SCHEMA:
         return False
     cameras, structure, interiors = (data.get(k) for k in ('cameras', 'structure', 'interiors'))
+    checked = validate_structure(structure)
+    if checked is None:
+        return False
+    building_ids, basements, conn_ids = checked
+    part_ids = building_ids | conn_ids | RESERVED_IDS
     if not isinstance(cameras, list) or len(cameras) > 2000:
         return False
     if sum(len(c.get('photo', '')) for c in cameras if isinstance(c, dict) and isinstance(c.get('photo', ''), str)) > 24 * 1024 * 1024:
@@ -171,7 +241,7 @@ def validate_state(data):
         if 'photo' in c and (c['photo'] is None or not valid_photo(c['photo'])):
             return False
         ids.add(c['id']); numbers.add(c['number'])
-        if not text(c.get('name'), 140, True) or c.get('b') not in NAMES and not (isinstance(c.get('b'),str) and re.fullmatch(r'custom-[a-z0-9-]{1,60}',c['b'])):
+        if not text(c.get('name'), 140, True) or not isinstance(c.get('b'), str) or c['b'] not in part_ids:
             return False
         if 'installationType' in c and c['installationType'] not in ('installed', 'planned'):
             return False
@@ -200,31 +270,10 @@ def validate_state(data):
                 return False
         elif c['x'] is None or c['y'] is None or f is None or c['b'] == 'unknown':
             return False
-    if not isinstance(structure, dict) or not validate_site(structure):
-        return False
-    for key, expected in [('buildings', BIDS), ('connections', CIDS)]:
-        arr = structure.get(key)
-        if not isinstance(arr, list) or (not 5 <= len(arr) <= limits.MAX_BUILDINGS if key == 'buildings' else len(arr) != len(expected)):
-            return False
-        if key == 'buildings' and (any(not isinstance(b,dict) or not isinstance(b.get('id'),str) for b in arr) or len({b['id'] for b in arr}) != len(arr)):
-            return False
-        for i, b in enumerate(arr):
-            bid = expected[i] if i < len(expected) else b.get('id')
-            if i >= len(expected) and (not re.fullmatch(r'custom-[a-z0-9-]{1,60}',bid) or not text(b.get('name'),60,True)):
-                return False
-            site = structure.get('site', {'x':0,'y':0,'w':100,'d':100})
-            if not isinstance(b, dict) or not all(number(b.get(k)) for k in ('x','y','w','d')) or b['w'] < 1 or b['d'] < 1 or b['x'] < site['x'] or b['y'] < site['y'] or b['x']+b['w'] > site['x']+site['w'] or b['y']+b['d'] > site['y']+site['d'] or b.get('id') != bid:
-                return False
-            if 'deleted' in b and type(b['deleted']) is not bool: return False
-            fs = b.get('fs')
-            if not isinstance(fs, list) or not 1 <= len(fs) <= limits.MAX_FLOOR or any(type(f) is not int or not 1 <= f <= limits.MAX_FLOOR for f in fs) or fs != list(range(fs[0], fs[0] + len(fs))):
-                return False
-            if 'bf' in b and (key != 'buildings' or type(b['bf']) is not int or not 0 <= b['bf'] <= limits.MAX_BASEMENT):
-                return False
     if not isinstance(interiors, dict) or len(interiors) > limits.MAX_INTERIOR_KEYS:
         return False
     for key, rooms in interiors.items():
-        if not INTERIOR_KEY.fullmatch(key) or not isinstance(rooms, list) or len(rooms) > 100:
+        if not interior_key_ok(key, building_ids, len(structure['connections'])) or not isinstance(rooms, list) or len(rooms) > 100:
             return False
         room_ids = set()
         for r in rooms:
@@ -240,13 +289,45 @@ def validate_state(data):
             elif 'span' in r or 'offset' in r:
                 return False
             room_ids.add(r['id'])
-    building_ids = {b['id'] for b in structure['buildings']}
-    basements = {b['id']: b.get('bf', 0) for b in structure['buildings']}
     # 지도에 놓인 지하 CCTV는 그 건물에 그 지하층이 있어야 한다(미배치 기록은 층만 기억해 둔다).
     if any(type(c.get('f')) is int and c['f'] < 0 and c['positionStatus'] != '미배치' and basements.get(c['b'], 0) < -c['f'] for c in cameras): return False
-    if any(c['b'].startswith('custom-') and c['b'] not in building_ids for c in cameras): return False
-    if any(k.split(':')[0].startswith('custom-') and k.split(':')[0] not in building_ids for k in interiors): return False
     return True
+
+def load_seed():
+    """학교 시드(server/seed.json)를 읽어 v3로 올린 사본을 돌려준다. 시드가 없거나 구조가 비어 있으면 최소 기본(건물 1개, 통로 0개)."""
+    path = ROOT / 'server/seed.json'
+    try:
+        seed = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+    except ValueError:
+        raise RuntimeError('Invalid bundled seed')
+    seed = upgrade_state(seed) if isinstance(seed, dict) else {}
+    structure = seed.get('structure')
+    if not isinstance(structure, dict) or not structure.get('buildings'):
+        seed = {**seed, 'structure': json.loads(json.dumps(MINIMAL_STRUCTURE))}
+    return {'schema': SCHEMA, 'cameras': [], 'interiors': {}, **seed}
+
+
+_default_cache = {}
+
+
+def default_structure():
+    """기본 구조 = 학교 시드의 structure. 화면의 「최초 구조로 복원」과 새 건물 색 기준이 된다. 시드가 쓸 수 없으면 최소 기본.
+    시드 파일이 바뀔 때만 다시 읽는다."""
+    path = ROOT / 'server/seed.json'
+    try:
+        stamp = path.stat().st_mtime_ns
+    except OSError:
+        stamp = None
+    if _default_cache.get('stamp') != stamp or 'value' not in _default_cache:
+        try:
+            structure = load_seed()['structure']
+            if validate_structure(structure) is None:
+                raise RuntimeError('unusable structure')
+        except RuntimeError:
+            structure = json.loads(json.dumps(MINIMAL_STRUCTURE))
+        _default_cache.update(stamp=stamp, value=structure)
+    return json.loads(json.dumps(_default_cache['value']))
+
 
 def canonical(data):
     result = json.loads(json.dumps({k: data[k] for k in ('schema', 'cameras', 'structure', 'interiors')}))
@@ -284,7 +365,7 @@ class Store:
             alerts.initialize(db)
             reminders.initialize(db)
             maker.initialize(db)
-            seed = upgrade_state(json.loads((ROOT / 'server/seed.json').read_text()))
+            seed = load_seed()
             if not validate_state(seed):
                 raise RuntimeError('Invalid bundled seed')
             if not db.execute('SELECT 1 FROM state WHERE id=1').fetchone():
@@ -307,7 +388,7 @@ class Store:
                 return
             row = db.execute('SELECT payload FROM state WHERE id=1').fetchone()
             payload = json.loads(row['payload']) if row else None
-            old_state = isinstance(payload, dict) and payload.get('schema') == OLD_SCHEMA
+            old_state = isinstance(payload, dict) and payload.get('schema') == LEGACY_SCHEMA
             old_rooms = db.execute("SELECT COUNT(*) FROM seats WHERE room LIKE '%|5|%'").fetchone()[0] + \
                 db.execute("SELECT COUNT(*) FROM furniture WHERE room LIKE '%|5|%'").fetchone()[0]
             old_devices = any(json.loads(r['payload']).get('f') == 5 for t in ('printers', 'assets')
@@ -566,7 +647,8 @@ class Handler(BaseHTTPRequestHandler):
                     row = db.execute('SELECT * FROM state WHERE id=1').fetchone()
                     if parse_qs(urlsplit(self.path).query).get('since') == [str(row['revision'])]:
                         return self.reply(204)
-                    return self.reply(200, {**json.loads(row['payload']), 'revision': row['revision'], 'updatedAt': row['updated_at'], 'updatedBy': row['updated_by']})
+                    return self.reply(200, {**json.loads(row['payload']), 'revision': row['revision'], 'updatedAt': row['updated_at'], 'updatedBy': row['updated_by'],
+                                            'defaultStructure': default_structure()})
                 if path == '/api/backups' or re.fullmatch(r'/api/backups/\d+', path):
                     if not self.require_admin(db):
                         return

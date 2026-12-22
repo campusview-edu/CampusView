@@ -52,7 +52,7 @@ const code = pick('const DEFAULT_LIMITS', 'function floorFromText') + src.match(
 const run = new Function('ROOF', 'document', 'DEFAULT_STRUCTURE', 'floorName', 'floorText_', code + `
   const out = { def: { ...LIMITS }, choices: FLOOR_CHOICES.length };
   const t = () => ({ ok: [20, 21, -5, -6, 99, 0, 1.5].map(validFloor), text: ['20층', '21', '지하5층', 'b5', '지하6', '지하0', '99', '실외', '지하'].map(floorFromText),
-    keys: ['A:20', 'A:21', 'A:-5', 'A:-6', 'custom-x:20', 'conn-0:20', 'conn-0:21', 'conn-0:99', 'A:99', 'A:0', 'A:01', 'hall:-1'].map(validInteriorKey), range: floorRangeText(), choices: FLOOR_CHOICES.length });
+    keys: ['A:20', 'A:21', 'A:-5', 'A:-6', 'custom-x:20', 'conn-0:20', 'conn-0:21', 'conn-0:99', 'A:99', 'A:0', 'A:01', 'hall:-1'].map(k => validInteriorKey(k, { buildings: [{ id: 'A' }, { id: 'custom-x' }, { id: 'hall' }], connections: [{}, {}] })), range: floorRangeText(), choices: FLOOR_CHOICES.length });
   out.d = t();
   applyFloorLimits({ maxFloor: 30, maxBasement: 2, maxBuildings: 60, maxInteriorKeys: 7 });
   out.n = t(); out.n.limits = { ...LIMITS };
@@ -106,7 +106,7 @@ class FloorLimits(unittest.TestCase):
         self.assertEqual(o['d']['keys'], [True, False, True, False, True, True, False, False, True, False, False, True])
         self.assertEqual(o['d']['choices'], 20 + 5 + 2)
         self.assertEqual(o['d']['range'], '지하1층~지하5층, 1층~20층')
-        self.assertEqual(o['n']['limits'], {'maxFloor': 30, 'maxBasement': 2, 'roof': 99, 'outdoor': 0, 'maxBuildings': 60, 'maxInteriorKeys': 7})
+        self.assertEqual(o['n']['limits'], {'maxFloor': 30, 'maxBasement': 2, 'roof': 99, 'outdoor': 0, 'maxBuildings': 60, 'maxConnections': 300, 'maxInteriorKeys': 7})
         self.assertEqual(o['n']['ok'], [True, True, False, False, True, True, False])   # 30층·지하2층으로 바뀐 뒤
         self.assertEqual(o['n']['choices'], 30 + 2 + 2)
         self.assertEqual(o['bad'], o['n']['limits'])
