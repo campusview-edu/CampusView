@@ -1125,7 +1125,8 @@ def _col(i):
     return s
 
 
-# style ids: 0 plain, 1 head, 2 cell, 3 changed cell, 4 title, 5 no period, 6 cell that shrinks long text
+# style ids: 0 plain, 1 head, 2 cell, 3 changed cell, 4 title, 5 no period, 6 cell that shrinks long text,
+# 7 title that wraps inside its merged cells
 _STYLES = ('<fonts count="3"><font><sz val="10"/><name val="맑은 고딕"/></font><font><b/><sz val="10"/><name val="맑은 고딕"/></font>'
            '<font><b/><sz val="13"/><name val="맑은 고딕"/></font></fonts>'
            '<fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
@@ -1134,32 +1135,73 @@ _STYLES = ('<fonts count="3"><font><sz val="10"/><name val="맑은 고딕"/></fo
            '<fill><patternFill patternType="solid"><fgColor rgb="FFEDEDED"/></patternFill></fill></fills>'
            '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFB7C3D0"/></left>'
            '<right style="thin"><color rgb="FFB7C3D0"/></right><top style="thin"><color rgb="FFB7C3D0"/></top><bottom style="thin"><color rgb="FFB7C3D0"/></bottom><diagonal/></border></borders>'
-           '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="7">'
+           '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="8">'
            '<xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
            '<xf numFmtId="49" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
            '<xf numFmtId="49" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
            '<xf numFmtId="49" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
            '<xf numFmtId="49" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyNumberFormat="1"/>'
            '<xf numFmtId="49" fontId="0" fillId="4" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyNumberFormat="1"/>'
-           '<xf numFmtId="49" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center" shrinkToFit="1"/></xf></cellXfs>')
+           '<xf numFmtId="49" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center" shrinkToFit="1"/></xf>'
+           '<xf numFmtId="49" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyNumberFormat="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf></cellXfs>')
 
 
 def _page_xml(page):
     """A4 landscape at 100% with narrow margins; `breaks` = number of rows above each new page.
 
-    Excel ignores manual page breaks under 'fit to page', so a sheet using this sizes its columns to fit instead."""
+    Optional: `fit` prints one page wide (never enlarged) with page numbers, `portrait` turns the paper.
+    Excel ignores manual breaks when the page height is fitted too, but keeps them with fitToHeight="0"."""
     breaks = page.get('breaks', [])
-    xml = ('<printOptions horizontalCentered="1"/><pageMargins left="0.39" right="0.39" top="0.31" bottom="0.31" header="0" footer="0"/>'
-           '<pageSetup paperSize="9" orientation="landscape"/>')
+    fit = page.get('fit')
+    bottom, footer = ('0.55', '0.25') if fit else ('0.31', '0')
+    xml = (f'<printOptions horizontalCentered="1"/><pageMargins left="0.39" right="0.39" top="0.31" bottom="{bottom}" header="0" footer="{footer}"/>'
+           f'<pageSetup paperSize="9" orientation="{"portrait" if page.get("portrait") else "landscape"}"'
+           + (' fitToWidth="1" fitToHeight="0"/><headerFooter><oddFooter>&amp;C&amp;A  &amp;P / &amp;N</oddFooter></headerFooter>' if fit else '/>'))
     if breaks:
         xml += (f'<rowBreaks count="{len(breaks)}" manualBreakCount="{len(breaks)}">'
                 + ''.join(f'<brk id="{r}" max="16383" man="1"/>' for r in breaks) + '</rowBreaks>')
     return xml
 
 
+def _print_titles(sheets):
+    """Rows repeated at the top of every printed page ('page': {'titles': number of rows})."""
+    names = ''
+    for i, s in enumerate(sheets):
+        n = s.get('page', {}).get('titles')
+        if n:
+            quoted = _x(s['name'].replace("'", "''"))
+            names += f'<definedName name="_xlnm.Print_Titles" localSheetId="{i}">\'{quoted}\'!$1:${n}</definedName>'
+    return f'<definedNames>{names}</definedNames>' if names else ''
+
+
+def _lines(text, width):
+    """About how many lines a wrapped cell needs (Korean letters are two column units wide)."""
+    room, total = max(2, width - 1), 0
+    for part in str(text).split('\n'):
+        used, n = 0, 1
+        for word in part.split(' '):
+            size = sum(2 if ord(ch) > 0x2e7f else 1 for ch in word)
+            if used and used + 1 + size <= room:
+                used += 1 + size
+                continue
+            n += 1 if used else 0
+            n += (size - 1) // room if size else 0
+            used = (size - 1) % room + 1 if size else 0
+        total += n
+    return total
+
+
+def _row_height(row, widths, least=30):
+    return max([least] + [_lines(cell[0], w) * 14.5 + 2 for cell, w in zip(row, widths)])
+
+
+def _title_height(text, widths):
+    return max(22, _lines(text, sum(widths) / 1.4) * 19 + 3)      # the title font is 13pt bold, cells are 10pt
+
+
 def write_xlsx(sheets):
     """sheets: [{'name', 'rows': [[(text, style)]], 'widths': [int], 'heights': {row: pt}, 'merges': ['A1:H1'], 'freeze': (rows, cols),
-    'page': {'breaks': [row]}}]  (without 'page' the sheet prints landscape as before)"""
+    'page': {'breaks': [row], 'fit': bool, 'portrait': bool, 'titles': rows}}]  (without 'page' the sheet prints landscape as before)"""
     ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
     rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
     buf = io.BytesIO()
@@ -1176,7 +1218,7 @@ def write_xlsx(sheets):
                    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
                    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>')
         z.writestr('xl/workbook.xml', f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="{ns}" xmlns:r="{rel}"><sheets>'
-                   + ''.join(f'<sheet name="{_x(s["name"])}" sheetId="{i + 1}" r:id="rId{i + 1}"/>' for i, s in enumerate(sheets)) + '</sheets></workbook>')
+                   + ''.join(f'<sheet name="{_x(s["name"])}" sheetId="{i + 1}" r:id="rId{i + 1}"/>' for i, s in enumerate(sheets)) + f'</sheets>{_print_titles(sheets)}</workbook>')
         z.writestr('xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
                    + ''.join(f'<Relationship Id="rId{i + 1}" Type="{rel}/worksheet" Target="worksheets/sheet{i + 1}.xml"/>' for i in range(len(sheets)))
                    + f'<Relationship Id="rId{len(sheets) + 1}" Type="{rel}/styles" Target="styles.xml"/></Relationships>')
@@ -1200,6 +1242,7 @@ def write_xlsx(sheets):
                         'activePane="bottomRight" state="frozen"/></sheetView></sheetViews>')
             merges = ''.join(f'<mergeCell ref="{m}"/>' for m in s.get('merges', []))
             z.writestr(f'xl/worksheets/sheet{i + 1}.xml', f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="{ns}">'
+                       + ('<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' if s.get('page', {}).get('fit') else '')
                        + pane + (f'<cols>{cols}</cols>' if cols else '') + f'<sheetData>{data}</sheetData>'
                        + (f'<mergeCells count="{len(s["merges"])}">{merges}</mergeCells>' if merges else '')
                        + (_page_xml(s['page']) if 'page' in s else '<pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>')
@@ -1239,10 +1282,11 @@ def export_xlsx(db, row, s):
         if x['teacher']:
             teachers.setdefault((x['teacher'], x['teacherId']), []).append(x)
     n = len(cols)
-    rows = [[(f'{EDIT_MARK} {stamp}. 고쳐서 다시 올리면 이 시트를 읽습니다.', 4)],
+    widths = [11] + [7] * n + [5]        # narrow columns: the whole week has to stay readable on one page width
+    rows = [[(f'{EDIT_MARK} {stamp}. 고쳐서 다시 올리면 이 시트를 읽습니다.', 7)],
             [('교사', 1)] + [(DAY_NAMES[d], 1) for d, _ in cols] + [('시수', 1)],
             [('', 1)] + [(str(p), 1) for _, p in cols] + [('', 1)]]
-    heights = {0: 22}
+    heights = {0: _title_height(rows[0][0][0], widths)}
     for (name, tid), items in sorted(teachers.items(), key=lambda t: (t[0][0], t[0][1])):
         line = [(name, 1)]
         for d, p in cols:
@@ -1254,7 +1298,7 @@ def export_xlsx(db, row, s):
             text = f'{classes}\n{"/".join(sorted({_label(x) for x in here}))}'
             line.append((text, 3 if f'{tid or name}|{d}|{p}' in ch_teacher else 2))
         line.append((str(len({(x['day'], x['period']) for x in items if x['kind'] in ('수업', '블록')})), 2))
-        heights[len(rows)] = 30
+        heights[len(rows)] = _row_height(line, widths)
         rows.append(line)
     fixed = {}
     for x in slots:
@@ -1262,30 +1306,46 @@ def export_xlsx(db, row, s):
             fixed.setdefault((x['grade'], x['cls']), {})[(x['day'], x['period'])] = x['subject']
     for grade, cls in sorted(fixed, key=lambda k: (k[0], k[1] and tuple(int(v) for v in k[1].split('-')) or ())):
         head = f'[고정] {cls}' if cls else f'[고정] {grade}학년' if grade else '[고정] 전체'
-        rows.append([(head, 1)] + [(fixed[(grade, cls)].get(c, ''), 2) for c in cols] + [('', 2)])
+        line = [(head, 1)] + [(fixed[(grade, cls)].get(c, ''), 2) for c in cols] + [('', 2)]
+        heights[len(rows)] = _row_height(line, widths, 18)
+        rows.append(line)
     teacherless = sum(1 for x in slots if not x['teacher'] and x['kind'] in ('수업', '블록'))
     if teacherless:
         rows.append([])
         rows.append([(f'교사 이름이 없는 수업 {teacherless}개는 「학급별」 시트에만 있습니다. 이 파일을 다시 올리면 그 수업은 빠집니다.', 0)])
-    sheets.append({'name': '전체판', 'rows': rows, 'widths': [11] + [9] * n + [6], 'heights': heights,
-                   'merges': [f'A1:{_col(n + 1)}1'], 'freeze': (3, 1)})
+    sheets.append({'name': '전체판', 'rows': rows, 'widths': widths, 'heights': heights,
+                   'merges': [f'A1:{_col(n + 1)}1'], 'freeze': (3, 1), 'page': {'fit': True, 'titles': 3}})
 
     def block_sheet(name, heads, cell_of, changed_of):
-        rows, heights, merges = [[(f'{VIEW_MARK} {stamp}. 보기용 시트라 다시 올려도 읽지 않습니다.', 4)], []], {0: 22}, []
+        widths = [12] + [16] * len(days)
+        title = f'{VIEW_MARK} {stamp}. 보기용 시트라 다시 올려도 읽지 않습니다.'
+        rows, heights, breaks = [[(title, 7)], []], {0: _title_height(title, widths), 1: 8}, []
         max_p = max([max_periods(s, d) for d in days] or [1])
+        # What fits on one A4 portrait page below the repeated title, in points before Excel shrinks the sheet to the
+        # page width (a column unit is about 5.3pt); 5% slack because printers differ.
+        room = 770 / min(1, 535 / (sum(widths) * 5.3)) * .95 - heights[0] - heights[1]
+        used = 0
         for head, key in heads:
-            rows.append([(head, 1)] + [(DAY_NAMES[d], 1) for d in days])
+            block = [[(head, 1)] + [(DAY_NAMES[d], 1) for d in days]]
             for p in range(1, max_p + 1):
                 line = [(f'{p}교시' + (f'\n{s["times"][p - 1]}' if p - 1 < len(s['times']) and s['times'][p - 1] else ''), 1)]
                 for d in days:
                     text = cell_of(key, d, p)
                     style = 3 if changed_of(key, d, p) else 2
                     line.append((text, style) if text or p <= max_periods(s, d) else ('', 5))
-                heights[len(rows)] = 30
+                block.append(line)
+            tall = [_row_height(line, widths, 30 if i else 18) for i, line in enumerate(block)]
+            if used and used + sum(tall) > room:      # keep one timetable on one page
+                breaks.append(len(rows))
+                used = 0
+            for line, height in zip(block, tall):
+                heights[len(rows)] = height
                 rows.append(line)
+            heights[len(rows)] = 14
             rows.append([])
-        return {'name': name, 'rows': rows, 'widths': [10] + [16] * len(days), 'heights': heights,
-                'merges': [f'A1:{_col(len(days))}1']}
+            used += sum(tall) + 14
+        return {'name': name, 'rows': rows, 'widths': widths, 'heights': heights, 'merges': [f'A1:{_col(len(days))}1'],
+                'page': {'fit': True, 'portrait': True, 'titles': 2, 'breaks': breaks}}
 
     def class_cell(cls, d, p):
         grade = int(cls.split('-')[0])
@@ -1310,7 +1370,9 @@ def export_xlsx(db, row, s):
     sheets.append(block_sheet('교실별', room_heads,
                               lambda r, d, p: '\n'.join(sorted({f'{x["cls"]} {_label(x)} {x["teacher"]}'.strip() for x in by_room[r] if x['day'] == d and x['period'] == p})),
                               lambda r, d, p: any(f'{x["cls"]}|{d}|{p}' in ch_class for x in by_room[r] if x['day'] == d and x['period'] == p)))
-    std = [[(f'{VIEW_MARK} {stamp}. 업무 대시보드 등에서 읽는 표준 목록입니다.', 4)], [(c, 1) for c in STD_COLUMNS]]
+    std = [[(f'{VIEW_MARK} {stamp}. 업무 대시보드 등에서 읽는 표준 목록입니다.', 7)], [(c, 1) for c in STD_COLUMNS]]
     std += [[(v, 0) for v in r] for r in standard_rows(slots)]
-    sheets.append({'name': '표준 목록', 'rows': std, 'widths': [10, 6, 6, 8, 14, 6, 8], 'merges': ['A1:G1'], 'freeze': (2, 0)})
+    widths = [10, 6, 6, 8, 14, 6, 8]
+    sheets.append({'name': '표준 목록', 'rows': std, 'widths': widths, 'heights': {0: _title_height(std[0][0][0], widths)},
+                   'merges': ['A1:G1'], 'freeze': (2, 0), 'page': {'fit': True, 'portrait': True, 'titles': 2}})
     return write_xlsx(sheets)
