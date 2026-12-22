@@ -1150,27 +1150,39 @@ def _page_xml(page):
     """A4 landscape at 100% with narrow margins; `breaks` = number of rows above each new page.
 
     Optional: `fit` prints one page wide (never enlarged) with page numbers, `portrait` turns the paper.
-    Excel ignores manual breaks when the page height is fitted too, but keeps them with fitToHeight="0"."""
-    breaks = page.get('breaks', [])
-    fit = page.get('fit')
-    bottom, footer = ('0.55', '0.25') if fit else ('0.31', '0')
+    Excel ignores manual breaks when the page height is fitted too, but keeps them with fitToHeight="0".
+    `scale` (percent, instead of `fit`) with `col_breaks` = numbers of columns left of each new page splits a wide sheet
+    side by side, with page numbers."""
+    breaks, col_breaks = page.get('breaks', []), page.get('col_breaks', [])
+    fit, scale = page.get('fit'), page.get('scale')
+    bottom, footer = ('0.55', '0.25') if fit or scale else ('0.31', '0')
     xml = (f'<printOptions horizontalCentered="1"/><pageMargins left="0.39" right="0.39" top="0.31" bottom="{bottom}" header="0" footer="{footer}"/>'
-           f'<pageSetup paperSize="9" orientation="{"portrait" if page.get("portrait") else "landscape"}"'
-           + (' fitToWidth="1" fitToHeight="0"/><headerFooter><oddFooter>&amp;C&amp;A  &amp;P / &amp;N</oddFooter></headerFooter>' if fit else '/>'))
+           '<pageSetup paperSize="9"' + (f' scale="{scale}"' if scale else '')
+           + (' pageOrder="overThenDown"' if col_breaks else '')
+           + f' orientation="{"portrait" if page.get("portrait") else "landscape"}"' + (' fitToWidth="1" fitToHeight="0"/>' if fit else '/>'))
+    if fit or scale:
+        xml += '<headerFooter><oddFooter>&amp;C&amp;A  &amp;P / &amp;N</oddFooter></headerFooter>'
     if breaks:
         xml += (f'<rowBreaks count="{len(breaks)}" manualBreakCount="{len(breaks)}">'
                 + ''.join(f'<brk id="{r}" max="16383" man="1"/>' for r in breaks) + '</rowBreaks>')
+    if col_breaks:
+        xml += (f'<colBreaks count="{len(col_breaks)}" manualBreakCount="{len(col_breaks)}">'
+                + ''.join(f'<brk id="{c}" max="1048575" man="1"/>' for c in col_breaks) + '</colBreaks>')
     return xml
 
 
-def _print_titles(sheets):
-    """Rows repeated at the top of every printed page ('page': {'titles': number of rows})."""
+def _print_names(sheets):
+    """What repeats on every printed page ('page': {'titles': number of rows or (first, last) row, 'title_cols': number of
+    columns})."""
     names = ''
     for i, s in enumerate(sheets):
-        n = s.get('page', {}).get('titles')
+        page = s.get('page', {})
+        n, cols = page.get('titles'), page.get('title_cols')
         if n:
-            quoted = _x(s['name'].replace("'", "''"))
-            names += f'<definedName name="_xlnm.Print_Titles" localSheetId="{i}">\'{quoted}\'!$1:${n}</definedName>'
+            quoted = "'" + _x(s['name'].replace("'", "''")) + "'!"
+            first, last = n if isinstance(n, tuple) else (1, n)
+            names += (f'<definedName name="_xlnm.Print_Titles" localSheetId="{i}">' + (f'{quoted}$A:${_col(cols - 1)},' if cols else '')
+                      + f'{quoted}${first}:${last}</definedName>')
     return f'<definedNames>{names}</definedNames>' if names else ''
 
 
@@ -1199,9 +1211,27 @@ def _title_height(text, widths):
     return max(22, _lines(text, sum(widths) / 1.4) * 19 + 3)      # the title font is 13pt bold, cells are 10pt
 
 
+def _day_pages(counts, name_width, width, last_width):
+    """Whole days per A4 landscape page for a table with `counts` periods a day -> (days on each page, print scale %).
+
+    The fewest pages side by side that keep the 10pt text at 7.5pt or more. A column unit prints about 5.55pt wide and the paper
+    has 786pt between the margins; 3% slack, because one column too many would land on a page of its own."""
+    for n in range(1, len(counts) + 1):
+        size, extra = divmod(len(counts), n)
+        groups = [size + (i < extra) for i in range(n)]
+        widest, at = 0, 0
+        for g in groups:
+            widest = max(widest, name_width + width * sum(counts[at:at + g]) + (last_width if at + g == len(counts) else 0))
+            at += g
+        scale = int(786 / (widest * 5.55) * 97)
+        if scale >= 75:
+            break
+    return groups, min(100, scale)
+
+
 def write_xlsx(sheets):
     """sheets: [{'name', 'rows': [[(text, style)]], 'widths': [int], 'heights': {row: pt}, 'merges': ['A1:H1'], 'freeze': (rows, cols),
-    'page': {'breaks': [row], 'fit': bool, 'portrait': bool, 'titles': rows}}]  (without 'page' the sheet prints landscape as before)"""
+    'page': {'breaks': [row], 'fit': bool, 'portrait': bool, 'titles': rows, ...see _page_xml and _print_names}}]  (without 'page' the sheet prints landscape as before)"""
     ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
     rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
     buf = io.BytesIO()
@@ -1218,7 +1248,7 @@ def write_xlsx(sheets):
                    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
                    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>')
         z.writestr('xl/workbook.xml', f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="{ns}" xmlns:r="{rel}"><sheets>'
-                   + ''.join(f'<sheet name="{_x(s["name"])}" sheetId="{i + 1}" r:id="rId{i + 1}"/>' for i, s in enumerate(sheets)) + f'</sheets>{_print_titles(sheets)}</workbook>')
+                   + ''.join(f'<sheet name="{_x(s["name"])}" sheetId="{i + 1}" r:id="rId{i + 1}"/>' for i, s in enumerate(sheets)) + f'</sheets>{_print_names(sheets)}</workbook>')
         z.writestr('xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
                    + ''.join(f'<Relationship Id="rId{i + 1}" Type="{rel}/worksheet" Target="worksheets/sheet{i + 1}.xml"/>' for i in range(len(sheets)))
                    + f'<Relationship Id="rId{len(sheets) + 1}" Type="{rel}/styles" Target="styles.xml"/></Relationships>')
@@ -1282,11 +1312,23 @@ def export_xlsx(db, row, s):
         if x['teacher']:
             teachers.setdefault((x['teacher'], x['teacherId']), []).append(x)
     n = len(cols)
-    widths = [11] + [7] * n + [5]        # narrow columns: the whole week has to stay readable on one page width
-    rows = [[(f'{EDIT_MARK} {stamp}. 고쳐서 다시 올리면 이 시트를 읽습니다.', 7)],
+    widths = [12] + [7] * n + [5]
+    # A whole week on one A4 page came out at 5pt, so whole days go on pages side by side, each with the teachers' names.
+    # Only the paper is split: the table stays one, because this sheet is read back (it is known by the mark in A1).
+    counts = [max_periods(s, d) for d in days]
+    groups, scale = _day_pages(counts, widths[0], 7, widths[-1])
+    starts = [1 + sum(counts[:sum(groups[:i])]) for i in range(len(groups))]       # first column of each page
+    ends = [c - 1 for c in starts[1:]] + [n + 1]
+    top, merges, title_height = [(EDIT_MARK, 2)] + [('', 0)] * (n + 1), [], 30
+    for a, b in zip(starts, ends):
+        text = stamp + ('. 고쳐서 다시 올리면 이 시트를 읽습니다.' if a == 1 else '')
+        top[a] = (text, 7)
+        merges.append(f'{_col(a)}1:{_col(b)}1')
+        title_height = max(title_height, _title_height(text, widths[a:b + 1]))
+    rows = [top,
             [('교사', 1)] + [(DAY_NAMES[d], 1) for d, _ in cols] + [('시수', 1)],
             [('', 1)] + [(str(p), 1) for _, p in cols] + [('', 1)]]
-    heights = {0: _title_height(rows[0][0][0], widths)}
+    heights = {0: title_height}
     for (name, tid), items in sorted(teachers.items(), key=lambda t: (t[0][0], t[0][1])):
         line = [(name, 1)]
         for d, p in cols:
@@ -1312,9 +1354,10 @@ def export_xlsx(db, row, s):
     teacherless = sum(1 for x in slots if not x['teacher'] and x['kind'] in ('수업', '블록'))
     if teacherless:
         rows.append([])
-        rows.append([(f'교사 이름이 없는 수업 {teacherless}개는 「학급별」 시트에만 있습니다. 이 파일을 다시 올리면 그 수업은 빠집니다.', 0)])
+        rows.append([('', 0), (f'교사 이름이 없는 수업 {teacherless}개는 「학급별」 시트에만 있습니다. 이 파일을 다시 올리면 그 수업은 빠집니다.', 0)])
     sheets.append({'name': '전체판', 'rows': rows, 'widths': widths, 'heights': heights,
-                   'merges': [f'A1:{_col(n + 1)}1'], 'freeze': (3, 1), 'page': {'fit': True, 'titles': 3}})
+                   'merges': merges, 'freeze': (3, 1),
+                   'page': {'scale': scale, 'col_breaks': starts[1:], 'titles': 3, 'title_cols': 1}})
 
     def block_sheet(name, heads, cell_of, changed_of):
         widths = [12] + [16] * len(days)

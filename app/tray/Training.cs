@@ -67,7 +67,7 @@ namespace CampusTray
         public string Describe()
         {
             var lines = new List<string> { "인정 기간(이때 이수한 연수): " + Start + " ~ " + End };
-            if (Closed) lines.Insert(0, "[마감] 마감된 취합이라 올리기·연수 추가·알림 보내기를 할 수 없습니다.");
+            if (Closed) lines.Insert(0, "[마감] 마감된 취합이라 올리기·파일 지우기·연수 추가·알림 보내기를 할 수 없습니다.");
             if (Target != "") lines.Add("대상: " + Target);
             if (Hours > 0) lines.Add("필수 시간: " + Hours + "시간 (안내용입니다. 이수 시간 합산과 인정 판정은 하지 않습니다.)");
             lines.Add(Note == "" ? "안내 문구가 없습니다." : "\n" + Note);
@@ -408,7 +408,7 @@ namespace CampusTray
             Add(mine, SizeType.Percent, 50F);
             remove = Ui.Button("고른 파일 지우기", false, async delegate { await Remove(); });
             Add(Ui.Row(remove));
-            mine.SelectedIndexChanged += delegate { remove.Enabled = mine.SelectedItems.Count == 1; };
+            mine.SelectedIndexChanged += delegate { remove.Enabled = mine.SelectedItems.Count == 1 && Current != null && !Current.Closed; };
             ResumeLayout(false);
             PerformAutoScale();
             PerformLayout();
@@ -608,7 +608,7 @@ namespace CampusTray
             var c = Current;
             if (c == null) return;
             bool closed = !c.Closed;
-            if (!Ui.Ask(this, "「" + c.Title + "」" + (closed ? "을(를) 마감할까요?\n더 이상 올리거나 알림을 보낼 수 없습니다. 마감은 해제할 수 있습니다." : "의 마감을 해제할까요?"))) return;
+            if (!Ui.Ask(this, "「" + c.Title + "」" + (closed ? "을(를) 마감할까요?\n더 이상 올리거나 지우거나 알림을 보낼 수 없고, 보낸 미제출 알림은 끝납니다. 마감은 해제할 수 있지만 끝난 알림은 되살아나지 않습니다." : "의 마감을 해제할까요?"))) return;
             if (!await Run("처리하는 중…", () => Task.Run(() => TrainingClient.SetClosed(Server, Token, c.Id, closed)))) return;
             await Refill(c.Id, closed ? "마감했습니다." : "마감을 해제했습니다.");
         }

@@ -492,6 +492,38 @@ class CloseAndDelete(TrainingBase):
         actions = [r['action'] for r in self.admin().get('/api/training/admin/audit')[1]['audit']]
         self.assertEqual((actions.count('취합 마감'), actions.count('취합 마감 해제')), (1, 1))
 
+    def test_closing_ends_the_reminders_and_locks_files_title_and_period(self):
+        owner, b, c = self.teacher('T001'), self.teacher('T002'), self.teacher('T003')
+        cid = self.collect(owner)
+        fid = self.upload(b, cid, ['다문화 이해'])[1]['fileId']
+        token = self.connect(c)
+        owner.post('/api/training/notify', {'id': cid})
+        self.assertEqual(self.me(c)['count'], 1)
+        self.assertEqual(owner.post('/api/training/close', {'id': cid, 'closed': True})[0], 200)
+        self.assertEqual((self.me(c)['count'], self.me(c)['items'], self.me(owner)['items']), (0, [], []))
+        self.assertEqual(self.agent('GET', '/api/agent/me', token=token)[1]['count'], 0)
+
+        theirs = self.connect(b)
+        self.assertEqual(b.post('/api/training/delete', {'fileId': fid})[0], 403)
+        self.assertEqual(self.agent('POST', '/api/agent/training/delete', {'fileId': fid}, theirs)[0], 403)
+        self.assertEqual(len(self.on_disk()), 1)
+        mine = self.connect(owner)
+        same = {'id': cid, 'title': '다문화교육 연수', 'note': '이수증 PDF를 올려 주세요.', 'target': '전 교직원', 'hours': 3,
+                'start': '2027-03-01', 'end': '2027-12-31'}
+        for change in ({'title': '바꾼 제목'}, {'start': '2027-04-01'}, {'end': '2027-11-30'}):
+            with self.subTest(change=change):
+                self.assertEqual(owner.post('/api/training/save', {**same, **change})[0], 403)
+                self.assertEqual(self.agent('POST', '/api/agent/training/save', {**same, **change}, mine)[0], 403)
+        self.assertEqual(owner.post('/api/training/save', {**same, 'note': '마감했습니다.'})[0], 200)
+        kept = self.collection(owner, cid)
+        self.assertEqual((kept['title'], kept['start'], kept['end']), ('다문화교육 연수', '2027-03-01', '2027-12-31'))
+
+        self.assertEqual(owner.post('/api/training/close', {'id': cid, 'closed': False})[0], 200)
+        self.assertEqual(self.me(c)['count'], 0)                        # not revived
+        self.assertEqual(owner.post('/api/training/notify', {'id': cid})[0], 200)
+        self.assertEqual(self.me(c)['count'], 1)
+        self.assertEqual(b.post('/api/training/delete', {'fileId': fid})[0], 200)
+
     def test_only_the_administrator_deletes_and_the_pdf_files_stay(self):
         owner, b, c = self.teacher('T001'), self.teacher('T002'), self.teacher('T003')
         admin = self.admin()

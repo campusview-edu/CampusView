@@ -1,11 +1,13 @@
 """명렬 (부서별 · 이름순 · 연령순): order, layout, privacy and access, with fictional people only."""
 import base64
+import http.client
 import io
 import json
 import re
 import unittest
 import zipfile
-from urllib.parse import quote
+from datetime import date
+from urllib.parse import quote, urlencode
 
 from test_staff import Base, INITIAL
 
@@ -333,6 +335,172 @@ class Excel(RosterBase):
         status, out = self.boss.post('/api/staff/admin/import', {'file': base64.b64encode(bad).decode(), 'apply': True})
         self.assertEqual(status, 400)
         self.assertIn('명렬순서', out['error'])
+
+
+def boxes(roster):
+    return roster['top'] + [b for page in roster['pages'] for row in page['rows'] for b in row]
+
+
+class Training(RosterBase):
+    def sheet_for(self, **query):
+        status, blob = self.boss.get('/api/roster/export.xlsx?' + urlencode({'kind': 'train', **query}))
+        self.assertEqual(status, 200, blob)
+        return blob
+
+    def test_same_people_and_order_as_the_department_roster(self):
+        self.add('P1', '교장샘플', position='교장')
+        self.assertEqual(self.view('train')['pages'], self.view('dept')['pages'])
+        cells = texts(self.sheet_for(name='개인정보 보호', date='2026-03-05'))
+        self.assertEqual(cells[:5], ['개인정보 보호 연수', '2026. 03. 05.(목)', '부서', '성명', '서명'])
+        self.assertIn('교장샘플', cells)
+
+    def test_heading_is_not_doubled_and_date_may_be_blank(self):
+        year = date.today().year
+        self.assertEqual(texts(self.sheet_for(name='직무연수'))[:2], ['직무연수', f'{year}.    .    .(   )'])
+        self.assertEqual(texts(self.sheet_for())[0], '연수')
+        self.assertIn('<pageSetup paperSize="9" orientation="landscape"/>', sheet(self.sheet_for()))
+        for bad in ({'date': '2026-02-30'}, {'date': '3월'}, {'name': '가' * 61}):
+            self.assertEqual(self.boss.get('/api/roster/export.xlsx?' + urlencode({'kind': 'train', **bad}))[0], 400, bad)
+
+    def test_heading_is_not_stored_and_no_mobile_is_included(self):
+        files = ''.join(parts(self.sheet_for(name='비밀제목')).values())
+        self.assertNotIn('010-', files)
+        self.assertNotIn('010-', json.dumps(self.view('train'), ensure_ascii=False))
+        log = self.logs()
+        self.assertIn('명렬 엑셀(연수용)', [l['detail'] for l in log['access']])
+        self.assertNotIn('비밀제목', json.dumps(log, ensure_ascii=False))
+
+
+class Contacts(RosterBase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        t = cls('run')
+        t.httpd.store.attempts = {}
+        t.boss = t.admin()
+        t.add('P1', '교장샘플', position='교장', mobile='010-9000-0001', birthDate='1965-05-05', emergency='비상메모샘플')
+        t.add('N1', '번호없음', dept='행정실', position='주무관')
+        t.add('X1', '퇴직샘플', active=False, mobile='010-9000-0009')
+
+    def test_chart_has_everyone_once_in_department_order(self):
+        settings = self.boss.get('/api/roster/settings')[1]['settings']
+        self.assertEqual(self.boss.post('/api/roster/settings', {'settings': {**settings, 'deptOrder': ['행정실']}})[0], 200)
+        roster = self.view('contacts')
+        self.assertEqual([b['label'] for b in roster['top']], ['교장'])     # 교감이 없으면 칸도 없습니다
+        got = [p['name'] for b in boxes(roster) for p in b['rows']]
+        self.assertEqual(sorted(got), sorted(names(self.view('dept'))))
+        self.assertEqual(roster['total'], len(got))
+        labels = [b['label'] for b in boxes(roster)][1:]
+        self.assertEqual(labels[0], '행정실')
+        dept = []                       # 부서별 cuts a department between its two blocks; join the parts
+        for i in items(self.view('dept')):
+            if dept and dept[-1][0] == i['label']:
+                dept[-1][1].extend(p['name'] for p in i['rows'])
+            else:
+                dept.append((i['label'], [p['name'] for p in i['rows']]))
+        self.assertEqual([(b['label'], [p['name'] for p in b['rows']]) for b in boxes(roster)], dept)
+        mobiles = {p['name']: p['mobile'] for b in boxes(roster) for p in b['rows']}
+        self.assertEqual((mobiles['교장샘플'], mobiles['번호없음']), ('010-9000-0001', ''))
+
+    def test_only_mobile_numbers_are_added(self):
+        roster = self.view('contacts')
+        self.assertFalse(keys_of(roster) & (PRIVATE_KEYS - {'mobile'}))
+        blob = self.xlsx('contacts')
+        everything = json.dumps(roster, ensure_ascii=False) + ''.join(parts(blob).values())
+        for value in ('1965-05-05', '비상메모샘플', '010-9000-0009', '퇴직샘플', '1975-03-14'):
+            self.assertNotIn(value, everything)
+        self.assertIn('010-9000-0001', texts(blob))
+        xml = sheet(blob)
+        self.assertIn('orientation="portrait"', xml)
+        self.assertEqual(texts(blob).count('│'), 1)
+        for kind in ('dept', 'name', 'age', 'train'):
+            other = json.dumps(self.view(kind), ensure_ascii=False) + ''.join(parts(self.xlsx(kind)).values())
+            self.assertNotIn('010-', other, kind)
+
+    def test_school_box_omits_empty_fields(self):
+        school = {'address': '샘플시 샘플로 1', 'phone': '000-000-0000', 'fax': ''}
+        self.assertEqual(self.boss.post('/api/staff/admin/school', {'school': school})[0], 200)
+        roster = self.view('contacts')
+        self.assertEqual(roster['contact'], [['주소', '샘플시 샘플로 1'], ['전화', '000-000-0000']])
+        cells = texts(self.xlsx('contacts'))
+        self.assertIn('주소  샘플시 샘플로 1', cells)
+        self.assertFalse(any(c.startswith('팩스') for c in cells))
+
+    def test_access_is_limited_logged_and_not_cached(self):
+        public = self.client()
+        for path in ('view', 'export.xlsx'):
+            self.assertEqual(public.get(f'/api/roster/{path}?kind=contacts')[0], 401)
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=20)
+            conn.request('GET', f'/api/roster/{path}?kind=contacts',
+                         headers={'Cookie': '; '.join(f'{k}={v}' for k, v in self.boss.cookies.items())})
+            res = conn.getresponse()
+            self.assertEqual((res.status, res.getheader('Cache-Control')), (200, 'no-store'))
+            res.read()
+            conn.close()
+        self.set_initial()
+        me, status, out = self.staff_login('T002', INITIAL, 'teacher-password-1')
+        self.assertEqual(status, 200, out)
+        self.view('contacts', me)
+        self.xlsx('contacts', me)
+        log = [(l['who'], l['action'], l['detail']) for l in self.logs()['access']]
+        for entry in (('T002', '열람', '명렬(비상연락망)'), ('T002', '내려받기', '명렬 엑셀(비상연락망)'), ('(비로그인)', '거부', '비상연락망')):
+            self.assertIn(entry, log)
+
+    def test_duplicate_kind_query_still_logs_denied_contacts_access(self):
+        public = self.client()
+        denied = lambda: sum(1 for l in self.logs()['access'] if (l['who'], l['action'], l['detail']) == ('(비로그인)', '거부', '비상연락망'))
+        before = denied()
+        self.assertEqual(public.get('/api/roster/view?kind=contacts&kind=x')[0], 401)
+        self.assertEqual(denied(), before + 1)
+
+    def test_locked_vault(self):
+        box = self.httpd.store.staff_vault
+        self.httpd.store.staff_vault = None
+        try:
+            for path in ('view', 'export.xlsx'):
+                status, out = self.boss.get(f'/api/roster/{path}?kind=contacts')
+                self.assertEqual(status, 503)
+                self.assertIn('비상연락망', out['error'])
+            self.view('train')
+        finally:
+            self.httpd.store.staff_vault = box
+
+
+class LongContacts(RosterBase):
+    def test_long_names_and_departments_wrap_in_excel(self):
+        name, dept = '가' * 20, '나' * 30
+        self.add('L1', name, dept=dept)
+        xml = sheet(self.xlsx('contacts'))
+        for text, style in ((name, 2), (dept, 1)):
+            at = re.search(rf'<row r="(\d+)" ht="(\d+)"[^>]*>(?:(?!</row>).)*?s="{style}"><is><t xml:space="preserve">{text}<', xml)
+            self.assertIsNotNone(at, text)
+            self.assertGreater(int(at.group(2)), 30)
+
+    def test_label_lines_accounts_for_continued_suffix(self):
+        label_lines = self.server_mod.roster.label_lines
+        self.assertEqual(label_lines('교무기획부'), 1)
+        self.assertEqual(label_lines('a' * 17), 1)
+        self.assertEqual(label_lines('가' * 9 + '1'), 2)
+        self.assertEqual(label_lines('가' * 10), 2)
+
+
+class ManyContacts(RosterBase):
+    def test_pages_break_without_losing_anyone(self):
+        for n in range(230):
+            self.add(f'C{n:03d}', f'연락{n:03d}', dept=f'부서{n % 9}' if n < 180 else '큰부서', position='교사')
+        roster = self.view('contacts')
+        everyone = [p['name'] for b in boxes(roster) for p in b['rows']]
+        self.assertEqual(sorted(everyone), sorted(names(self.view('dept'))))
+        self.assertGreater(len(roster['pages']), 1)
+        big = [b for b in boxes(roster) if b['label'] == '큰부서']
+        self.assertEqual([b['cont'] for b in big], [False, True])
+        contacts = self.server_mod.roster
+        for page in roster['pages']:
+            self.assertLessEqual(sum(1 + max(contacts.box_lines(b) for b in row) for row in page['rows']), contacts.CONTACT_LINES)
+        blob = self.xlsx('contacts')
+        self.assertIn(f'manualBreakCount="{len(roster["pages"]) - 1}"', sheet(blob))
+        cells = texts(blob)
+        self.assertTrue(all(name in cells for name in everyone))
 
 
 if __name__ == '__main__':

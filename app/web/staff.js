@@ -62,6 +62,16 @@
   .ro-page{margin:14px 0;border:1px solid var(--line);border-radius:10px;padding:12px;background:white}
   .ro-title{font-weight:700;margin-bottom:8px}
   .ro-blocks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px;align-items:start}
+  .ro-date{white-space:pre;margin-bottom:8px}
+  .ro-school{display:inline-block;max-width:100%;border:1px solid #555;padding:4px 10px;margin-bottom:8px;font-size:12px;line-height:1.5}
+  .ro-top{width:260px;max-width:100%;margin:0 auto}
+  .ro-link{width:0;height:5mm;margin:0 auto;border-left:1.5px solid #555}
+  .ro-grid{position:relative;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2mm;align-items:start;margin-top:3mm}
+  .ro-grid.bus{margin-top:0;padding-top:4mm}
+  .ro-grid.bus>.ro-bar{position:absolute;top:0;height:0;border-top:1.5px solid #555}
+  .ro-grid.bus>div{position:relative}
+  .ro-grid.bus>div::before{content:'';position:absolute;left:50%;top:-4mm;height:4mm;border-left:1.5px solid #555}
+  @media(max-width:900px){.ro-page .ro-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}.ro-page .ro-grid.bus>.ro-bar,.ro-page .ro-grid.bus>div::before{display:none}}
   #staffDialog .ro-t,.ro-t{width:100%;min-width:0;border-collapse:collapse;table-layout:fixed}
   #staffDialog .ro-t :is(th,td),.ro-t :is(th,td){border:1px solid #b7c3d0;padding:5px 4px;text-align:center;vertical-align:middle;font-weight:400;color:#111;overflow-wrap:anywhere;position:static;white-space:normal;min-width:0;max-width:none}
   #staffDialog .ro-t :is(thead th,.ro-group td),.ro-t :is(thead th,.ro-group td){background:#dce6f2;font-weight:700}
@@ -92,6 +102,15 @@
   .ro-sheet td[rowspan] .ro-c{max-height:none;white-space:normal}
   .ro-sheet .ro-c.s{font-size:7pt}
   .ro-sheet .ro-c.xs{font-size:6pt;white-space:normal}
+  .ro-sheet .ro-date{height:6mm;margin:0;line-height:6mm;font-size:11pt}
+  .ro-sheet.tall{width:209mm;height:296mm}
+  .ro-sheet.tall .ro-body{width:189mm}
+  .ro-sheet .ro-school{margin:0 0 2mm;padding:1mm 3mm;max-width:110mm;font-size:9pt;line-height:4.4mm}
+  .ro-sheet .ro-top{width:70mm}
+  .ro-sheet.tall .ro-t :is(th,td){height:5mm;padding:0 .5mm;font-size:9pt}
+  .ro-sheet.tall .ro-c{max-height:none}                    /* 긴 이름은 줄을 바꿔 다 보이게 (자르지 않음) */
+  .ro-sheet.tall .ro-c.s{font-size:7pt}
+  .ro-sheet.tall .ro-c.xs{font-size:7pt}
   #rosterPrint{display:none}
   @media print{
    html,body.ro-printing{margin:0!important;padding:0!important;min-height:0!important;height:auto!important;background:white!important}
@@ -266,8 +285,9 @@
   }
 
   // ---------------------------------------------------------------- 명렬 출력 (부서별 · 이름순 · 연령순)
-  // 순서와 쪽 나눔은 서버(roster.py)가 정합니다. 화면·인쇄·엑셀이 같은 배치를 씁니다. 생년월일은 받지 않습니다.
-  const ROSTERS = [['dept', '부서별'], ['name', '이름순'], ['age', '연령순']];
+  // 순서와 쪽 나눔은 서버(roster.py)가 정합니다. 화면·인쇄·엑셀이 같은 배치를 씁니다. 생년월일은 받지 않고, 휴대전화는 비상연락망만 받습니다.
+  const ROSTERS = [['dept', '부서별'], ['name', '이름순'], ['age', '연령순'], ['train', '연수용'], ['contacts', '비상연락망']];
+  let meeting = { name: '', date: '' };           // 연수용 제목. 저장하지 않습니다.
   let rosterKind = 'dept', rosterSeq = 0, rosterData = null, rosterForm = null, rosterNames = { departments: [], positions: [] };
   async function rosterApi(path, body) {
     const res = await fetch('/api/roster' + path, {
@@ -283,9 +303,9 @@
     const units = [...String(text)].reduce((a, c) => a + (c.charCodeAt(0) > 0x2e80 ? 1 : .6), 0);
     return `<td${attrs}><div class="ro-c ${units <= room ? '' : units <= room * 1.4 ? 's' : 'xs'}">${h(text)}</div></td>`;
   }
-  function rosterBlock(items, dept) {
+  function rosterBlock(items, kind) {
     if (!items.length) return '<div></div>';
-    const cols = dept ? [['부서', 30], ['성명', 40], ['확인', 30]] : [['연번', 16], ['성명', 27], ['과목/직책', 35], ['비고', 22]];
+    const cols = kind === 'dept' || kind === 'train' ? [['부서', 30], ['성명', 40], [kind === 'train' ? '서명' : '확인', 30]] : [['연번', 16], ['성명', 27], ['과목/직책', 35], ['비고', 22]];
     const rows = items.map(i => {
       if (i.type === 'dept') return i.rows.map((p, n) => `<tr>${n ? '' : cell(i.count === null ? i.label : `${i.label}(${i.count}명)`, 10, ` rowspan="${i.rows.length}"`)}${cell(p.name, 14)}<td></td></tr>`).join('');
       if (i.type === 'group') return `<tr class="ro-group">${cell(`${i.label} (${i.count}명)${i.cont ? ' 계속' : ''}`, 36, ' colspan="4"')}</tr>`;
@@ -293,8 +313,38 @@
     }).join('');
     return `<div><table class="ro-t"><colgroup>${cols.map(c => `<col style="width:${c[1]}%">`).join('')}</colgroup><thead><tr>${cols.map(c => `<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
   }
-  const rosterTitle = (r, n) => `<div class="ro-title">${h([r.school, r.title].filter(Boolean).join(' '))} <span class="ro-sub">${h(r.date)} 기준 · 총 ${r.total}명${r.pages.length > 1 ? ` · ${n + 1}/${r.pages.length}쪽` : ''}</span></div>`;
-  const rosterBody = (r, n) => `${rosterTitle(r, n)}<div class="ro-blocks">${r.pages[n].blocks.map(b => rosterBlock(b, r.kind === 'dept')).join('')}</div>`;
+  // 연수용 제목: 이름 끝이 「연수」가 아니면 붙입니다. 날짜가 없으면 손으로 적을 빈칸. (엑셀은 서버가 같은 규칙으로 만듭니다)
+  function trainHeading(year) {
+    const name = meeting.name.trim(), [y, m, d] = meeting.date.split('-').map(Number);
+    return [name.endsWith('연수') ? name : `${name} 연수`.trim(),
+      meeting.date ? `${y}. ${String(m).padStart(2, '0')}. ${String(d).padStart(2, '0')}.(${'일월화수목금토'[new Date(y, m - 1, d).getDay()]})` : `${year}.    .    .(   )`];
+  }
+  const pageOf = (r, n) => r.pages.length > 1 ? ` · ${n + 1}/${r.pages.length}쪽` : '';
+  function rosterTitle(r, n) {
+    if (r.kind === 'train') { const [name, date] = trainHeading(r.date.slice(0, 4)); return `<div class="ro-title">${h(name)}</div><div class="ro-date">${h(date)}</div>`; }
+    return `<div class="ro-title">${h([r.school, r.title].filter(Boolean).join(' '))} <span class="ro-sub">${h(r.date)} 기준${r.kind === 'contacts' ? '' : ` · 총 ${r.total}명`}${pageOf(r, n)}</span></div>`;
+  }
+  function contactBox(box) {
+    return `<div><table class="ro-t"><colgroup><col style="width:44%"><col style="width:56%"></colgroup><thead><tr><th colspan="2">${h(box.label)}${box.cont ? ' 계속' : ''}</th></tr></thead>
+      <tbody>${box.rows.map(p => `<tr>${cell(p.name, 6)}${cell(p.mobile, 8)}</tr>`).join('')}</tbody></table></div>`;
+  }
+  // 조직도. 선은 교장 → 교감 → 부서만 잇습니다.
+  function contactsBody(r, n) {
+    const rows = r.pages[n].rows;
+    let out = rosterTitle(r, n);
+    if (!n) {
+      if (r.contact.length) out += `<div class="ro-school">${r.contact.map(([k, v]) => `<div>${h(k)} ${h(v)}</div>`).join('')}</div>`;
+      out += r.top.map((box, i) => `${i ? '<div class="ro-link"></div>' : ''}<div class="ro-top">${contactBox(box)}</div>`).join('');
+      if (r.top.length && rows.length) out += '<div class="ro-link"></div>';
+    }
+    return out + rows.map((row, i) => {
+      const bus = !n && !i && r.top.length, k = row.length;
+      // 첫 줄 위 가로선: 첫 칸 가운데부터 마지막 칸(또는 가운데 줄기)까지
+      const end = k >= 3 ? `(100% - 6mm) / 4 * ${k - .5} + ${(k - 1) * 2}mm` : '50%';
+      return `<div class="ro-grid ${bus ? 'bus' : ''}">${bus ? `<i class="ro-bar" style="left:calc((100% - 6mm) / 8);width:calc(${end} - (100% - 6mm) / 8)"></i>` : ''}${row.map(contactBox).join('')}</div>`;
+    }).join('');
+  }
+  const rosterBody = (r, n) => r.kind === 'contacts' ? contactsBody(r, n) : `${rosterTitle(r, n)}<div class="ro-blocks">${r.pages[n].blocks.map(b => rosterBlock(b, r.kind)).join('')}</div>`;
   function rosterPages(r) {
     return `<div class="ro-pages">${r.pages.map((p, n) => `<section class="ro-page">${rosterBody(r, n)}</section>`).join('') || '<p class="st-muted">재직 중인 교직원이 없습니다.</p>'}</div>`;
   }
@@ -306,14 +356,14 @@
       return;
     }
     el('stBody').innerHTML = `<div class="st-bar">${ROSTERS.map(([k, t]) => `<button class="st-chip ${k === rosterKind ? 'on' : ''}" data-ro-kind="${k}">${t}</button>`).join('')}</div>
-      <div id="roSettings"></div><div id="roOut"><p class="st-muted">불러오는 중입니다.</p></div>`;
+      <div id="roSettings"></div>${rosterKind === 'train' ? `<div class="st-bar"><label>연수·회의 이름 <input id="roName" maxlength="60" value="${h(meeting.name)}" autocomplete="off"></label><label>날짜(선택) <input id="roDate" type="date" min="2000-01-01" max="2099-12-31" value="${h(meeting.date)}"></label><span class="st-muted">제목은 저장하지 않습니다.</span></div>` : ''}<div id="roOut"><p class="st-muted">불러오는 중입니다.</p></div>`;
     const kind = rosterKind;
     const [r, view] = await Promise.all([rosterApi('/view?kind=' + kind).catch(e => e), isAdmin() ? rosterApi('/settings').catch(() => null) : null]);
     if (seq !== rosterSeq || tab !== 'roster') return;
     if (view) drawRosterSettings(view);
     if (r instanceof Error) { el('roOut').innerHTML = `<div class="st-card st-error">${h(r.message)}</div>`; return; }
     rosterData = r;
-    el('roOut').innerHTML = `<div class="st-bar"><button class="primary" data-ro-print ${r.pages.length ? '' : 'disabled'}>인쇄 미리보기 (A4 가로)</button><button data-ro-xlsx>엑셀 내려받기</button>
+    el('roOut').innerHTML = `<div class="st-bar"><button class="primary" data-ro-print ${r.pages.length ? '' : 'disabled'}>인쇄 미리보기 (A4 ${paper(r).name})</button><button data-ro-xlsx>엑셀 내려받기</button>
       <span class="st-muted">${ROSTERS.find(x => x[0] === kind)[1]} · ${r.total}명 · ${r.pages.length}쪽</span></div>
       ${r.noBirthDate ? `<div class="st-card">생년월일이 없는 교직원 <b>${r.noBirthDate}명</b>은 각 구분의 맨 아래에 놓았습니다. 이 안내는 관리자에게만 보입니다.</div>` : ''}
       ${rosterPages(r)}`;
@@ -352,7 +402,8 @@
     if (t.dataset.roKind) { rosterKind = t.dataset.roKind; return render(); }
     if (t.dataset.roPrint !== undefined) return openPreview();
     if (t.dataset.roXlsx !== undefined) return act(async () => {
-      const url = URL.createObjectURL(await rosterApi('/export.xlsx?kind=' + rosterKind));
+      const extra = rosterKind === 'train' ? '&' + new URLSearchParams(meeting) : '';
+      const url = URL.createObjectURL(await rosterApi('/export.xlsx?kind=' + rosterKind + extra));
       const a = document.createElement('a'); a.href = url; a.download = `교직원명렬_${ROSTERS.find(x => x[0] === rosterKind)[1]}.xlsx`;
       document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
@@ -381,31 +432,46 @@
   // 여백·배율은 이 브라우저에만 기억합니다. 엑셀 내려받기에는 적용되지 않습니다.
   const PRINT_KEY = 'campusview.rosterPrint', PRINT_DEFAULT = { top: 10, bottom: 10, left: 10, right: 10, scale: 100 };
   const PRINT_RANGE = { top: [5, 40], bottom: [5, 40], left: [5, 40], right: [5, 40], scale: [50, 130] };
-  let skipped = new Set();                      // 인쇄에서 뺀 쪽
+  let skipped = new Set(), printMemory = null;  // 인쇄에서 뺀 쪽, 저장소가 막혀도 이 세션 동안 쓸 여백·배율
   function printValue(k, v) {
     const n = Math.round(Number(v)), [lo, hi] = PRINT_RANGE[k];
     return String(v ?? '').trim() === '' || !Number.isFinite(n) ? PRINT_DEFAULT[k] : Math.max(lo, Math.min(hi, n));
   }
   function printSettings(saved) {
-    if (!saved) { try { saved = JSON.parse(localStorage.getItem(PRINT_KEY)); } catch { } }
+    if (!saved) {
+      saved = printMemory;
+      if (!saved) { try { saved = JSON.parse(localStorage.getItem(PRINT_KEY)); } catch { } }
+    }
     return Object.fromEntries(Object.keys(PRINT_DEFAULT).map(k => [k, printValue(k, saved?.[k])]));
   }
-  function savePrintSettings(cfg) { try { localStorage.setItem(PRINT_KEY, JSON.stringify(cfg)); } catch { } }
+  function savePrintSettings(cfg) {
+    printMemory = printSettings(cfg);
+    try { localStorage.setItem(PRINT_KEY, JSON.stringify(printMemory)); } catch { }
+    return printMemory;
+  }
+  function readPreviewSettings() {
+    const raw = {};
+    for (const i of preview.querySelectorAll('[data-pv]')) raw[i.dataset.pv] = i.value;
+    return printSettings(raw);
+  }
+  // 용지: 비상연락망은 A4 세로, 나머지는 A4 가로. body = 100%일 때 내용 너비(mm).
+  const paper = r => r.kind === 'contacts' ? { w: 210, h: 297, body: 189, name: '세로', css: 'portrait', cls: 'tall' } : { w: 297, h: 210, body: 275, name: '가로', css: 'landscape', cls: '' };
   // 넣을 수 있는 가장 큰 배율을 재어, 고른 배율이 용지를 넘으면 줄입니다(두 번째 용지로 넘어가지 않게).
   function printPlan(r, cfg) {
-    document.body.insertAdjacentHTML('beforeend', `<div class="ro-measure">${r.pages.map((p, n) => `<div class="ro-sheet"><div class="ro-body">${rosterBody(r, n)}</div></div>`).join('')}</div>`);
+    document.body.insertAdjacentHTML('beforeend', `<div class="ro-measure">${r.pages.map((p, n) => `<div class="ro-sheet ${paper(r).cls}"><div class="ro-body">${rosterBody(r, n)}</div></div>`).join('')}</div>`);
+    const size = paper(r);
     const host = document.body.lastElementChild, mm = 25.4 / 96;
     const tall = Math.max(1, ...[...host.querySelectorAll('.ro-body')].map(x => x.offsetHeight * mm));
     host.remove();
-    const width = 297 - cfg.left - cfg.right, fit = Math.floor(Math.min(width / 275, (210 - cfg.top - cfg.bottom) / tall) * 100);
+    const width = size.w - cfg.left - cfg.right, fit = Math.floor(Math.min(width / size.body, (size.h - cfg.top - cfg.bottom) / tall) * 100);
     const scale = Math.min(cfg.scale, fit);
-    return { scale, fit, left: cfg.left + (width - 275 * scale / 100) / 2, top: cfg.top };
+    return { scale, fit, left: cfg.left + (width - size.body * scale / 100) / 2, top: cfg.top };
   }
-  const sheetHtml = (r, n, plan) => `<div class="ro-sheet"><div class="ro-body" style="left:${plan.left.toFixed(2)}mm;top:${plan.top}mm;transform:scale(${plan.scale / 100})">${rosterBody(r, n)}</div></div>`;
+  const sheetHtml = (r, n, plan) => `<div class="ro-sheet ${paper(r).cls}"><div class="ro-body" style="left:${plan.left.toFixed(2)}mm;top:${plan.top}mm;transform:scale(${plan.scale / 100})">${rosterBody(r, n)}</div></div>`;
   const pickedPages = r => r.pages.map((p, n) => n).filter(n => !skipped.has(n));
 
   document.body.insertAdjacentHTML('beforeend', `<dialog id="roPreview" aria-label="인쇄 미리보기">
-    <div class="modal-title"><h2>인쇄 미리보기 (A4 가로)</h2><button type="button" class="close" aria-label="닫기">✕</button></div>
+    <div class="modal-title"><h2 id="roPreviewTitle">인쇄 미리보기</h2><button type="button" class="close" aria-label="닫기">✕</button></div>
     <div class="ro-tools">${[['top', '위'], ['bottom', '아래'], ['left', '왼쪽'], ['right', '오른쪽']].map(([k, t]) => `<label>${t} 여백<input type="number" data-pv="${k}" min="5" max="40" step="1">mm</label>`).join('')}
       <label>배율<input type="number" data-pv="scale" min="50" max="130" step="1">%</label>
       <button type="button" id="roDefaults">기본값으로</button><button type="button" class="primary" id="roPrintGo">인쇄</button></div>
@@ -414,14 +480,17 @@
     <div id="roSheets"></div></dialog>`);
   const preview = el('roPreview');
   function zoomSheets() {
-    const wide = el('roSheets').clientWidth - 2, k = Math.min(1, wide / (297 * 96 / 25.4));
+    const size = paper(rosterData), wide = el('roSheets').clientWidth - 2, k = Math.min(1, wide / (size.w * 96 / 25.4), size.w < size.h ? .8 : 1);
     for (const f of preview.querySelectorAll('.ro-frame')) {
-      f.style.width = `${297 * k}mm`; f.style.height = `${210 * k}mm`;
+      f.style.width = `${size.w * k}mm`; f.style.height = `${size.h * k}mm`;
       f.firstElementChild.style.transform = `scale(${k})`;
     }
   }
   function drawPreview() {
-    const r = rosterData, cfg = printSettings(), plan = printPlan(r, cfg), count = pickedPages(r).length;
+    const r = rosterData;
+    if (!r) return;
+    const cfg = printSettings(), plan = printPlan(r, cfg), count = pickedPages(r).length;
+    el('roPreviewTitle').textContent = `인쇄 미리보기 (A4 ${paper(r).name})`;
     for (const i of preview.querySelectorAll('[data-pv]')) i.value = cfg[i.dataset.pv];
     el('roPrintInfo').innerHTML = `${r.pages.length}쪽 가운데 <b>${count}쪽</b> 인쇄 · 실제 배율 <b>${plan.scale}%</b>${plan.scale < cfg.scale ? ` <span class="st-error">${cfg.scale}%는 여백 안에 들어가지 않아 ${plan.scale}%로 줄였습니다.</span>` : ''}${count ? '' : ' <span class="st-error">인쇄할 쪽을 고르세요.</span>'}`;
     el('roPrintGo').disabled = !count;
@@ -438,14 +507,23 @@
   preview.addEventListener('close', () => { el('roSheets').innerHTML = ''; });
   preview.addEventListener('change', e => {
     const t = e.target;
-    if (t.dataset.pv) savePrintSettings(printSettings({ ...printSettings(), [t.dataset.pv]: t.value }));
+    if (t.dataset.pv) savePrintSettings(readPreviewSettings());
     else if (t.dataset.page !== undefined) skipped[t.checked ? 'delete' : 'add'](+t.dataset.page);
     drawPreview();
   });
-  el('roDefaults').onclick = () => { try { localStorage.removeItem(PRINT_KEY); } catch { } skipped = new Set(); drawPreview(); };
+  el('roDefaults').onclick = () => {
+    printMemory = { ...PRINT_DEFAULT };
+    try { localStorage.removeItem(PRINT_KEY); } catch { }
+    skipped = new Set();
+    drawPreview();
+  };
   el('roPrintGo').onclick = () => window.print();
   window.addEventListener('resize', () => { if (preview.open) zoomSheets(); });
-  el('staffDialog').addEventListener('close', () => preview.close());
+  el('staffDialog').addEventListener('close', () => {
+    preview.close();
+    rosterData = null;                                        // 휴대전화가 든 화면을 남겨 두지 않습니다
+    el('roOut')?.replaceChildren();
+  });
 
   // 브라우저 메뉴의 인쇄(Ctrl+P)도 저장한 여백·배율을 씁니다. 미리보기를 닫은 상태면 모든 쪽입니다.
   function endPrint() { el('rosterPrint')?.remove(); el('roPageSize')?.remove(); document.body.classList.remove('ro-printing'); }
@@ -453,8 +531,9 @@
     endPrint();
     const r = rosterData;
     if (!r?.pages.length || !el('staffDialog').open || tab !== 'roster') return;
-    const plan = printPlan(r, printSettings()), pages = preview.open ? pickedPages(r) : r.pages.map((p, n) => n);
-    document.head.insertAdjacentHTML('beforeend', '<style id="roPageSize">@page{size:A4 landscape;margin:0}</style>');
+    const cfg = preview.open ? savePrintSettings(readPreviewSettings()) : printSettings();
+    const plan = printPlan(r, cfg), pages = preview.open ? pickedPages(r) : r.pages.map((p, n) => n);
+    document.head.insertAdjacentHTML('beforeend', `<style id="roPageSize">@page{size:A4 ${paper(r).css};margin:0}</style>`);
     document.body.insertAdjacentHTML('beforeend', `<div id="rosterPrint">${pages.map(n => sheetHtml(r, n, plan)).join('') || '<p>인쇄할 쪽을 고르지 않았습니다.</p>'}</div>`);
     document.body.classList.add('ro-printing');
   });
@@ -645,7 +724,14 @@
   }
 
   // ---------------------------------------------------------------- events inside the dialog
-  el('stBody').addEventListener('input', e => { if (e.target.id === 'stSearch') render(); });
+  el('stBody').addEventListener('input', e => {
+    if (e.target.id === 'stSearch') render();
+    if (e.target.id === 'roName' || e.target.id === 'roDate') {
+      meeting = { name: el('roName').value, date: el('roDate').value };
+      const shown = el('stBody').querySelector('.ro-pages');
+      if (rosterData && shown) shown.outerHTML = rosterPages(rosterData);
+    }
+  });
   el('stBody').addEventListener('change', e => {
     if (e.target.id === 'stSort') { sort = e.target.value; render(); }
     if (e.target.dataset.done) act(async () => { me.done = (await staffApi('/progress', { itemId: e.target.dataset.done, done: e.target.checked })).done; render(); });
