@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_floors import V2_SEED  # noqa: E402
 from test_staff import REPO, Base, load, stage  # noqa: E402
 
 WEB = REPO / 'app' / 'web'
@@ -78,7 +79,7 @@ def camera(b, **extra):
 
 def cases():
     """(name, state, expected). 서버와 화면이 모두 이 기대값과 같아야 한다."""
-    legacy = json.loads(json.dumps(SAMPLE))
+    legacy = json.loads(json.dumps(V2_SEED))
     legacy['schema'] = 'campusview-v3'
     for b in legacy['structure']['buildings']:
         if b['id'] in ('B', 'D'):
@@ -87,6 +88,7 @@ def cases():
     three = [part('P', 10), part('Q', 40), part('R', 70)]
     out = [
         ('기존 5동·7통로 상태', legacy, True),
+        ('현재 샘플 시드(가상 A)', SAMPLE, True),
         ('건물 1개·통로 0개', state([part('solo')], []), True),
         ('건물 3개·통로 2개', state(three, [conn('PQ', **{'from': 'P', 'to': 'Q'}), conn('QR', **{'from': 'Q', 'to': 'R'})]), True),
         ('양 끝을 적지 않은 통로(예전 저장본)', state(three, [conn('PQ')]), True),
@@ -144,7 +146,7 @@ class ServerRules(unittest.TestCase):
         self.assertEqual(self.mod.LEGACY_SCHEMA, 'geoje-jungang-v2')   # 값은 옛 백업 호환을 위해 그대로
 
     def test_legacy_v2_upgrade_still_works(self):
-        up = self.mod.upgrade_state(json.loads(json.dumps(SAMPLE)))
+        up = self.mod.upgrade_state(json.loads(json.dumps(V2_SEED)))
         self.assertTrue(self.mod.validate_state(up))
         self.assertEqual({b['id']: b.get('bf', 0) for b in up['structure']['buildings']}, {'D': 1, 'B': 1, 'C': 0, 'hall': 0, 'A': 0})
 
@@ -166,8 +168,8 @@ class DefaultFromSeed(unittest.TestCase):
     def test_sample_seed_is_the_default(self):
         mod = self.stage_with(SAMPLE)
         d = mod.default_structure()
-        self.assertEqual([b['id'] for b in d['buildings']], ['D', 'B', 'C', 'hall', 'A'])
-        self.assertEqual(len(d['connections']), 7)
+        self.assertEqual([b['id'] for b in d['buildings']], ['main'])
+        self.assertEqual(len(d['connections']), 0)
         self.assertTrue(mod.validate_state(mod.load_seed()))
 
     def test_custom_seed_is_the_default(self):
@@ -224,16 +226,14 @@ def three_school():
 
 
 class SampleSeedBoots(Base):
-    """기존 시드(schools/sample)로 서버 기동·로드가 그대로 동작하고, 기본 구조가 시드의 structure와 같다."""
+    """현재 샘플 시드(schools/sample, 가상 A)로 서버 기동·로드가 동작하고, 기본 구조가 시드의 structure와 같다."""
 
     def test_state_and_default_structure(self):
         status, out = self.client().get('/api/state')
         self.assertEqual(status, 200)
-        self.assertEqual([b['id'] for b in out['structure']['buildings']], ['D', 'B', 'C', 'hall', 'A'])
-        self.assertEqual(len(out['structure']['connections']), 7)
-        # 시드는 v2라 서버가 v3로 올리며 B·D동에 지하 한 층(bf)이 붙는다. 그 밖에는 시드 그대로다.
-        got = [{k: v for k, v in b.items() if k != 'bf'} for b in out['defaultStructure']['buildings']]
-        self.assertEqual(got, SAMPLE['structure']['buildings'])
+        self.assertEqual([b['id'] for b in out['structure']['buildings']], ['main'])
+        self.assertEqual(len(out['structure']['connections']), 0)
+        self.assertEqual(out['defaultStructure']['buildings'], SAMPLE['structure']['buildings'])
         self.assertEqual(out['defaultStructure']['connections'], SAMPLE['structure']['connections'])
 
     def test_state_is_still_valid_for_the_page_rules(self):
@@ -255,7 +255,7 @@ class WebMatchesServer(unittest.TestCase):
 
     def test_connection_links_and_names_come_from_the_structure(self):
         """통로가 어느 건물에 속하는지(from·to 또는 닿은 건물)와 이름은 구조 데이터에서 나온다. 5동 표를 쓰던 때와 같은 결과."""
-        res = subprocess.run(['node', '-e', NODE_LINKS, str(WEB / 'app.js')], input=json.dumps(SAMPLE['structure']), capture_output=True,
+        res = subprocess.run(['node', '-e', NODE_LINKS, str(WEB / 'app.js')], input=json.dumps(V2_SEED['structure']), capture_output=True,
                              text=True, encoding='utf-8', timeout=60)
         self.assertEqual(res.returncode, 0, res.stderr)
         o = json.loads(res.stdout)

@@ -15,7 +15,39 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_staff import REPO, Base, load, stage  # noqa: E402
 
-V2_SEED = json.loads((REPO / 'schools/sample/seed.json').read_text(encoding='utf-8'))
+# 예전 v2(1.2.7) 백업·업그레이드 호환성 검증용 가상 고정 픽스처(실제 학교 데이터 아님).
+# schema 문자열 'geoje-jungang-v2'는 옛 백업 식별자 호환 단언이므로 그대로 유지한다.
+V2_SEED = {
+    'schema': 'geoje-jungang-v2',
+    'cameras': [
+        {
+            'id': 'CCTV-001', 'number': 1, 'name': '가상 정문', 'monitor': '행정실', 'channel': 1,
+            'b': 'outside', 'f': 0, 'x': 50.0, 'y': 90.0, 'angle': 0,
+            'positionStatus': '사용자 확인', 'status': '미확인', 'note': '', 'checkedAt': '',
+        },
+    ],
+    'structure': {
+        'buildings': [
+            {'id': 'D', 'x': 10, 'y': 10, 'w': 20, 'd': 10, 'fs': [1, 2, 3, 4]},
+            {'id': 'B', 'x': 35, 'y': 10, 'w': 20, 'd': 10, 'fs': [1, 2, 3, 4]},
+            {'id': 'C', 'x': 60, 'y': 10, 'w': 20, 'd': 10, 'fs': [1, 2, 3, 4]},
+            {'id': 'hall', 'x': 35, 'y': 30, 'w': 20, 'd': 10, 'fs': [1, 2, 3]},
+            {'id': 'A', 'x': 35, 'y': 50, 'w': 20, 'd': 10, 'fs': [1, 2, 3, 4]},
+        ],
+        'connections': [
+            {'id': 'BD', 'x': 30, 'y': 13, 'w': 5, 'd': 4, 'fs': [1, 2]},
+            {'id': 'BC', 'x': 55, 'y': 12, 'w': 5, 'd': 2, 'fs': [1, 2]},
+            {'id': 'BC', 'x': 55, 'y': 16, 'w': 5, 'd': 2, 'fs': [3]},
+            {'id': 'BH', 'x': 38, 'y': 20, 'w': 3, 'd': 10, 'fs': [1]},
+            {'id': 'BH', 'x': 43, 'y': 20, 'w': 3, 'd': 10, 'fs': [2]},
+            {'id': 'BH', 'x': 48, 'y': 20, 'w': 3, 'd': 10, 'fs': [3]},
+            {'id': 'HA', 'x': 43, 'y': 40, 'w': 4, 'd': 10, 'fs': [1, 2]},
+        ],
+        'site': {'x': 0, 'y': 0, 'w': 100, 'd': 100},
+        'facilities': [],
+    },
+    'interiors': {},
+}
 
 
 def v2_state():
@@ -67,6 +99,8 @@ class Upgrade(unittest.TestCase):
 
     def test_bundled_seed_upgrades(self):
         self.assertTrue(self.mod.validate_state(self.mod.upgrade_state(V2_SEED)))
+        bundled = json.loads((REPO / 'schools/sample/seed.json').read_text(encoding='utf-8'))
+        self.assertTrue(self.mod.validate_state(self.mod.upgrade_state(bundled)))
 
 
 class Rules(unittest.TestCase):
