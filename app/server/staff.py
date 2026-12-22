@@ -681,6 +681,7 @@ def mutate(handler, db, path, data):
             row = db.execute("SELECT value FROM settings WHERE key='staffSeeded'").fetchone()
             sample = json.loads(row['value']) if row else {}
             for sid in sample.get('staff', []):
+                forget_person(handler, db, by, sid)
                 db.execute('DELETE FROM staff WHERE id=?', (sid,))
                 db.execute('DELETE FROM staff_sessions WHERE staff_id=?', (sid,))
                 db.execute('DELETE FROM staff_onboarding_done WHERE staff_id=?', (sid,))
@@ -711,7 +712,7 @@ def mutate(handler, db, path, data):
                     current_item = {**json.loads(r['payload']), **(_secret(box, r['secret']) or {})}
                     current_item.pop('unavailable', None)
                 merged = {**current_item, **entry['item'], 'id': entry['id']}
-                _store_staff(db, box, by, merged, entry['id'])
+                _store_staff(handler, db, box, by, merged, entry['id'])
                 applied += 1
             db.commit()
             return handler.reply(200, {'applied': applied, **public_data(db)})
@@ -721,7 +722,11 @@ def mutate(handler, db, path, data):
     return handler.fail(404, '요청한 기능이 없습니다.')
 
 
-def _store_staff(db, box, by, item, sid=None):
+def forget_person(handler, db, by, sid):
+    """Replaced by training.bind(): what another module keeps for a 교직원코드 must not pass to its next holder."""
+
+
+def _store_staff(handler, db, box, by, item, sid=None):
     pub, sec = clean_staff(item, db)
     sid = sid or item.get('id') or ('S' + secrets.token_hex(4))
     if not STAFF_ID.fullmatch(sid):
@@ -739,6 +744,7 @@ def _store_staff(db, box, by, item, sid=None):
     if old:
         db.execute('UPDATE staff SET payload=?, secret=?, updated_at=?, updated_by=? WHERE id=?', (_dump(pub), enc, now(), by, sid))
     else:
+        forget_person(handler, db, by, sid)       # a reused code starts with nothing
         db.execute('INSERT INTO staff VALUES(?,?,?,?,?,?,?,?)', (sid, _dump(pub), enc, None, None, None, now(), by))
     if pub.get('active') is False:
         db.execute('DELETE FROM staff_sessions WHERE staff_id=?', (sid,))
@@ -755,7 +761,7 @@ def _save(handler, db, box, by, data):
         sid = item.get('id')
         if sid is not None and (not isinstance(sid, str) or not STAFF_ID.fullmatch(sid)):
             return handler.fail(400, '교직원코드는 영문·숫자·-·_ 20자 이내입니다.')
-        sid = _store_staff(db, box, by, item, sid)
+        sid = _store_staff(handler, db, box, by, item, sid)
         db.commit()
         return handler.reply(200, {'id': sid, **public_data(db)})
     if kind not in KINDS:
@@ -793,6 +799,7 @@ def _delete(handler, db, by, data):
         old = db.execute('SELECT payload FROM staff WHERE id=?', (rid,)).fetchone()
         if not old:
             return handler.fail(404, '교직원이 없습니다.')
+        forget_person(handler, db, by, rid)
         db.execute('DELETE FROM staff WHERE id=?', (rid,))
         db.execute('DELETE FROM staff_sessions WHERE staff_id=?', (rid,))
         db.execute('DELETE FROM staff_onboarding_done WHERE staff_id=?', (rid,))

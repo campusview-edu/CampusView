@@ -19,7 +19,7 @@ $info = Join-Path ([IO.Path]::GetTempPath()) ("CampusTray-BuildInfo-" + [guid]::
 $text = "[assembly: System.Reflection.AssemblyFileVersion(`"$numeric`")]`r`n[assembly: System.Reflection.AssemblyVersion(`"$numeric`")]`r`nnamespace CampusTray { static class BuildInfo { public const string Version = `"$($Version -replace '[^0-9A-Za-z.\-]', '')`"; } }`r`n"
 [IO.File]::WriteAllText($info, $text, (New-Object Text.UTF8Encoding $false))
 & $csc /nologo /target:winexe /optimize+ /warn:4 /nowarn:4014 /codepage:65001 "/out:$Out" "/win32manifest:$Src\app.manifest" "/win32icon:$Src\CampusTray.ico" `
-  /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Security.dll /r:System.Web.Extensions.dll "$Src\CampusTray.cs" "$info"
+  /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Security.dll /r:System.Web.Extensions.dll "$Src\CampusTray.cs" "$Src\Training.cs" "$info"
 $code = $LASTEXITCODE
 Remove-Item $info -ErrorAction SilentlyContinue
 if ($code -ne 0) { throw 'Tray program compile failed' }

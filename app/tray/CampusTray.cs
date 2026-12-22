@@ -219,13 +219,14 @@ namespace CampusTray
     {
         public static Dictionary<string, object> Call(string server, string token, string path, Dictionary<string, object> body)
         {
-            var json = new JavaScriptSerializer { MaxJsonLength = 20000000 };
-            var req = (HttpWebRequest)WebRequest.Create(server + path);
-            req.Proxy = null;                                   // the server is inside the school; never through a proxy
-            req.Timeout = req.ReadWriteTimeout = 10000;
-            req.AllowAutoRedirect = false;
-            req.UserAgent = "CampusTray";
-            if (token != "") req.Headers["Authorization"] = "Bearer " + token;
+            return Call(server, token, path, body, 10000, 20000000);
+        }
+
+        /// The longer form is for the calls that carry a file: more time, and room for the base64 text in the JSON.
+        public static Dictionary<string, object> Call(string server, string token, string path, Dictionary<string, object> body, int timeout, int maxJson)
+        {
+            var json = new JavaScriptSerializer { MaxJsonLength = maxJson };
+            var req = Request(server, token, path, timeout);
             if (body != null)
             {
                 req.Method = "POST";
@@ -235,21 +236,61 @@ namespace CampusTray
             try
             {
                 if (body != null)
-                    using (var s = req.GetRequestStream()) { byte[] raw = Encoding.UTF8.GetBytes(json.Serialize(body)); s.Write(raw, 0, raw.Length); }
+                {
+                    byte[] raw = Encoding.UTF8.GetBytes(json.Serialize(body));
+                    using (var s = req.GetRequestStream()) s.Write(raw, 0, raw.Length);
+                }
                 using (var res = req.GetResponse()) return Parse(json, res);
             }
-            catch (WebException e)
+            catch (WebException e) { throw Refused(json, e); }
+            catch (IOException) { throw new ApiError(0, Lost); }
+        }
+
+        /// A file from the school server, whole or not at all.
+        public static byte[] Download(string server, string token, string path)
+        {
+            var req = Request(server, token, path, 60000);
+            try
             {
-                var res = e.Response as HttpWebResponse;
-                if (res == null) throw new ApiError(0, "학교 서버에 연결할 수 없습니다. 학교 네트워크에 연결되어 있는지 확인해 주세요.");
-                using (res)
+                using (var res = (HttpWebResponse)req.GetResponse())
                 {
-                    Dictionary<string, object> o = null;
-                    try { o = Parse(json, res); } catch (ApiError) { }
-                    throw new ApiError((int)res.StatusCode, o != null && o.ContainsKey("error") ? Convert.ToString(o["error"]) : "서버가 요청을 처리하지 못했습니다.");
+                    if (res.StatusCode != HttpStatusCode.OK) throw new ApiError((int)res.StatusCode, "서버가 파일을 주지 않았습니다.");
+                    using (var src = res.GetResponseStream())
+                    using (var all = new MemoryStream())
+                    {
+                        src.CopyTo(all);
+                        if (res.ContentLength >= 0 && all.Length != res.ContentLength) throw new ApiError(0, Lost);
+                        return all.ToArray();
+                    }
                 }
             }
-            catch (IOException) { throw new ApiError(0, "학교 서버와 연결이 끊겼습니다. 다시 시도해 주세요."); }
+            catch (WebException e) { throw Refused(new JavaScriptSerializer(), e); }
+            catch (IOException) { throw new ApiError(0, Lost); }
+        }
+
+        const string Lost = "학교 서버와 연결이 끊겼습니다. 다시 시도해 주세요.";
+
+        static HttpWebRequest Request(string server, string token, string path, int timeout)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(server + path);
+            req.Proxy = null;                                   // the server is inside the school; never through a proxy
+            req.Timeout = req.ReadWriteTimeout = timeout;
+            req.AllowAutoRedirect = false;
+            req.UserAgent = "CampusTray";
+            if (token != "") req.Headers["Authorization"] = "Bearer " + token;
+            return req;
+        }
+
+        static ApiError Refused(JavaScriptSerializer json, WebException e)
+        {
+            var res = e.Response as HttpWebResponse;
+            if (res == null) return new ApiError(0, "학교 서버에 연결할 수 없습니다. 학교 네트워크에 연결되어 있는지 확인해 주세요.");
+            using (res)
+            {
+                Dictionary<string, object> o = null;
+                try { o = Parse(json, res); } catch (ApiError) { } catch (IOException) { }
+                return new ApiError((int)res.StatusCode, o != null && o.ContainsKey("error") ? Convert.ToString(o["error"]) : "서버가 요청을 처리하지 못했습니다.");
+            }
         }
 
         static Dictionary<string, object> Parse(JavaScriptSerializer json, WebResponse res)
@@ -435,6 +476,8 @@ namespace CampusTray
         AlertWindow alert;
         ListForm list;
         ConnectForm connect;
+        SubmitForm submit;
+        CollectForm collect;
         bool busy, offlineTold, online = true;
 
         public Tray(EventWaitHandle show, EventWaitHandle quit)
@@ -445,6 +488,8 @@ namespace CampusTray
             var menu = new ContextMenuStrip { Font = Ui.Make(9.5F, false) };
             menu.Items.Add("기한 목록 열기", null, delegate { OpenList(); }).Font = Ui.Make(9.5F, true);
             menu.Items.Add("새 기한 만들기", null, delegate { if (NeedConnection()) OpenEdit(null); });
+            menu.Items.Add("연수 이수증 제출", null, delegate { OpenSubmit(); });
+            menu.Items.Add("이수증 취합하기", null, delegate { OpenCollect(); });
             menu.Items.Add("CampusView 열기", null, delegate { if (NeedConnection()) Process.Start(Config.Server + "/"); });
             menu.Items.Add(new ToolStripSeparator());
             startup.Click += delegate { SetStartup(!Startup.On); };
@@ -516,7 +561,7 @@ namespace CampusTray
             try { Startup.Set(on); } catch (Exception e) { Ui.Error(null, "자동 시작을 바꾸지 못했습니다.\n" + e.Message); }
         }
 
-        async void Check()
+        internal async void Check()
         {
             if (busy || !Config.Connected) return;
             busy = true;
@@ -534,6 +579,7 @@ namespace CampusTray
                 if (e.Status == 401)
                 {
                     Config.Clear();
+                    CloseTraining();
                     View = new View();
                     Apply(View);
                     icon.ShowBalloonTip(10000, "연결이 끊어졌습니다", e.Message, ToolTipIcon.Warning);
@@ -642,6 +688,7 @@ namespace CampusTray
                 connect.Connected += delegate(bool auto)
                 {
                     SetStartup(auto);
+                    CloseTraining();                                   // they showed the earlier account
                     View = new View();
                     online = true;
                     Repaint();
@@ -660,7 +707,40 @@ namespace CampusTray
             try { await Api.Send("/api/agent/disconnect", new Dictionary<string, object>()); } catch (ApiError) { }
             Config.Clear();
             if (list != null) list.Close();
+            CloseTraining();
             Apply(new View());
+        }
+
+        void OpenSubmit()
+        {
+            if (!NeedConnection()) return;
+            if (submit == null)
+            {
+                submit = new SubmitForm(this);
+                submit.FormClosed += delegate { submit = null; };
+                submit.Show();
+            }
+            if (submit.WindowState == FormWindowState.Minimized) submit.WindowState = FormWindowState.Normal;
+            submit.Activate();
+        }
+
+        void OpenCollect()
+        {
+            if (!NeedConnection()) return;
+            if (collect == null)
+            {
+                collect = new CollectForm(this);
+                collect.FormClosed += delegate { collect = null; };
+                collect.Show();
+            }
+            if (collect.WindowState == FormWindowState.Minimized) collect.WindowState = FormWindowState.Normal;
+            collect.Activate();
+        }
+
+        void CloseTraining()
+        {
+            if (submit != null) submit.Close();
+            if (collect != null) collect.Close();
         }
     }
 

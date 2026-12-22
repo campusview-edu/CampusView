@@ -69,6 +69,8 @@ hours = _module('hours')
 hours.bind(timetable, staff, swaps)
 maker = _module('maker')
 maker.bind(timetable, staff)
+training = _module('training')
+training.bind(staff, reminders)
 SCHEMA = 'campusview-v3'
 # 예전(v2) 백업·저장본을 알아보기 위한 식별자 값이다. 학교 이름(지명)과 무관하며, 값을 바꾸면 옛 백업을 못 읽는다.
 LEGACY_SCHEMA = 'geoje-jungang-v2'
@@ -381,6 +383,7 @@ class Store:
             alerts.initialize(db)
             reminders.initialize(db)
             maker.initialize(db)
+            training.initialize(db)
             seed = load_seed()
             if not validate_state(seed):
                 raise RuntimeError('Invalid bundled seed' + seed_problem(seed))
@@ -526,12 +529,26 @@ class Handler(BaseHTTPRequestHandler):
         origin = ('https' if self.server.tls else 'http') + '://' + self.headers.get('Host', '')
         return self.host() is not None and self.headers.get('Origin') == origin and self.headers.get('Content-Type', '').split(';')[0].strip() == 'application/json'
 
-    def read_body(self):
+    def incoming(self, length, idle, deadline):
+        """The body in pieces; gives up when nothing comes for `idle` seconds or it is not all here by `deadline`."""
+        while length > 0:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError
+            self.connection.settimeout(min(idle, left))
+            chunk = self.rfile.read1(min(length, 65536))
+            if not chunk:
+                return
+            length -= len(chunk)
+            yield chunk
+
+    def read_body(self, limit=MAX_BODY, timeout=10, deadline=None):
         length = int(self.headers.get('Content-Length', '0'))
-        if not 0 < length <= MAX_BODY:
+        if not 0 < length <= limit:
             raise ValueError('크기가 올바르지 않습니다.')
-        self.connection.settimeout(10)
-        body = json.loads(self.rfile.read(length), parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Invalid number')))
+        self.connection.settimeout(timeout)
+        raw = self.rfile.read(length) if deadline is None else b''.join(self.incoming(length, timeout, time.monotonic() + deadline))
+        body = json.loads(raw, parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Invalid number')))
         if not isinstance(body, dict):
             raise ValueError('JSON 객체가 필요합니다.')
         return body
@@ -616,6 +633,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path.startswith('/api/'):
             with self.store.connect() as db:
+                if path.startswith('/api/agent/training/'):
+                    return training.agent_get(self, db, path)
                 if path.startswith('/api/agent/'):
                     return reminders.agent_get(self, db, path)      # the tray program: its own token, not a cookie
                 if path not in OPEN_PATHS and not self.can_view(db):
@@ -640,6 +659,8 @@ class Handler(BaseHTTPRequestHandler):
                     return hours.get(self, db, path)
                 if path.startswith('/api/maker/'):
                     return maker.get(self, db, path)
+                if path.startswith('/api/training/'):
+                    return training.get(self, db, path)
                 if path == '/api/version':
                     version = updates.installed_version(ROOT)
                     tray = (ROOT / 'dist/CampusTray.exe').exists()
@@ -697,14 +718,48 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         self.mutate()
 
+    def refuse_upload(self):
+        """Too large: read the rest away first, or the sender sees a broken connection instead of the reason."""
+        for _ in self.incoming(int(self.headers['Content-Length']), 10, time.monotonic() + training.UPLOAD_DEADLINE):
+            pass
+        return self.fail(413, f'파일은 {training.MAX_PDF // 1024 // 1024}MB까지 올릴 수 있습니다.')
+
+    def refuse_unread(self, status, message):
+        """Answer before taking in any of the body. Then throw away what still arrives, for a few seconds at most,
+        so that an honest sender reads the reason instead of seeing a broken connection."""
+        self.fail(status, message)
+        try:
+            length = min(int(self.headers.get('Content-Length', '0')), training.UPLOAD_BODY)
+            for _ in self.incoming(length, 1, time.monotonic() + 5):
+                pass
+        except (ValueError, OSError):
+            pass
+
     def mutate(self):
         if not self.mutation_origin():
             return self.fail(403, '같은 서버의 관리자 화면에서 요청하세요.')
+        path = urlsplit(self.path).path
+        if path not in training.UPLOAD_PATHS:
+            return self.accept(path, False)
+        # The large limit and the long wait are only for a signed-in sender, known from the headers alone.
+        with self.store.connect() as db:
+            refusal = training.upload_refusal(self, db, path)
+        if refusal:
+            return self.refuse_unread(*refusal)
+        if not self.server.upload_slots.acquire(timeout=training.UPLOAD_WAIT):
+            return self.refuse_unread(503, '지금 올리는 사람이 많습니다. 잠시 뒤 다시 올려 주세요.')
         try:
-            data = self.read_body()
+            return self.accept(path, True)
+        finally:
+            self.server.upload_slots.release()
+
+    def accept(self, path, upload):
+        try:
+            if upload and training.UPLOAD_BODY < int(self.headers.get('Content-Length', '0')) <= MAX_BODY:
+                return self.refuse_upload()
+            data = self.read_body(training.UPLOAD_BODY, training.UPLOAD_TIMEOUT, training.UPLOAD_DEADLINE) if upload else self.read_body()
         except (ValueError, OSError):
             return self.fail(400, '요청 형식 또는 크기가 올바르지 않습니다.')
-        path = urlsplit(self.path).path
         if path in ('/api/login', '/api/setup') and self.command == 'POST':
             username, password = data.get('username'), data.get('password')
             if not self.store.allowed_attempt(self.client_address[0]):
@@ -765,11 +820,14 @@ class Handler(BaseHTTPRequestHandler):
             # 학사일정 알림 (staff, timetable officers) and the NEIS import (administrator). Authorised in alerts.py.
             with self.store.connect() as db:
                 return alerts.mutate(self, db, path, data)
-        for prefix, module in (('/api/reminders/', reminders), ('/api/hours/', hours), ('/api/maker/', maker)):
+        for prefix, module in (('/api/reminders/', reminders), ('/api/hours/', hours), ('/api/maker/', maker), ('/api/training/', training)):
             if path.startswith(prefix) and self.command == 'POST':
                 # Deadlines (teachers), 시수 점검 and 시간표 만들기 (timetable officers) authorise themselves.
                 with self.store.connect() as db:
                     return module.mutate(self, db, path, data)
+        if path.startswith('/api/agent/training/') and self.command == 'POST':
+            with self.store.connect() as db:
+                return training.agent_post(self, db, path, data)
         if path.startswith('/api/agent/') and self.command == 'POST':
             with self.store.connect() as db:
                 return reminders.agent_post(self, db, path, data)
@@ -909,6 +967,7 @@ def set_console_title(text):
 def make_server(host, port, db_path):
     server = Server((host, port), Handler)
     server.store = Store(db_path)
+    server.upload_slots = threading.BoundedSemaphore(training.UPLOAD_SLOTS)
     server.tls = False
     server.daemon_threads = True
     return server

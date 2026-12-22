@@ -11,7 +11,7 @@ Leads
 
 The tray program (app/tray) is one of these teachers' computers. The teacher signs in on the web, gets a one-time
 code (CODE_SECONDS), and types it into the tray, which receives its own token. The token reaches /api/agent/* only,
-i.e. this module; it is stored hashed, can be taken back on the web, and stops working when the teacher's password
+i.e. this module and training.py (/api/agent/training/*); it is stored hashed, can be taken back on the web, and stops working when the teacher's password
 changes or is reset. Nothing leaves the school server.
 
 Standard library only. Wired into server.py through bind(), initialize(), get(), mutate(), agent_get(), agent_post().

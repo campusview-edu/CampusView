@@ -199,3 +199,6 @@ body .mk-move{margin-top:var(--spacing-1);border-style:dashed;border-color:var(-
   .ui-fields{grid-template-columns:minmax(0,1fr)}
 }
 @media print{body :is(header,.sidebar,footer,.ui-head,.modal-title,.tt-tabs){display:none!important}body .layout{display:block}}
+
+/* 연수 이수증: 긴 취합 제목·이름이 고르는 칸을 화면보다 넓히지 않게 */
+body :is(#trPick,#trBlock select){max-width:100%;min-width:0}
