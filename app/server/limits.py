@@ -6,7 +6,8 @@ MAX_FLOOR = 20        # 지상 최대 층 (1..MAX_FLOOR)
 MAX_BASEMENT = 5      # 지하 최대 층수 (표기 -1..-MAX_BASEMENT)
 ROOF = 99             # 옥상 예약값
 OUTDOOR = 0           # 실외
-MAX_BUILDINGS = 100   # 한 학교의 동 수 (고정 동 + 사용자 추가 동)
+MAX_BUILDINGS = 100   # 한 학교의 건물 수(1개 이상)
+MAX_CONNECTIONS = 300   # 통로 구간 수(같은 통로 id의 구간을 각각 센다)
 MAX_INTERIOR_KEYS = 1000   # interiors의 '동:층' 항목 수. 20층+지하5+옥상 = 26항목 x 38동 정도까지
 
 FLOORS = frozenset((*range(-MAX_BASEMENT, 0), OUTDOOR, *range(1, MAX_FLOOR + 1), ROOF))
@@ -33,4 +34,4 @@ def floor_regex(outdoor=True, roof=True, basement=True):
 def public():
     """클라이언트에 알려 줄 상한 값."""
     return {'maxFloor': MAX_FLOOR, 'maxBasement': MAX_BASEMENT, 'roof': ROOF, 'outdoor': OUTDOOR,
-            'maxBuildings': MAX_BUILDINGS, 'maxInteriorKeys': MAX_INTERIOR_KEYS}
+            'maxBuildings': MAX_BUILDINGS, 'maxConnections': MAX_CONNECTIONS, 'maxInteriorKeys': MAX_INTERIOR_KEYS}

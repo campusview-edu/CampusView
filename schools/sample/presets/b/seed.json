@@ -1,0 +1,220 @@
+{
+  "schema": "campusview-v3",
+  "cameras": [
+    {
+      "id": "CCTV-001",
+      "number": 1,
+      "name": "정문(교문 방향)",
+      "sourceLocation": "정문(교문 방향)",
+      "monitor": "행정실",
+      "channel": 1,
+      "b": "outside",
+      "f": 0,
+      "x": 60,
+      "y": 94,
+      "angle": 0,
+      "positionStatus": "추정",
+      "status": "미확인",
+      "note": "샘플 자료입니다. 실제 학교 자료로 바꿔 주세요.",
+      "sourceRow": 4,
+      "sourceSheet": "전체목록",
+      "checkedAt": "",
+      "updatedAt": ""
+    },
+    {
+      "id": "CCTV-002",
+      "number": 2,
+      "name": "본관 현관",
+      "sourceLocation": "본관 현관",
+      "monitor": "행정실",
+      "channel": 2,
+      "b": "main",
+      "f": 1,
+      "x": 40,
+      "y": 35,
+      "angle": 180,
+      "positionStatus": "추정",
+      "status": "미확인",
+      "note": "샘플 자료입니다. 실제 학교 자료로 바꿔 주세요.",
+      "sourceRow": 5,
+      "sourceSheet": "전체목록",
+      "checkedAt": "",
+      "updatedAt": ""
+    },
+    {
+      "id": "CCTV-003",
+      "number": 3,
+      "name": "본관 1층 복도(서→동)",
+      "sourceLocation": "본관 1층 복도(서→동)",
+      "monitor": "행정실",
+      "channel": 3,
+      "b": "main",
+      "f": 1,
+      "x": 18,
+      "y": 31,
+      "angle": 90,
+      "positionStatus": "추정",
+      "status": "미확인",
+      "note": "샘플 자료입니다. 실제 학교 자료로 바꿔 주세요.",
+      "sourceRow": 6,
+      "sourceSheet": "전체목록",
+      "checkedAt": "",
+      "updatedAt": ""
+    },
+    {
+      "id": "CCTV-004",
+      "number": 4,
+      "name": "본관–별동 연결통로",
+      "sourceLocation": "본관–별동 연결통로",
+      "monitor": "교무실",
+      "channel": 4,
+      "b": "link",
+      "f": 1,
+      "x": 67,
+      "y": 33,
+      "angle": 90,
+      "positionStatus": "추정",
+      "status": "미확인",
+      "note": "샘플 자료입니다. 실제 학교 자료로 바꿔 주세요.",
+      "sourceRow": 7,
+      "sourceSheet": "전체목록",
+      "checkedAt": "",
+      "updatedAt": ""
+    },
+    {
+      "id": "CCTV-005",
+      "number": 5,
+      "name": "별동 1층 출입구",
+      "sourceLocation": "별동 1층 출입구",
+      "monitor": "교무실",
+      "channel": 5,
+      "b": "annex",
+      "f": 1,
+      "x": 80,
+      "y": 40,
+      "angle": 180,
+      "positionStatus": "추정",
+      "status": "미확인",
+      "note": "샘플 자료입니다. 실제 학교 자료로 바꿔 주세요.",
+      "sourceRow": 8,
+      "sourceSheet": "전체목록",
+      "checkedAt": "",
+      "updatedAt": ""
+    },
+    {
+      "id": "CCTV-006",
+      "number": 6,
+      "name": "별동 2층 복도",
+      "sourceLocation": "별동 2층 복도",
+      "monitor": "교무실",
+      "channel": 6,
+      "b": "annex",
+      "f": 2,
+      "x": 74,
+      "y": 36,
+      "angle": 90,
+      "positionStatus": "추정",
+      "status": "미확인",
+      "note": "샘플 자료입니다. 실제 학교 자료로 바꿔 주세요.",
+      "sourceRow": 9,
+      "sourceSheet": "전체목록",
+      "checkedAt": "",
+      "updatedAt": ""
+    },
+    {
+      "id": "CCTV-007",
+      "number": 7,
+      "name": "후문",
+      "sourceLocation": "후문",
+      "monitor": "행정실",
+      "channel": null,
+      "b": "unknown",
+      "f": null,
+      "x": null,
+      "y": null,
+      "angle": null,
+      "positionStatus": "미배치",
+      "status": "미확인",
+      "note": "위치 확인 후 배치해 주세요.",
+      "sourceRow": 10,
+      "sourceSheet": "전체목록",
+      "checkedAt": "",
+      "updatedAt": ""
+    }
+  ],
+  "structure": {
+    "buildings": [
+      {
+        "id": "main",
+        "name": "본관",
+        "x": 15,
+        "y": 25,
+        "w": 50,
+        "d": 12,
+        "fs": [
+          1,
+          2,
+          3
+        ],
+        "bf": 0,
+        "fill": "#e3e8cd"
+      },
+      {
+        "id": "annex",
+        "name": "별동",
+        "x": 70,
+        "y": 30,
+        "w": 20,
+        "d": 12,
+        "fs": [
+          1,
+          2
+        ],
+        "bf": 0,
+        "fill": "#e7e5c5"
+      }
+    ],
+    "connections": [
+      {
+        "id": "link",
+        "name": "본관–별동 연결통로",
+        "from": "main",
+        "to": "annex",
+        "x": 65,
+        "y": 31,
+        "w": 5,
+        "d": 4,
+        "fs": [
+          1
+        ]
+      }
+    ],
+    "site": {
+      "x": 0,
+      "y": 0,
+      "w": 100,
+      "d": 100
+    },
+    "facilities": [
+      {
+        "id": "field",
+        "type": "field",
+        "name": "운동장",
+        "x": 5,
+        "y": 55,
+        "w": 45,
+        "d": 38
+      },
+      {
+        "id": "gate",
+        "type": "gate",
+        "name": "정문",
+        "x": 55,
+        "y": 90,
+        "w": 12,
+        "d": 6
+      }
+    ]
+  },
+  "interiors": {}
+}
