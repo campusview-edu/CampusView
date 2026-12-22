@@ -1,13 +1,15 @@
-"""교직원 명렬 (부서별 · 이름순 · 연령순): screen data and A4 landscape xlsx.
+"""교직원 명렬 (부서별 · 이름순 · 연령순 · 연수용 · 비상연락망): screen data and xlsx.
 
 Sorting and page layout are done here once, so the screen, the printout and the Excel file show
 the same people in the same places. The result holds only names, departments, positions and
-subjects. Birth dates are read for the 연령순 ordering and never leave this module.
+subjects, except 비상연락망, which also carries mobile numbers (and nothing else private).
+Birth dates are read for the 연령순 ordering and never leave this module.
+연수용 is the 부서별 layout with a signature column; its heading is typed each time and not stored.
 
 Which department comes first, which positions are pinned on top and how staff groups (직군)
 are made up differ per school, so they are settings data; DEFAULTS only gives a starting point.
 
-Signed-in staff and administrators only: 연령순 shows who is older than whom.
+Signed-in staff and administrators only: 연령순 shows who is older than whom, 비상연락망 has mobile numbers.
 Standard library only. Wired into server.py through bind(), get(), mutate().
 """
 import json
@@ -15,7 +17,13 @@ from datetime import date
 from urllib.parse import urlsplit, parse_qs
 
 KEY = 'rosterSettings'
-KINDS = {'dept': '부서별', 'name': '이름순', 'age': '연령순'}
+KINDS = {'dept': '부서별', 'name': '이름순', 'age': '연령순', 'train': '연수용', 'contacts': '비상연락망'}
+LOCKED = {'age': '암호화 키를 열 수 없어 연령순 명렬을 만들 수 없습니다. 부서별·이름순은 사용할 수 있습니다. 관리자에게 알려 주세요.',
+          'contacts': '암호화 키를 열 수 없어 휴대전화가 들어가는 비상연락망을 만들 수 없습니다. 관리자에게 알려 주세요.'}
+WEEKDAYS = '월화수목금토일'
+BOXES = 4                       # 비상연락망: department boxes side by side on A4 portrait
+CONTACT_LINES = 44              # lines on one portrait page
+BOX_ROWS = 30                   # a larger department continues in another box
 LINES = 25                      # data lines per block; two blocks per A4 landscape page
 NO_DEPT = '부서 미지정'
 DEPT_TOP = ('교장', '교감')     # 부서별: 모든 부서보다 위, 이 순서 (사용자 결정: 설정이 아닙니다)
@@ -34,7 +42,7 @@ def bind(staff_module, timetable_module):
 
 
 class Unavailable(Exception):
-    """연령순 needs the birth dates and the key cannot open them."""
+    """연령순 and 비상연락망 need protected values and the key cannot open them."""
 
 
 # ------------------------------------------------------------------ settings
@@ -93,8 +101,8 @@ def settings(db):
 
 
 # ------------------------------------------------------------------ people and order
-def people(db, box=None, birth=False):
-    """Active staff. With birth=True each also gets 'birth' (kept inside this module)."""
+def people(db, box=None, birth=False, mobile=False):
+    """Active staff. With birth=True each also gets 'birth' (kept inside this module), with mobile=True 'mobile'."""
     out = []
     for r in db.execute('SELECT id, payload, secret FROM staff'):
         p = json.loads(r['payload'])
@@ -102,11 +110,14 @@ def people(db, box=None, birth=False):
             continue
         item = {'id': r['id'], 'name': p.get('name', ''), 'dept': p.get('dept', ''), 'position': p.get('position', ''),
                 'subject': p.get('subject', ''), 'order': p.get('rosterOrder')}
-        if birth:
+        if birth or mobile:
             secret = staff._secret(box, r['secret']) or {}
             if secret.get('unavailable'):
                 raise Unavailable()
-            item['birth'] = secret.get('birthDate', '')
+            if birth:
+                item['birth'] = secret.get('birthDate', '')
+            if mobile:
+                item['mobile'] = secret.get('mobile', '')
         out.append(item)
     return out
 
@@ -127,7 +138,8 @@ def _in_dept(p):
 def dept_sections(members, s):
     def section(label, count, here):
         return {'type': 'dept', 'label': label, 'count': count,
-                'rows': [{'name': p['name']} for p in sorted(here, key=_in_dept)]}
+                'rows': [{'name': p['name'], **({'mobile': p['mobile']} if 'mobile' in p else {})}
+                         for p in sorted(here, key=_in_dept)]}
     top, groups = [], {}
     for title in DEPT_TOP:              # 직위가 똑같은 사람만. count 없음 = 직위 칸
         here = [p for p in members if p['position'] == title]
@@ -222,8 +234,79 @@ def paginate(sections):
     return [{'blocks': [blocks[i], blocks[i + 1] if i + 1 < len(blocks) else []]} for i in range(0, len(blocks), 2)]
 
 
+# ------------------------------------------------------------------ 비상연락망
+def _units(text):
+    return sum(2 if ord(c) > 0x2e7f else 1 for c in text)
+
+
+def name_lines(name):
+    """Lines a name takes in a 비상연락망 box: short ones stay on one line, long ones wrap (never cut)."""
+    units = _units(name)
+    return 1 if units <= 12 else -(-units // 8)
+
+
+def label_lines(label):
+    return max(1, -(-_units(label + ' 계속') // 22)) if _units(label) > 20 else 1
+
+
+def box_lines(box):
+    return label_lines(box['label']) + sum(name_lines(p['name']) for p in box['rows'])
+
+
+def contact_pages(boxes, head):
+    """Department boxes in rows of BOXES. `head` = lines the first page already uses above them."""
+    pages, rows, used = [], [], head
+    for i in range(0, len(boxes), BOXES):
+        row = boxes[i:i + BOXES]
+        need = 1 + max(box_lines(b) for b in row)           # and the space above
+        if used + need > CONTACT_LINES and used > 2:
+            pages.append({'rows': rows})
+            rows, used = [], 2                              # the page title
+        rows.append(row)
+        used += need
+    pages.append({'rows': rows})
+    return pages
+
+
+def build_contacts(db, box):
+    if not box:
+        raise Unavailable()
+    members = people(db, box, mobile=True)
+    top, boxes = [], []
+    for sec in dept_sections(members, settings(db)):
+        if sec['count'] is None:                            # 교장 · 교감
+            top.append({'label': sec['label'], 'rows': sec['rows']})
+            continue
+        for start in range(0, len(sec['rows']), BOX_ROWS):
+            boxes.append({'label': sec['label'], 'cont': start > 0, 'rows': sec['rows'][start:start + BOX_ROWS]})
+    school = staff.school(db)
+    contact = [[label, school[key]] for key, label in (('address', '주소'), ('phone', '전화'), ('fax', '팩스')) if school.get(key)]
+    head = 2 + (len(contact) + 1 if contact else 0) + sum(box_lines(t) + 1 for t in top)
+    return {'kind': 'contacts', 'title': '비상연락망', 'school': tt._school_name(db), 'date': date.today().isoformat(),
+            'total': len(members), 'contact': contact, 'top': top, 'pages': contact_pages(boxes, head)}
+
+
+# ------------------------------------------------------------------ 연수용 heading (typed each time, never stored)
+def train_heading(name, day):
+    """('<이름> 연수', 'YYYY. MM. DD.(요일)' or the same with blanks to fill in)."""
+    name = staff._text(name, 60)
+    if not name.endswith('연수'):
+        name = f'{name} 연수'.strip()
+    if not day:
+        return name, f'{date.today().year}.    .    .(   )'
+    if not staff.DATE.fullmatch(day):
+        raise ValueError('날짜는 YYYY-MM-DD 형식으로 고르세요.')
+    try:
+        d = date.fromisoformat(day)
+    except ValueError:
+        raise ValueError('날짜가 올바르지 않습니다.') from None
+    return name, f'{d.year}. {d.month:02d}. {d.day:02d}.({WEEKDAYS[d.weekday()]})'
+
+
 def build(db, box, kind):
     """(roster, number of people without a birth date)."""
+    if kind == 'contacts':
+        return build_contacts(db, box), 0
     s = settings(db)
     if kind == 'age':
         if not box:
@@ -231,7 +314,7 @@ def build(db, box, kind):
         members = people(db, box, birth=True)
     else:
         members = people(db)
-    if kind == 'dept':
+    if kind in ('dept', 'train'):
         sections = dept_sections(members, s)
     else:
         sections = listed_sections(members, s, _by_age if kind == 'age' else _by_name)
@@ -246,9 +329,10 @@ def _heading(label, count, cont=False):
     return f'{label} ({count}명)' + (' 계속' if cont else '')
 
 
-def export_xlsx(roster):
-    dept = roster['kind'] == 'dept'
-    heads = ['부서', '성명', '확인'] if dept else ['연번', '성명', '과목/직책', '비고']
+def export_xlsx(roster, heading=None):
+    train = roster['kind'] == 'train'
+    dept = train or roster['kind'] == 'dept'
+    heads = ['부서', '성명', '서명' if train else '확인'] if dept else ['연번', '성명', '과목/직책', '비고']
     widths = [20, 22, 20] if dept else [10, 17, 22, 13]
     size = len(heads)
     total = size * 2 + 1                                    # one narrow column between the blocks
@@ -259,15 +343,18 @@ def export_xlsx(roster):
             breaks.append(len(rows))
         top = len(rows)
         of = f' · {n}/{len(roster["pages"])}쪽' if len(roster['pages']) > 1 else ''
-        heights[top], heights[top + 1] = 24, 20
-        rows.append([(f'{title} · {roster["date"]} 기준 · 총 {roster["total"]}명{of}', 4)])
-        merges.append(f'A{top + 1}:{tt._col(total - 1)}{top + 1}')
+        lines_above = [(heading[0], 4), (heading[1], 0)] if train else [(f'{title} · {roster["date"]} 기준 · 총 {roster["total"]}명{of}', 4)]
+        for i, line in enumerate(lines_above):
+            heights[len(rows)] = 24 if i == 0 else 18
+            merges.append(f'A{len(rows) + 1}:{tt._col(total - 1)}{len(rows) + 1}')
+            rows.append([line])
+        heights[len(rows)] = 20
         rows.append([(h, 1) for h in heads] + [''] + [(h, 1) for h in heads])
-        sides = []
+        base, sides = len(rows), []
         for side, block in enumerate(page['blocks']):
             first, lines = side * (size + 1), []
             for item in block:
-                r = top + 2 + len(lines) + 1                # 1-based sheet row of this item
+                r = base + len(lines) + 1                   # 1-based sheet row of this item
                 if item['type'] == 'dept':
                     label = item['label'] if item['count'] is None else f'{item["label"]}({item["count"]}명)'
                     lines += [[(label if i == 0 else '', 6), (p['name'], 6), ('', 6)] for i, p in enumerate(item['rows'])]
@@ -280,11 +367,66 @@ def export_xlsx(roster):
                     lines.append([(item['no'], 6), (item['name'], 6), (item['subject'], 6), ('', 6)])
             sides.append(lines)
         for i in range(max(len(x) for x in sides)):
-            heights[len(rows)] = 17       # Excel fits less on a page than the paper size suggests; keep slack
+            heights[len(rows)] = 16 if train else 17    # Excel fits less on a page than the paper size suggests; keep slack
             left, right = (x[i] if i < len(x) else [''] * size for x in sides)
             rows.append(left + [''] + right)
     return tt.write_xlsx([{'name': KINDS[roster['kind']], 'rows': rows, 'widths': widths + [3] + widths,
                            'heights': heights, 'merges': merges, 'page': {'breaks': breaks}}])
+
+
+def export_contacts(roster):
+    """A4 portrait. The writer has no one-sided borders, so the two connectors are a 「│」 between the boxes."""
+    widths = [9, 14, 1.5] * (BOXES - 1) + [9, 14]
+    last = tt._col(len(widths) - 1)
+    rows, heights, merges, breaks = [], {}, [], []
+
+    def add(cells=(), height=15, spans=()):
+        heights[len(rows)] = height
+        line = [''] * len(widths)
+        for col, text, style, end in cells:
+            line[col] = (text, style)
+            if end > col:
+                for extra in range(col + 1, end + 1):
+                    line[extra] = ('', style)
+                merges.append(f'{tt._col(col)}{len(rows) + 1}:{tt._col(end)}{len(rows) + 1}')
+        rows.append(line)
+
+    title = ' '.join(x for x in (roster['school'], roster['title']) if x)
+    for n, page in enumerate(roster['pages'], 1):
+        if rows:
+            breaks.append(len(rows))
+        of = f' · {n}/{len(roster["pages"])}쪽' if len(roster['pages']) > 1 else ''
+        merges.append(f'A{len(rows) + 1}:{last}{len(rows) + 1}')
+        add([(0, f'{title} · {roster["date"]} 기준{of}', 4, 0)], 24)
+        if n == 1:
+            for label, value in roster['contact']:          # top left
+                add([(0, f'{label}  {value}', 6, 4)])
+            if roster['contact']:
+                add(height=8)
+            for i, box in enumerate(roster['top']):         # D..H sits in the middle of the page
+                if i:
+                    add([(5, '│', 0, 5)])
+                add([(3, box['label'], 1, 7)])
+                for p in box['rows']:
+                    long = name_lines(p['name']) > 1
+                    add([(3, p['name'], 2 if long else 6, 4), (5, p['mobile'], 6, 7)], 14 * name_lines(p['name']) + 1)
+            if roster['top'] and page['rows']:
+                add([(5, '│', 0, 5)])
+        for row in page['rows']:
+            add([(k * 3, box['label'] + (' 계속' if box['cont'] else ''), 1, k * 3 + 1) for k, box in enumerate(row)],
+                14 * max(label_lines(box['label']) for box in row) + 1)
+            for i in range(max(len(box['rows']) for box in row)):
+                cells, tall = [], 1
+                for k, box in enumerate(row):
+                    if i < len(box['rows']):
+                        p = box['rows'][i]
+                        n = name_lines(p['name'])
+                        tall = max(tall, n)
+                        cells += [(k * 3, p['name'], 2 if n > 1 else 6, k * 3), (k * 3 + 1, p['mobile'], 6, k * 3 + 1)]
+                add(cells, 14 * tall + 1)
+            add(height=8)
+    return tt.write_xlsx([{'name': KINDS['contacts'], 'rows': rows, 'widths': widths, 'heights': heights, 'merges': merges,
+                           'page': {'breaks': breaks, 'portrait': True, 'fit': True}}])
 
 
 # ------------------------------------------------------------------ routes
@@ -304,22 +446,35 @@ def get(handler, db, path):
     if path not in ('/api/roster/view', '/api/roster/export.xlsx'):
         return handler.fail(404, '요청한 기능이 없습니다.')
     if tier == 'public':
+        if parse_qs(urlsplit(handler.path).query).get('kind') == ['contacts']:
+            staff.log_access(db, handler, '', '거부', '비상연락망')
+            db.commit()
         return handler.fail(401, '교직원 로그인 후 볼 수 있습니다.')
-    kind = parse_qs(urlsplit(handler.path).query).get('kind', [''])[0]
+    query = parse_qs(urlsplit(handler.path).query)
+    kind = query.get('kind', [''])[0]
     if kind not in KINDS:
         return handler.fail(400, '명렬 종류를 고르세요.')
     try:
         roster, no_birth = build(db, handler.store.staff_vault, kind)
     except Unavailable:
-        return handler.fail(503, '암호화 키를 열 수 없어 연령순 명렬을 만들 수 없습니다. 부서별·이름순은 사용할 수 있습니다. 관리자에게 알려 주세요.')
+        return handler.fail(503, LOCKED[kind])
     if path == '/api/roster/view':
-        if kind == 'age':
-            staff.log_access(db, handler, who, '열람', '명렬(연령순)')
+        if kind in ('age', 'contacts'):
+            staff.log_access(db, handler, who, '열람', f'명렬({KINDS[kind]})')
             db.commit()
         if kind == 'age' and tier == 'admin':
             roster['noBirthDate'] = no_birth
         return handler.reply(200, roster)
-    body = export_xlsx(roster)
+    if kind == 'contacts':
+        body = export_contacts(roster)
+    elif kind == 'train':
+        try:
+            heading = train_heading(query.get('name', [''])[0], query.get('date', [''])[0])
+        except ValueError as e:
+            return handler.fail(400, str(e))
+        body = export_xlsx(roster, heading)
+    else:
+        body = export_xlsx(roster)
     staff.log_access(db, handler, who, '내려받기', f'명렬 엑셀({KINDS[kind]})')
     db.commit()
     return handler.devices.send_file(handler, body, f'교직원명렬_{KINDS[kind]}.xlsx', XLSX_MIME)
