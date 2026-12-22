@@ -282,6 +282,34 @@ class WebMatchesServer(unittest.TestCase):
         self.assertEqual(o['names']['hall'], '강당동')
         self.assertEqual(o['names']['BH'], 'B–강당 연결통로')
 
+    def test_connection_labels_have_no_fixed_names_and_survive_zero_connections(self):
+        """통로 0개·건물 1개 구조에서도 라벨 생성이 예외 없이 빈 목록이고, 라벨은 from·to 건물 이름에서 나온다(draw는 CONNS[0]를 쓰지 않는다)."""
+        app = (WEB / 'app.js').read_text(encoding='utf-8')
+        self.assertNotIn('CONNS[0]', app)
+        self.assertNotIn("'B–D'", app)
+        one = {'buildings': [{'id': 'main', 'name': '본관', 'x': 10, 'y': 10, 'w': 40, 'd': 10, 'fs': [1]}], 'connections': []}
+        res = subprocess.run(['node', '-e', NODE_LABELS, str(WEB / 'app.js')], input=json.dumps([one, PRESET_B, V2_SEED['structure']]),
+                             capture_output=True, text=True, encoding='utf-8', timeout=60)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        empty, b, legacy = json.loads(res.stdout)
+        self.assertEqual(empty, [])
+        self.assertTrue(b and any(l['title'] == '본관–별동' for l in b), b)
+        self.assertEqual(len({(l['x'], l['y']) for l in legacy}), len(legacy))
+        self.assertTrue(all(l['title'] for l in legacy))
+
+
+NODE_LABELS = r"""
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+const line = re => { const m = src.match(re); if (!m) throw new Error('missing ' + re); return m[0]; };
+const code = [src.slice(src.indexOf('const MINIMAL_STRUCTURE'), src.indexOf('const ROOMS=')),
+  line(/^function connName.*$/m), line(/^function rebuildNames.*$/m), line(/^function inferConnEnds.*$/m), line(/^function connLabels.*$/m)].join('\n');
+const run = new Function('input', code + `
+  return input.map(seed => { BLDGS = seed.buildings.map(b => ({ ...b })); CONNS = seed.connections.map(c => ({ ...c })); inferConnEnds(); rebuildNames(); return connLabels(); });`);
+console.log(JSON.stringify(run(input)));
+"""
+
 
 LEGACY_LAYOUT = {
     'buildings': [{'id': 'D', 'x': 12, 'y': 10, 'w': 70, 'd': 8, 'fs': [1, 2, 3, 4]}, {'id': 'B', 'x': 8, 'y': 45, 'w': 84, 'd': 9, 'fs': [1, 2, 3, 4]},
