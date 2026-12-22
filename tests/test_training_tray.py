@@ -63,7 +63,7 @@ class TrayTraining(TrainingBase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.work = Path(tempfile.mkdtemp(prefix='campusview-tray-test-'))
+        cls.work = Path(os.path.realpath(tempfile.mkdtemp(prefix='campusview-tray-test-')))
         cls.exe, code, cls.log = compile_tray(cls.work)
         (cls.work / 'run.ps1').write_text(RUNNER, encoding='ascii')
         if code:
