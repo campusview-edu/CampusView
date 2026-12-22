@@ -223,6 +223,39 @@ class Departments(RosterBase):
         self.assertEqual(sum(t == '대규모부(60명)' for t in texts(self.xlsx('dept'))), len(parts_))
 
 
+class PrincipalsOnTop(RosterBase):
+    def test_principal_and_vice_principal_lead_the_department_roster(self):
+        self.add('P2', '교감샘플', position='교감')                                  # 부서 없음
+        self.add('P1', '교장샘플', position='교장', dept='교무기획부')
+        self.add('P4', '수석샘플', position='수석교감', dept='교무기획부')            # 똑같은 직위가 아니면 부서에
+        settings = self.boss.get('/api/roster/settings')[1]['settings']
+        self.assertEqual(self.boss.post('/api/roster/settings', {'settings': {**settings, 'deptOrder': ['행정실'], 'pinned': []}})[0], 200)
+        roster = self.view('dept')
+        blocks = items(roster)
+        self.assertEqual([(i['label'], i['count'], [p['name'] for p in i['rows']]) for i in blocks[:2]],
+                         [('교장', None, ['교장샘플']), ('교감', None, ['교감샘플'])])
+        self.assertEqual(blocks[2]['label'], '행정실')
+        everyone = names(roster)
+        self.assertEqual((everyone.count('교장샘플'), everyone.count('교감샘플')), (1, 1))
+        self.assertEqual(len(everyone), roster['total'])
+        self.assertNotIn('부서 미지정', [i['label'] for i in blocks])
+        mine = [i for i in blocks if i['label'] == '교무기획부']
+        self.assertIn('수석샘플', [p['name'] for i in mine for p in i['rows']])
+        self.assertEqual(mine[0]['count'], sum(len(i['rows']) for i in mine))
+        blob = self.xlsx('dept')
+        at = dict(re.findall(r'<c r="([A-C]\d+)"[^>]*><is><t xml:space="preserve">([^<]*)</t>', sheet(blob)))
+        self.assertEqual([at['A3'], at['B3'], at['A4'], at['B4']], ['교장', '교장샘플', '교감', '교감샘플'])
+        self.assertEqual(texts(blob).count('교장샘플'), 1)
+
+
+class TwoVicePrincipals(RosterBase):
+    def test_two_vice_principals_share_one_label(self):
+        self.add('V1', '나교감', position='교감')
+        self.add('V2', '가교감', position='교감', dept='행정실')
+        first = items(self.view('dept'))[0]
+        self.assertEqual((first['label'], [p['name'] for p in first['rows']]), ('교감', ['가교감', '나교감']))
+
+
 class Layout(RosterBase):
     def test_pagination_keeps_everyone_and_uses_both_sides(self):
         roster = self.server_mod.roster

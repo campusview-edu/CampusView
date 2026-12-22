@@ -18,6 +18,7 @@ KEY = 'rosterSettings'
 KINDS = {'dept': '부서별', 'name': '이름순', 'age': '연령순'}
 LINES = 25                      # data lines per block; two blocks per A4 landscape page
 NO_DEPT = '부서 미지정'
+DEPT_TOP = ('교장', '교감')     # 부서별: 모든 부서보다 위, 이 순서 (사용자 결정: 설정이 아닙니다)
 HEAD_LINE = '부장'              # 부서별: 순서 번호가 없으면 직위에 이 낱말이 있는 사람이 먼저
 DEFAULTS = {'deptOrder': [], 'pinned': ['교장', '교감', '행정실장'], 'fallback': '교원',
             'groups': [{'name': '교원', 'depts': [], 'positions': []},
@@ -124,13 +125,20 @@ def _in_dept(p):
 
 
 def dept_sections(members, s):
-    groups = {}
+    def section(label, count, here):
+        return {'type': 'dept', 'label': label, 'count': count,
+                'rows': [{'name': p['name']} for p in sorted(here, key=_in_dept)]}
+    top, groups = [], {}
+    for title in DEPT_TOP:              # 직위가 똑같은 사람만. count 없음 = 직위 칸
+        here = [p for p in members if p['position'] == title]
+        if here:
+            top.append(section(title, None, here))
     for p in members:
-        groups.setdefault(p['dept'], []).append(p)
+        if p['position'] not in DEPT_TOP:
+            groups.setdefault(p['dept'], []).append(p)
     rank = {d: i for i, d in enumerate(s['deptOrder'])}
     order = sorted(groups, key=lambda d: (not d, d not in rank, rank.get(d, 0), d))
-    return [{'type': 'dept', 'label': d or NO_DEPT, 'count': len(groups[d]),
-             'rows': [{'name': p['name']} for p in sorted(groups[d], key=_in_dept)]} for d in order]
+    return top + [section(d or NO_DEPT, len(groups[d]), groups[d]) for d in order]
 
 
 def group_of(p, s):
@@ -261,7 +269,7 @@ def export_xlsx(roster):
             for item in block:
                 r = top + 2 + len(lines) + 1                # 1-based sheet row of this item
                 if item['type'] == 'dept':
-                    label = f'{item["label"]}({item["count"]}명)'
+                    label = item['label'] if item['count'] is None else f'{item["label"]}({item["count"]}명)'
                     lines += [[(label if i == 0 else '', 6), (p['name'], 6), ('', 6)] for i, p in enumerate(item['rows'])]
                     if len(item['rows']) > 1:
                         merges.append(f'{tt._col(first)}{r}:{tt._col(first)}{r + len(item["rows"]) - 1}')
