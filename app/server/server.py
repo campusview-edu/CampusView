@@ -71,6 +71,8 @@ maker = _module('maker')
 maker.bind(timetable, staff)
 training = _module('training')
 training.bind(staff, reminders)
+roster = _module('roster')
+roster.bind(staff, timetable)
 SCHEMA = 'campusview-v3'
 # 예전(v2) 백업·저장본을 알아보기 위한 식별자 값이다. 학교 이름(지명)과 무관하며, 값을 바꾸면 옛 백업을 못 읽는다.
 LEGACY_SCHEMA = 'geoje-jungang-v2'
@@ -645,6 +647,8 @@ class Handler(BaseHTTPRequestHandler):
                     return devices.get(self, db, path)
                 if path.startswith('/api/staff/'):
                     return staff.get(self, db, path)
+                if path.startswith('/api/roster/'):
+                    return roster.get(self, db, path)
                 if path == '/api/features':
                     return features.get(self, db)
                 if path.startswith('/api/timetable/'):
@@ -820,7 +824,8 @@ class Handler(BaseHTTPRequestHandler):
             # 학사일정 알림 (staff, timetable officers) and the NEIS import (administrator). Authorised in alerts.py.
             with self.store.connect() as db:
                 return alerts.mutate(self, db, path, data)
-        for prefix, module in (('/api/reminders/', reminders), ('/api/hours/', hours), ('/api/maker/', maker), ('/api/training/', training)):
+        for prefix, module in (('/api/reminders/', reminders), ('/api/hours/', hours), ('/api/maker/', maker), ('/api/training/', training),
+                               ('/api/roster/', roster)):
             if path.startswith(prefix) and self.command == 'POST':
                 # Deadlines (teachers), 시수 점검 and 시간표 만들기 (timetable officers) authorise themselves.
                 with self.store.connect() as db:

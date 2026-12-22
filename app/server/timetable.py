@@ -1125,7 +1125,7 @@ def _col(i):
     return s
 
 
-# style ids: 0 plain, 1 head, 2 cell, 3 changed cell, 4 title, 5 no period
+# style ids: 0 plain, 1 head, 2 cell, 3 changed cell, 4 title, 5 no period, 6 cell that shrinks long text
 _STYLES = ('<fonts count="3"><font><sz val="10"/><name val="맑은 고딕"/></font><font><b/><sz val="10"/><name val="맑은 고딕"/></font>'
            '<font><b/><sz val="13"/><name val="맑은 고딕"/></font></fonts>'
            '<fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
@@ -1134,17 +1134,32 @@ _STYLES = ('<fonts count="3"><font><sz val="10"/><name val="맑은 고딕"/></fo
            '<fill><patternFill patternType="solid"><fgColor rgb="FFEDEDED"/></patternFill></fill></fills>'
            '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFB7C3D0"/></left>'
            '<right style="thin"><color rgb="FFB7C3D0"/></right><top style="thin"><color rgb="FFB7C3D0"/></top><bottom style="thin"><color rgb="FFB7C3D0"/></bottom><diagonal/></border></borders>'
-           '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6">'
+           '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="7">'
            '<xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
            '<xf numFmtId="49" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
            '<xf numFmtId="49" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
            '<xf numFmtId="49" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
            '<xf numFmtId="49" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyNumberFormat="1"/>'
-           '<xf numFmtId="49" fontId="0" fillId="4" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyNumberFormat="1"/></cellXfs>')
+           '<xf numFmtId="49" fontId="0" fillId="4" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyNumberFormat="1"/>'
+           '<xf numFmtId="49" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center" shrinkToFit="1"/></xf></cellXfs>')
+
+
+def _page_xml(page):
+    """A4 landscape at 100% with narrow margins; `breaks` = number of rows above each new page.
+
+    Excel ignores manual page breaks under 'fit to page', so a sheet using this sizes its columns to fit instead."""
+    breaks = page.get('breaks', [])
+    xml = ('<printOptions horizontalCentered="1"/><pageMargins left="0.39" right="0.39" top="0.31" bottom="0.31" header="0" footer="0"/>'
+           '<pageSetup paperSize="9" orientation="landscape"/>')
+    if breaks:
+        xml += (f'<rowBreaks count="{len(breaks)}" manualBreakCount="{len(breaks)}">'
+                + ''.join(f'<brk id="{r}" max="16383" man="1"/>' for r in breaks) + '</rowBreaks>')
+    return xml
 
 
 def write_xlsx(sheets):
-    """sheets: [{'name', 'rows': [[(text, style)]], 'widths': [int], 'heights': {row: pt}, 'merges': ['A1:H1'], 'freeze': (rows, cols)}]"""
+    """sheets: [{'name', 'rows': [[(text, style)]], 'widths': [int], 'heights': {row: pt}, 'merges': ['A1:H1'], 'freeze': (rows, cols),
+    'page': {'breaks': [row]}}]  (without 'page' the sheet prints landscape as before)"""
     ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
     rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
     buf = io.BytesIO()
@@ -1187,7 +1202,8 @@ def write_xlsx(sheets):
             z.writestr(f'xl/worksheets/sheet{i + 1}.xml', f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="{ns}">'
                        + pane + (f'<cols>{cols}</cols>' if cols else '') + f'<sheetData>{data}</sheetData>'
                        + (f'<mergeCells count="{len(s["merges"])}">{merges}</mergeCells>' if merges else '')
-                       + '<pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>')
+                       + (_page_xml(s['page']) if 'page' in s else '<pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>')
+                       + '</worksheet>')
     return buf.getvalue()
 
 
