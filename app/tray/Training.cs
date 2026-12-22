@@ -59,14 +59,15 @@ namespace CampusTray
     {
         public string Id, Title, Note, Target, Start, End, CreatedBy;
         public int Hours;
-        public bool Organizer;
+        public bool Organizer, Closed;
         public List<Course> Courses = new List<Course>();
         public List<Certificate> MyFiles = new List<Certificate>();
-        public override string ToString() { return Title + (CreatedBy == "" ? "" : "  (" + CreatedBy + " 선생님)"); }
+        public override string ToString() { return Title + (CreatedBy == "" ? "" : "  (" + CreatedBy + " 선생님)") + (Closed ? "  [마감]" : ""); }
 
         public string Describe()
         {
             var lines = new List<string> { "인정 기간(이때 이수한 연수): " + Start + " ~ " + End };
+            if (Closed) lines.Insert(0, "[마감] 마감된 취합이라 올리기·연수 추가·알림 보내기를 할 수 없습니다.");
             if (Target != "") lines.Add("대상: " + Target);
             if (Hours > 0) lines.Add("필수 시간: " + Hours + "시간 (안내용입니다. 이수 시간 합산과 인정 판정은 하지 않습니다.)");
             lines.Add(Note == "" ? "안내 문구가 없습니다." : "\n" + Note);
@@ -135,7 +136,7 @@ namespace CampusTray
                 Collections = Rows(d, "collections").Select(c => new Collection
                 {
                     Id = Str(c, "id"), Title = Str(c, "title"), Note = Str(c, "note"), Target = Str(c, "target"), Start = Str(c, "start"), End = Str(c, "end"),
-                    CreatedBy = Str(c, "createdBy"), Hours = (int)Num(c, "hours"), Organizer = Yes(c, "organizer"),
+                    CreatedBy = Str(c, "createdBy"), Hours = (int)Num(c, "hours"), Organizer = Yes(c, "organizer"), Closed = Yes(c, "closed"),
                     Courses = Rows(c, "courses").Select(ToCourse).ToList(), MyFiles = Rows(c, "myFiles").Select(ToFile).ToList()
                 }).ToList()
             };
@@ -159,6 +160,8 @@ namespace CampusTray
 
         public static void Delete(string server, string token, string fileId) { Post(server, token, "delete", new Dictionary<string, object> { { "fileId", fileId } }); }
         public static void Organize(string server, string token, string collection) { Post(server, token, "organize", new Dictionary<string, object> { { "id", collection } }); }
+
+        public static void SetClosed(string server, string token, string collection, bool closed) { Post(server, token, "close", new Dictionary<string, object> { { "id", collection }, { "closed", closed } }); }
 
         public static List<Member> Status(string server, string token, string collection)
         {
@@ -421,7 +424,8 @@ namespace CampusTray
             about.Text = c == null ? "지금 제출을 받는 연수가 없습니다. 담당 선생님이 CampusView에서 취합을 만들면 여기에 보입니다." : c.Describe();
             courses.Items.Clear();
             mine.Items.Clear();
-            add.Enabled = name.Enabled = choose.Enabled = send.Enabled = c != null;
+            choose.Enabled = send.Enabled = c != null && !c.Closed;
+            add.Enabled = name.Enabled = choose.Enabled && !data.Blocked;
             remove.Enabled = false;
             if (c == null) return;
             foreach (var x in c.Courses) courses.Items.Add(x, ticked.Contains(x.Id));
@@ -492,7 +496,7 @@ namespace CampusTray
         readonly ListView people = Table("이름", 100, "부서", 110, "직위", 80, "제출", 50, "제출한 연수", 260, "최근 제출일", 100);
         readonly TextBox folder = new TextBox { ReadOnly = true, Margin = new Padding(0, 3, 8, 0) };
         readonly DateTimePicker due = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy-MM-dd", Width = 130, Margin = new Padding(0, 3, 8, 0) };
-        readonly Button join, download, open, excel, notify;
+        readonly Button join, close, download, open, excel, notify;
         List<Member> members = new List<Member>();
 
         static string Remembered { get { return Path.Combine(Config.Folder, "training-folder.txt"); } }
@@ -504,7 +508,8 @@ namespace CampusTray
             SuspendLayout();
             Frame();
             join = Ui.Button("이 취합의 담당자로 참여", true, async delegate { await Join(); });
-            Add(Ui.Row(join));
+            close = Ui.Button("취합 마감", false, async delegate { await ToggleClosed(); });
+            Add(Ui.Row(join, close));
             filter.Items.AddRange(new object[] { "모두 보기", "미제출만", "제출만" });
             filter.SelectedIndex = 0;
             filter.SelectedIndexChanged += delegate { FillPeople(); };
@@ -546,6 +551,8 @@ namespace CampusTray
             members = new List<Member>();
             FillPeople();
             join.Visible = c != null && !c.Organizer && !data.Blocked;
+            close.Visible = c != null && c.Organizer && !data.Blocked;
+            close.Text = c != null && c.Closed ? "마감 해제" : "취합 마감";
             Allow(false);
             if (c == null) return;
             if (data.Blocked) { summary.Text = "관리자가 이수증 취합 권한을 차단했습니다. 관리자에게 문의하세요."; return; }
@@ -569,7 +576,8 @@ namespace CampusTray
         {
             download.Enabled = excel.Enabled = on;
             open.Enabled = true;
-            notify.Enabled = on && members.Any(m => !m.Submitted);
+            close.Enabled = on;
+            notify.Enabled = due.Enabled = on && !Current.Closed && members.Any(m => !m.Submitted);
         }
 
         void FillPeople()
@@ -593,6 +601,16 @@ namespace CampusTray
             if (c == null || !Ui.Ask(this, "「" + c.Title + "」의 담당자가 될까요?\n담당자는 다른 선생님이 올린 이수증을 볼 수 있고, 참여와 내려받기는 기록됩니다.")) return;
             if (!await Run("참여하는 중…", () => Task.Run(() => TrainingClient.Organize(Server, Token, c.Id)))) return;
             await Refill(c.Id, "담당자가 되었습니다.");
+        }
+
+        async Task ToggleClosed()
+        {
+            var c = Current;
+            if (c == null) return;
+            bool closed = !c.Closed;
+            if (!Ui.Ask(this, "「" + c.Title + "」" + (closed ? "을(를) 마감할까요?\n더 이상 올리거나 알림을 보낼 수 없습니다. 마감은 해제할 수 있습니다." : "의 마감을 해제할까요?"))) return;
+            if (!await Run("처리하는 중…", () => Task.Run(() => TrainingClient.SetClosed(Server, Token, c.Id, closed)))) return;
+            await Refill(c.Id, closed ? "마감했습니다." : "마감을 해제했습니다.");
         }
 
         bool ChooseFolder()

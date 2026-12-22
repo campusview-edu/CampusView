@@ -4,6 +4,7 @@ import http.client
 import io
 import json
 import shutil
+import socket
 import sqlite3
 import tempfile
 import unittest
@@ -22,7 +23,7 @@ class TrainingBase(ReminderBase):
         super().setUp()
         db = sqlite3.connect(self.db_path)
         db.executescript('''DELETE FROM tr_collections; DELETE FROM tr_courses; DELETE FROM tr_organizers; DELETE FROM tr_files;
-            DELETE FROM tr_file_courses; DELETE FROM tr_blocked; DELETE FROM tr_notices; DELETE FROM tr_audit;
+            DELETE FROM tr_file_courses; DELETE FROM tr_blocked; DELETE FROM tr_closed; DELETE FROM tr_deleted; DELETE FROM tr_notices; DELETE FROM tr_audit;
             DELETE FROM settings WHERE key='trainingFolder';''')
         db.commit()
         db.close()
@@ -323,6 +324,216 @@ class Collectors(TrainingBase):
         for bad in ({'date': '2027-04-11'}, {'date': '2027-07-01'}, {'date': 'soon'}, {'people': 'T004'}):
             with self.subTest(bad=bad):
                 self.assertEqual(owner.post('/api/training/notify', {'id': cid, **bad})[0], 400)
+
+
+class ReusedCode(TrainingBase):
+    def person(self, sid):
+        return {'kind': 'staff', 'item': {'id': sid, 'name': '한새별', 'dept': '시험부'}}
+
+    def test_a_reused_code_inherits_nothing_and_files_and_audit_stay(self):
+        keeper, admin = self.teacher('T001'), self.admin()
+        cid = self.collect(keeper)
+        old = self.add_teacher('X9', '한새별')
+        mine = self.collect(old, title='전임자의 취합')
+        fid = self.upload(old, cid, ['다문화 이해'], PDF + b'predecessor')[1]['fileId']
+        token = self.connect(old)
+        before = admin.get('/api/training/admin/audit')[1]['audit']
+        self.assertEqual(admin.post('/api/staff/admin/delete', {'kind': 'staff', 'id': 'X9'})[0], 200)
+        self.signed_in.pop('X9')
+        self.assertNotIn('X9', [o['staffId'] for o in admin.get('/api/training/admin/settings')[1]['organizers']])
+
+        new = self.add_teacher('X9', '한새별')
+        seen = self.overview(new)
+        self.assertFalse(any(c['organizer'] or c['myFiles'] for c in seen['collections']))
+        self.assertEqual(next(c for c in seen['collections'] if c['id'] == mine)['createdBy'], '(명렬에 없음)')
+        self.assertEqual(new.get(f'/api/training/files?id={mine}')[0], 403)
+        self.assertEqual(new.get(f'/api/training/file?id={fid}')[0], 404)
+        self.assertEqual(new.post('/api/training/delete', {'fileId': fid})[0], 404)
+        self.assertEqual(self.agent('GET', '/api/agent/training/me', token=token)[0], 401)
+        self.assertEqual(self.upload(new, cid, ['다문화 이해'], PDF + b'successor')[0], 200)
+        self.assertEqual(sorted((self.root / p).read_bytes() for p in self.on_disk()), [PDF + b'predecessor', PDF + b'successor'])
+        self.assertEqual(keeper.get(f'/api/training/file?id={fid}'), (200, PDF + b'predecessor'))
+        after = admin.get('/api/training/admin/audit')[1]['audit']
+        self.assertTrue(all(row in after for row in before))
+        self.assertIn(('X9', '교직원 삭제로 권한 해제'), [(r['target'], r['action']) for r in after])
+
+    def test_a_block_does_not_pass_on_either(self):
+        admin = self.admin()
+        self.add_teacher('X8', '한새별')
+        admin.post('/api/training/admin/block', {'staffId': 'X8', 'blocked': True})
+        admin.post('/api/staff/admin/delete', {'kind': 'staff', 'id': 'X8'})
+        self.signed_in.pop('X8')
+        self.assertFalse(self.overview(self.add_teacher('X8', '한새별'))['blocked'])
+
+
+class SampleRemoval(TrainingBase):
+    def test_clearing_the_sample_staff_ends_their_access_too(self):
+        owner, admin = self.teacher('T001'), self.admin()
+        cid = self.collect(owner)
+        self.upload(owner, cid, ['다문화 이해'])
+        self.assertEqual(admin.post('/api/staff/admin/clear-sample', {})[0], 200)
+        self.signed_in.clear()
+        db = sqlite3.connect(self.db_path)
+        left = db.execute("SELECT (SELECT COUNT(*) FROM tr_organizers), staff_id FROM tr_files").fetchone()
+        db.close()
+        self.assertEqual(left[0], 0)
+        self.assertTrue(left[1].startswith('T001#'), left)
+        self.assertEqual(len(self.on_disk()), 1)
+
+
+class UploadGate(TrainingBase):
+    def send(self, path, length, headers=(), body=b''):
+        """Headers and at most `body`; the rest of the announced length never comes. Returns the status."""
+        lines = [f'POST {path} HTTP/1.1', f'Host: 127.0.0.1:{self.port}', f'Origin: http://127.0.0.1:{self.port}',
+                 'Content-Type: application/json', f'Content-Length: {length}', *headers]
+        with socket.create_connection(('127.0.0.1', self.port), timeout=8) as s:
+            s.sendall(('\r\n'.join(lines) + '\r\n\r\n').encode() + body)
+            return int(s.recv(4096).split()[1])
+
+    def limit(self, name, value):
+        mod = self.server_mod.training
+        self.addCleanup(setattr, mod, name, getattr(mod, name))
+        setattr(mod, name, value)
+
+    def test_an_unknown_sender_is_refused_before_the_body_is_read(self):
+        signed_in = self.teacher('T001')
+        cookie = 'Cookie: ' + '; '.join(f'{k}={v}' for k, v in signed_in.cookies.items())
+        for length in (27 * MB, 40 * MB):
+            for path, headers, status in (('/api/training/upload', (), 401),
+                                          ('/api/agent/training/upload', (), 401),
+                                          ('/api/agent/training/upload', ('Authorization: Bearer ' + 'x' * 43,), 401),
+                                          ('/api/training/upload', (cookie,), 403),
+                                          ('/api/training/upload', (cookie, 'X-CSRF-Token: wrong'), 403)):
+                with self.subTest(length=length, path=path, headers=len(headers)):
+                    self.assertEqual(self.send(path, length, headers), status)      # no body was sent at all
+
+    def test_the_whole_body_has_a_deadline(self):
+        token = self.connect(self.teacher('T001'))
+        self.limit('UPLOAD_DEADLINE', 1)
+        self.assertEqual(self.send('/api/agent/training/upload', 27 * MB, ('Authorization: Bearer ' + token,), b'{'), 400)
+
+    def test_only_a_few_uploads_at_once(self):
+        owner = self.teacher('T001')
+        cid = self.collect(owner)
+        self.limit('UPLOAD_WAIT', 0.1)
+        slots = self.httpd.upload_slots
+        for _ in range(self.server_mod.training.UPLOAD_SLOTS):
+            self.assertTrue(slots.acquire(timeout=5))
+        try:
+            self.assertEqual(self.upload(owner, cid, ['다문화 이해'])[0], 503)
+            self.assertEqual(owner.get('/api/training/me')[0], 200)
+        finally:
+            for _ in range(self.server_mod.training.UPLOAD_SLOTS):
+                slots.release()
+        for _ in range(self.server_mod.training.UPLOAD_SLOTS + 1):      # every slot is given back
+            self.assertEqual(self.upload(owner, cid, ['다문화 이해'])[0], 200)
+
+
+class Records(TrainingBase):
+    def log(self, action):
+        return [r for r in self.admin().get('/api/training/admin/audit')[1]['audit'] if r['action'] == action]
+
+    def test_changes_to_a_collection_are_recorded(self):
+        owner, b = self.teacher('T001'), self.teacher('T002')
+        cid = self.collect(owner)
+        self.assertEqual((self.log('취합 수정'), self.log('인정 연수 추가')), ([], []))
+        self.collect(owner, id=cid, title='바꾼 제목', note='바꾼 안내', target='1학년', hours=5, start='2027-04-01', end='2027-11-30',
+                     courses=['다문화 이해', '새 연수'])
+        self.assertEqual(sorted(r['detail'].split(':')[0] for r in self.log('취합 수정')),
+                         sorted(['제목', '안내', '대상', '시간', '기간 시작', '기간 끝']))
+        self.assertIn('다문화교육 연수 → 바꾼 제목', [r['detail'].split(': ', 1)[1] for r in self.log('취합 수정')])
+        b.post('/api/training/course', {'id': cid, 'name': '더한 연수'})
+        b.post('/api/training/course', {'id': cid, 'name': '더한연수'})
+        self.assertEqual(sorted((r['who'], r['detail']) for r in self.log('인정 연수 추가')), [('T001', '새 연수'), ('T002', '더한 연수')])
+
+    def test_looking_at_others_is_recorded_once_an_hour(self):
+        owner = self.teacher('T001')
+        cid = self.collect(owner)
+        for _ in range(3):
+            self.assertEqual(owner.get(f'/api/training/status?id={cid}')[0], 200)
+            self.files(owner, cid)
+        for action in ('제출 현황 조회', '파일 목록 조회'):
+            self.assertEqual([(r['who'], r['collection_id']) for r in self.log(action)], [('T001', cid)], action)
+        db = sqlite3.connect(self.db_path)
+        db.execute("UPDATE tr_audit SET at='2000-01-01T00:00:00+00:00'")
+        db.commit()
+        db.close()
+        self.files(owner, cid)
+        self.assertEqual(len(self.log('파일 목록 조회')), 2)
+
+    def test_a_blocked_teacher_cannot_add_courses(self):
+        owner, b = self.teacher('T001'), self.teacher('T002')
+        cid = self.collect(owner)
+        self.admin().post('/api/training/admin/block', {'staffId': 'T002', 'blocked': True})
+        self.assertEqual(b.post('/api/training/course', {'id': cid, 'name': '막힌 연수'})[0], 403)
+        self.assertNotIn('막힌 연수', self.course_ids(owner, cid))
+
+
+class CloseAndDelete(TrainingBase):
+    def test_a_closed_collection_takes_nothing_but_can_still_be_read(self):
+        owner, b = self.teacher('T001'), self.teacher('T002')
+        cid = self.collect(owner)
+        fid = self.upload(b, cid, ['다문화 이해'])[1]['fileId']
+        self.assertEqual(b.post('/api/training/close', {'id': cid, 'closed': True})[0], 403)      # not a collector
+        self.assertEqual(owner.post('/api/training/close', {'id': cid, 'closed': 'yes'})[0], 400)
+        for _ in range(2):
+            self.assertEqual(owner.post('/api/training/close', {'id': cid, 'closed': True})[0], 200)
+        self.assertTrue(self.collection(b, cid)['closed'])
+        self.assertEqual(self.upload(b, cid, ['다문화 이해'])[0], 403)
+        self.assertEqual(b.post('/api/training/course', {'id': cid, 'name': '새 연수'})[0], 403)
+        self.assertEqual(owner.post('/api/training/notify', {'id': cid})[0], 403)
+        body = {'id': cid, 'title': '다문화교육 연수', 'hours': 3, 'start': '2027-03-01', 'end': '2027-12-31'}
+        self.assertEqual(owner.post('/api/training/save', {**body, 'courses': ['새 연수']})[0], 403)
+        for path in (f'status?id={cid}', f'files?id={cid}', f'file?id={fid}', f'export.xlsx?id={cid}', 'export.xlsx'):
+            with self.subTest(path=path):
+                self.assertEqual(owner.get('/api/training/' + path)[0], 200)
+        self.assertEqual(owner.post('/api/training/close', {'id': cid, 'closed': False})[0], 200)
+        self.assertEqual(self.upload(b, cid, ['다문화 이해'])[0], 200)
+        actions = [r['action'] for r in self.admin().get('/api/training/admin/audit')[1]['audit']]
+        self.assertEqual((actions.count('취합 마감'), actions.count('취합 마감 해제')), (1, 1))
+
+    def test_only_the_administrator_deletes_and_the_pdf_files_stay(self):
+        owner, b, c = self.teacher('T001'), self.teacher('T002'), self.teacher('T003')
+        admin = self.admin()
+        cid = self.collect(owner)
+        fid = self.upload(b, cid, ['다문화 이해'], PDF + b'kept')[1]['fileId']
+        kept = self.on_disk()
+        owner.post('/api/training/notify', {'id': cid})
+        self.assertEqual(self.me(c)['count'], 1)
+        self.assertEqual(owner.post('/api/training/admin/delete', {'id': cid})[0], 401)
+        status, out = admin.post('/api/training/admin/delete', {'id': cid})
+        self.assertEqual((status, out['collections'], out['organizers']), (200, [], []), out)
+        self.assertEqual(admin.post('/api/training/admin/delete', {'id': cid})[0], 404)
+        self.assertEqual((self.overview(b)['collections'], self.me(c)['count']), ([], 0))
+        for path in (f'status?id={cid}', f'files?id={cid}', f'file?id={fid}', f'export.xlsx?id={cid}', 'export.xlsx'):
+            with self.subTest(path=path):
+                self.assertEqual(owner.get('/api/training/' + path)[0], 404)
+        self.assertEqual(b.post('/api/training/delete', {'fileId': fid})[0], 404)
+        self.assertEqual(self.on_disk(), kept)
+
+        mod = self.server_mod.training
+        self.addCleanup(setattr, mod, 'MAX_COLLECTIONS', mod.MAX_COLLECTIONS)
+        mod.MAX_COLLECTIONS = 1                                   # the deleted one is not counted
+        again = self.collect(owner)
+        self.assertNotIn(self.upload(b, again, ['다문화 이해'], PDF + b'new')[1]['path'], kept)
+        self.assertEqual((self.root / kept[0]).read_bytes(), PDF + b'kept')
+        self.assertIn('취합 삭제', [r['action'] for r in admin.get('/api/training/admin/audit')[1]['audit']])
+
+
+class CourseKeys(TrainingBase):
+    def test_which_spellings_are_the_same_course(self):
+        key = self.server_mod.training.course_key
+        for a, b in (('C++', 'C#'), ('C++', 'C'), ('C#', 'C'), ('1.5시간', '15시간'), ('1-2차', '12차'), ('1–2차', '12차')):
+            with self.subTest(differ=(a, b)):
+                self.assertNotEqual(key(a), key(b))
+        for a, b in (('다문화 교육', '다문화교육'), ('다문화-교육', '다문화교육'), ('다문화.교육', '다문화교육'), ('Ｃ＋＋ 기초', 'c++기초'),
+                     ('1．5시간', '1.5 시간'), ('1 - 2차', '1-2차'), ('1–2차', '1-2차'), ('연수 1.', '연수1')):
+            with self.subTest(same=(a, b)):
+                self.assertEqual(key(a), key(b))
+        owner = self.teacher('T001')
+        cid = self.collect(owner, courses=['C++', 'C#', 'C'])
+        self.assertEqual(len(self.course_ids(owner, cid)), 3)
+        self.assertEqual(owner.post('/api/training/course', {'id': cid, 'name': '++ #'})[0], 400)
 
 
 class Tray(TrainingBase):

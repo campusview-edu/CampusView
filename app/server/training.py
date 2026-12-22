@@ -25,7 +25,7 @@ import os
 import re
 import secrets
 import unicodedata
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 
@@ -35,6 +35,11 @@ MAX_PDF = 20 * 1024 * 1024
 UPLOAD_BODY = MAX_PDF * 4 // 3 + 64 * 1024      # base64 inside JSON
 UPLOAD_TIMEOUT = 60                             # seconds without any data, only while an upload is being read
 UPLOAD_PATHS = frozenset(('/api/training/upload', '/api/agent/training/upload'))
+UPLOAD_DEADLINE = 180                           # seconds for the whole body, however steadily it trickles in
+UPLOAD_SLOTS = 4                                # uploads handled at once: each holds about 100MB while it lasts
+UPLOAD_WAIT = 10                                # seconds to wait for a free one before answering "try again"
+VIEW_LOG_EVERY = timedelta(hours=1)             # looking again within this is not written again
+CLOSED = '마감된 취합입니다. 담당 선생님에게 문의하세요.'
 
 MAX_COLLECTIONS = 200
 MAX_COURSES = 200
@@ -58,6 +63,7 @@ class Denied(Exception):
 def bind(staff_module, reminders_module):
     global staff, reminders
     staff, reminders = staff_module, reminders_module
+    staff.forget_person = retire
 
 
 def initialize(db):
@@ -77,6 +83,8 @@ def initialize(db):
             PRIMARY KEY(file_id, course_id));
         CREATE TABLE IF NOT EXISTS tr_blocked(staff_id TEXT PRIMARY KEY, reason TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS tr_notices(collection_id TEXT NOT NULL, item_id TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS tr_closed(collection_id TEXT PRIMARY KEY, by TEXT NOT NULL, at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS tr_deleted(collection_id TEXT PRIMARY KEY, by TEXT NOT NULL, at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS tr_audit(seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, who TEXT NOT NULL,
             action TEXT NOT NULL, collection_id TEXT NOT NULL, target TEXT NOT NULL, detail TEXT NOT NULL, ip TEXT NOT NULL);
     ''')
@@ -88,10 +96,38 @@ def audit(db, handler, who, action, collection_id='', target='', detail=''):
                (staff.now(), who, action, collection_id, target, detail[:200], handler.client_address[0]))
 
 
+def audit_view(db, handler, who, action, collection_id):
+    """Looking at other people's submissions, at most once an hour per person, list and collection."""
+    since = (datetime.now(timezone.utc) - VIEW_LOG_EVERY).isoformat(timespec='seconds')
+    if not db.execute('SELECT 1 FROM tr_audit WHERE who=? AND action=? AND collection_id=? AND at>?',
+                      (who, action, collection_id, since)).fetchone():
+        audit(db, handler, who, action, collection_id)
+        db.commit()
+
+
+def retire(handler, db, by, uid):
+    """교직원코드 uid is being deleted, or registered anew: nothing kept here passes to whoever holds it next.
+    Uploaded files stay as proof of training, under a key that no 교직원코드 can have ('#')."""
+    kept = f'{uid}#{secrets.token_hex(4)}'
+    changed = sum(db.execute(sql, args).rowcount for sql, args in (
+        ('DELETE FROM tr_organizers WHERE staff_id=?', (uid,)),
+        ('DELETE FROM tr_blocked WHERE staff_id=?', (uid,)),
+        ('UPDATE tr_files SET staff_id=? WHERE staff_id=?', (kept, uid)),
+        ('UPDATE tr_collections SET created_by=? WHERE created_by=?', (kept, uid)),
+        ('UPDATE tr_courses SET created_by=? WHERE created_by=?', (kept, uid))))
+    if changed:
+        name = next((p.get('name', '') for p in staff.staff_public(db) if p['id'] == uid), '')
+        audit(db, handler, by, '교직원 삭제로 권한 해제', target=uid, detail=f'{name} 보존 키 {kept}'.strip())
+
+
 # ------------------------------------------------------------------ names
 def course_key(name):
-    """Spacing, case and punctuation do not make a different course."""
-    return ''.join(c for c in unicodedata.normalize('NFKC', name).casefold() if c.isalnum())
+    """Spacing, case and punctuation do not make a different course, except '+', '#' (C, C++, C#) and a '.' or
+    dash between two numbers (1.5시간 is not 15시간, 1-2차 is not 12차)."""
+    text = ''.join(unicodedata.normalize('NFKC', name).casefold().split())
+    text = ''.join('-' if c == '\u2212' or unicodedata.category(c) == 'Pd' else c for c in text)
+    return ''.join(c for i, c in enumerate(text)
+                   if c.isalnum() or c in '+#' or c in '.-' and text[i - 1:i].isdigit() and text[i + 1:i + 2].isdigit())
 
 
 def safe_name(text, limit):
@@ -152,9 +188,28 @@ def free_name(handler, db, root, folder, names, ignore):
 # ------------------------------------------------------------------ reads
 def _collection(db, cid):
     row = db.execute('SELECT * FROM tr_collections WHERE id=?', (cid,)).fetchone() if isinstance(cid, str) and ITEM_ID.fullmatch(cid) else None
-    if not row:
+    if not row or _deleted(db, cid):
         raise LookupError('취합이 없습니다.')
     return row
+
+
+def _deleted(db, cid):
+    return db.execute('SELECT 1 FROM tr_deleted WHERE collection_id=?', (cid,)).fetchone() is not None
+
+
+def _closed(db, cid):
+    return db.execute('SELECT 1 FROM tr_closed WHERE collection_id=?', (cid,)).fetchone() is not None
+
+
+def _not_closed(db, cid):
+    if _closed(db, cid):
+        raise Denied(CLOSED)
+
+
+def _collections(db):
+    """Those not deleted, newest first."""
+    return db.execute('''SELECT * FROM tr_collections WHERE id NOT IN (SELECT collection_id FROM tr_deleted)
+                         ORDER BY created_at DESC, rowid DESC''').fetchall()
 
 
 def _blocked(db, uid):
@@ -198,8 +253,8 @@ def _files(db, cid, uid=None):
 def overview(db, uid):
     names = {p['id']: p['name'] for p in staff.staff_public(db)}
     out = []
-    for c in db.execute('SELECT * FROM tr_collections ORDER BY created_at DESC, rowid DESC').fetchall():
-        out.append({'id': c['id'], 'title': c['title'], 'note': c['note'], 'target': c['target'], 'hours': c['hours'],
+    for c in _collections(db):
+        out.append({'closed': _closed(db, c['id']), 'id': c['id'], 'title': c['title'], 'note': c['note'], 'target': c['target'], 'hours': c['hours'],
                     'start': c['start'], 'end': c['end'], 'createdBy': names.get(c['created_by'], '(명렬에 없음)'),
                     'courses': [{'id': r['id'], 'name': r['name']} for r in
                                 db.execute('SELECT id, name FROM tr_courses WHERE collection_id=? ORDER BY name', (c['id'],))],
@@ -253,14 +308,16 @@ def _get(handler, db, uid, route):
     if route == 'status':
         _organizing(db, uid, cid)
         people = roster(db, cid)
+        audit_view(db, handler, uid, '제출 현황 조회', cid)
         return handler.reply(200, {'people': people, 'total': len(people), 'submitted': sum(p['submitted'] for p in people)})
     if route == 'files':
         _organizing(db, uid, cid)
+        audit_view(db, handler, uid, '파일 목록 조회', cid)
         return handler.reply(200, {'files': [{'staffId': f['staff_id'], 'name': f['staff_name'], **_file_view(db, f)} for f in _files(db, cid)]})
     if route == 'file':
         row = db.execute('SELECT * FROM tr_files WHERE id=?', (cid,)).fetchone()
         # One answer for "no such file" and "not yours", so ids cannot be probed.
-        if not row or row['staff_id'] != uid and not _is_organizer(db, uid, row['collection_id']):
+        if not row or _deleted(db, row['collection_id']) or row['staff_id'] != uid and not _is_organizer(db, uid, row['collection_id']):
             raise LookupError('파일이 없거나 볼 수 없습니다.')
         try:
             body = file_path(handler, row).read_bytes()
@@ -276,7 +333,8 @@ def _get(handler, db, uid, route):
             chosen = [_organizing(db, uid, cid)]
         else:
             chosen = db.execute('''SELECT c.* FROM tr_collections c JOIN tr_organizers o ON o.collection_id=c.id
-                                   WHERE o.staff_id=? ORDER BY c.created_at, c.rowid''', (uid,)).fetchall()
+                                   WHERE o.staff_id=? AND c.id NOT IN (SELECT collection_id FROM tr_deleted)
+                                   ORDER BY c.created_at, c.rowid''', (uid,)).fetchall()
         if not chosen:
             raise LookupError('담당하는 취합이 없습니다.')
         body = workbook(db, handler.devices, chosen)
@@ -291,7 +349,7 @@ def _get(handler, db, uid, route):
 def _clean_name(value):
     name = reminders._text(value, TITLE_LIMIT, '연수 이름', True)
     name = ' '.join(''.join(c for c in name if unicodedata.category(c) not in ('Cf', 'Cs')).split())
-    if not course_key(name):
+    if not any(c.isalnum() for c in name):
         raise ValueError('연수 이름에 글자나 숫자를 넣어 주세요.')
     return name
 
@@ -303,6 +361,7 @@ def _add_course(db, uid, cid, value):
     row = db.execute('SELECT id, name FROM tr_courses WHERE collection_id=? AND key=?', (cid, key)).fetchone()
     if row:
         return row['id'], row['name'], True
+    _not_closed(db, cid)
     if db.execute('SELECT COUNT(*) FROM tr_courses WHERE collection_id=?', (cid,)).fetchone()[0] >= MAX_COURSES:
         raise ValueError(f'인정 연수는 {MAX_COURSES}개까지 둘 수 있습니다.')
     rid = secrets.token_hex(8)
@@ -337,18 +396,24 @@ def _save(handler, db, uid, data):
         raise ValueError(f'인정 연수는 {MAX_COURSES}개까지 둘 수 있습니다.')
     at = staff.now()
     if cid:
-        _organizing(db, uid, cid)
+        old = _organizing(db, uid, cid)
         db.execute('UPDATE tr_collections SET title=?, note=?, target=?, hours=?, start=?, end=?, updated_at=? WHERE id=?',
                    (title, note, target, hours, start, end, at, cid))
+        for field, label, new in (('title', '제목', title), ('note', '안내', note), ('target', '대상', target),
+                                  ('hours', '시간', hours), ('start', '기간 시작', start), ('end', '기간 끝', end)):
+            if old[field] != new:
+                audit(db, handler, uid, '취합 수정', cid, detail=f'{label}: {str(old[field])[:90]} → {str(new)[:90]}')
     else:
-        if db.execute('SELECT COUNT(*) FROM tr_collections').fetchone()[0] >= MAX_COLLECTIONS:
+        if len(_collections(db)) >= MAX_COLLECTIONS:
             raise ValueError(f'취합은 {MAX_COLLECTIONS}개까지 만들 수 있습니다.')
         cid = secrets.token_hex(8)
         db.execute('INSERT INTO tr_collections VALUES(?,?,?,?,?,?,?,?,?,?)', (cid, title, note, target, hours, start, end, uid, at, at))
         db.execute('INSERT INTO tr_organizers VALUES(?,?,?)', (cid, uid, at))
         audit(db, handler, uid, '담당자 지정', cid, uid, '취합 만들기: ' + title)
     for name in courses:
-        _add_course(db, uid, cid, name)
+        _, shown, existed = _add_course(db, uid, cid, name)
+        if data.get('id') and not existed:
+            audit(db, handler, uid, '인정 연수 추가', cid, detail=shown)
     return {'id': cid}
 
 
@@ -357,6 +422,7 @@ def _upload(handler, db, uid, data, undo, stale):
     a file left with no course is removed. `undo` reverts file changes, `stale` is deleted after the commit."""
     collection = _collection(db, data.get('id'))
     cid = collection['id']
+    _not_closed(db, cid)
     wanted = data.get('courses')
     if not isinstance(wanted, list) or not 1 <= len(wanted) <= MAX_COURSES or any(not isinstance(x, str) for x in wanted):
         raise ValueError('이수한 연수를 하나 이상 체크해 주세요.')
@@ -424,6 +490,7 @@ def _notify(handler, db, uid, data):
     """Tell those who have not handed anything in, through 기한 알림. Only when the collector asks."""
     collection = _organizing(db, uid, data.get('id'))
     cid = collection['id']
+    _not_closed(db, cid)
     people = [p['id'] for p in roster(db, cid) if not p['submitted']]
     only = data.get('people')
     if only is not None:
@@ -463,13 +530,28 @@ def _write(handler, db, uid, route, data, undo, stale):
         return {'id': collection['id']}
     if route == 'course':
         collection = _collection(db, data.get('id'))
+        _not_blocked(db, uid)
+        _not_closed(db, collection['id'])
         course, name, existed = _add_course(db, uid, collection['id'], data.get('name'))
+        if not existed:
+            audit(db, handler, uid, '인정 연수 추가', collection['id'], detail=name)
         return {'courseId': course, 'name': name, 'existed': existed}
+    if route == 'close':
+        cid, closed = _organizing(db, uid, data.get('id'))['id'], data.get('closed')
+        if not isinstance(closed, bool):
+            raise ValueError('마감 여부를 골라 주세요.')
+        if closed != _closed(db, cid):
+            if closed:
+                db.execute('INSERT INTO tr_closed VALUES(?,?,?)', (cid, uid, staff.now()))
+            else:
+                db.execute('DELETE FROM tr_closed WHERE collection_id=?', (cid,))
+            audit(db, handler, uid, '취합 마감' if closed else '취합 마감 해제', cid)
+        return {'id': cid, 'closed': closed}
     if route == 'upload':
         return _upload(handler, db, uid, data, undo, stale)
     if route == 'delete':
         row = db.execute('SELECT * FROM tr_files WHERE id=? AND staff_id=?', (str(data.get('fileId', '')), uid)).fetchone()
-        if not row:
+        if not row or _deleted(db, row['collection_id']):
             raise LookupError('내 파일이 아니거나 이미 지운 파일입니다.')
         db.execute('DELETE FROM tr_file_courses WHERE file_id=?', (row['id'],))
         db.execute('DELETE FROM tr_files WHERE id=?', (row['id'],))
@@ -529,9 +611,12 @@ def _admin_settings(handler, db):
     return {'folder': current_folder(db), 'defaultFolder': str(default_root(handler)),
             'blocked': [{'staffId': r['staff_id'], 'name': names.get(r['staff_id'], ''), 'reason': r['reason'], 'at': r['at']}
                         for r in db.execute('SELECT * FROM tr_blocked ORDER BY at')],
+            'collections': [{'id': c['id'], 'title': c['title'], 'createdBy': names.get(c['created_by'], '(명렬에 없음)'),
+                             'closed': _closed(db, c['id']), 'files': len(_files(db, c['id']))} for c in _collections(db)],
             'organizers': [{'staffId': r['staff_id'], 'name': names.get(r['staff_id'], ''), 'collectionId': r['collection_id'],
                             'title': r['title'], 'joinedAt': r['joined_at']}
                            for r in db.execute('''SELECT o.*, c.title FROM tr_organizers o JOIN tr_collections c ON c.id=o.collection_id
+                                                  WHERE c.id NOT IN (SELECT collection_id FROM tr_deleted)
                                                   ORDER BY o.joined_at''')]}
 
 
@@ -593,6 +678,16 @@ def _admin_post(handler, db, route, data):
             else:
                 db.execute('DELETE FROM tr_blocked WHERE staff_id=?', (sid,))
             audit(db, handler, by, '담당자 차단' if blocked else '담당자 차단 해제', target=sid, detail=reason)
+        elif route == 'delete':
+            collection = _collection(db, data.get('id'))
+            cid = collection['id']
+            # The rows and the PDFs stay (proof of training, and their names are not handed out again); nothing lists them.
+            db.execute('INSERT INTO tr_deleted VALUES(?,?,?)', (cid, by, staff.now()))
+            items = 'SELECT item_id FROM tr_notices WHERE collection_id=?'
+            db.execute(f'DELETE FROM rm_people WHERE item_id IN ({items})', (cid,))
+            db.execute(f'DELETE FROM rm_items WHERE id IN ({items})', (cid,))
+            db.execute('DELETE FROM tr_notices WHERE collection_id=?', (cid,))
+            audit(db, handler, by, '취합 삭제', cid, detail=f'{collection["title"]} (파일 {len(_files(db, cid))}개 보존)')
         else:
             raise LookupError(NOT_FOUND)
         db.commit()
@@ -602,6 +697,19 @@ def _admin_post(handler, db, route, data):
 
 # ------------------------------------------------------------------ web (교직원 로그인) and tray (bearer token)
 SIGN_IN = '교직원 개인 로그인이 필요합니다. 관리자 계정이나 조회 비밀번호로는 쓸 수 없습니다.'
+BAD_CSRF = '요청 인증을 확인할 수 없습니다. 다시 로그인하세요.'
+
+
+def upload_refusal(handler, db, path):
+    """(status, message) when the headers alone show that the sender may not upload, else None."""
+    if path.startswith('/api/agent/'):
+        return None if reminders._agent(handler, db) else (401, reminders.AGENT_OUT)
+    me = staff.current(handler, db)
+    if not me:
+        return 401, SIGN_IN
+    if not hmac.compare_digest(handler.headers.get('X-CSRF-Token', ''), me['csrf']):
+        return 403, BAD_CSRF
+    return None
 
 
 def get(handler, db, path):
@@ -624,7 +732,7 @@ def mutate(handler, db, path, data):
     if not me:
         return handler.fail(401, SIGN_IN)
     if not hmac.compare_digest(handler.headers.get('X-CSRF-Token', ''), me['csrf']):
-        return handler.fail(403, '요청 인증을 확인할 수 없습니다. 다시 로그인하세요.')
+        return handler.fail(403, BAD_CSRF)
     return _run(handler, db, me['id'], route, data)
 
 

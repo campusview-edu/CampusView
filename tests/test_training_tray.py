@@ -41,6 +41,8 @@ try {
             $o = Invoke-Step $api 'Load' @([string]$req.server, [string]$req.token)
             $answer.max = $o.MaxBytes; $answer.titles = @($o.Collections | ForEach-Object { $_.Title }); $answer.mine = @($o.Collections | ForEach-Object { $_.MyFiles } | ForEach-Object { $_.Path })
         }
+        'close' { Invoke-Step $api 'SetClosed' @([string]$req.server, [string]$req.token, [string]$req.cid, [bool]$req.closed) | Out-Null }
+        'closed' { $answer.closed = @((Invoke-Step $api 'Load' @([string]$req.server, [string]$req.token)).Collections | Where-Object { $_.Closed } | ForEach-Object { $_.Id }) }
         'notify' { $answer.sent = Invoke-Step $api 'Notify' @([string]$req.server, [string]$req.token, [string]$req.cid, [string]$req.date) }
     }
 } catch { $answer.error = $_.Exception.Message }
@@ -136,6 +138,12 @@ class TrayTraining(TrainingBase):
         self.assertEqual(sheet.read_bytes()[:2], b'PK')
         told = self.run_tray('notify', server=server, token=collector, cid=cid, date='2027-04-19')
         self.assertGreater(told.get('sent', 0), 0, told)
+
+        self.assertIn('error', self.run_tray('close', server=server, token=teacher, cid=cid, closed=True))
+        self.assertNotIn('error', self.run_tray('close', server=server, token=collector, cid=cid, closed=True))
+        closed = self.run_tray('closed', server=server, token=teacher)['closed']
+        self.assertIn(closed, (cid, [cid]))
+        self.assertIn('마감', self.run_tray('upload', **args).get('error', ''))
 
 
 if __name__ == '__main__':

@@ -227,8 +227,8 @@
   }
 
   // ---------------------------------------------------------------- 그리기
-  const picker = () => `<div class="ui-bar"><select id="trPick" aria-label="연수 취합">${info.collections.map(c => `<option value="${h(c.id)}" ${c.id === sel ? 'selected' : ''}>${h(c.title)} (${h(c.createdBy)} 선생님)</option>`).join('')}</select></div>`;
-  const about = c => `<p class="ui-note">인정 기간(이때 이수한 연수) ${h(c.start)} ~ ${h(c.end)}${c.target ? ` · 대상 ${h(c.target)}` : ''}${c.hours ? ` · 필수 ${c.hours}시간(안내용이며 시간 합산·인정 판정은 하지 않습니다)` : ''}</p>${c.note ? `<p style="white-space:pre-wrap">${h(c.note)}</p>` : ''}`;
+  const picker = () => `<div class="ui-bar"><select id="trPick" aria-label="연수 취합">${info.collections.map(c => `<option value="${h(c.id)}" ${c.id === sel ? 'selected' : ''}>${h(c.title)} (${h(c.createdBy)} 선생님)${c.closed ? ' · 마감' : ''}</option>`).join('')}</select></div>`;
+  const about = c => `${c.closed ? '<p><span class="ui-pill warn">마감</span> 마감된 취합이라 올리기·연수 추가·알림 보내기를 할 수 없습니다.</p>' : ''}<p class="ui-note">인정 기간(이때 이수한 연수) ${h(c.start)} ~ ${h(c.end)}${c.target ? ` · 대상 ${h(c.target)}` : ''}${c.hours ? ` · 필수 ${c.hours}시간(안내용이며 시간 합산·인정 판정은 하지 않습니다)` : ''}</p>${c.note ? `<p style="white-space:pre-wrap">${h(c.note)}</p>` : ''}`;
   const check = c => `<label><input type="checkbox" name="course" value="${h(c.id)}" ${ticked.has(c.id) ? 'checked' : ''}>${h(c.name)}</label>`;
 
   function draw() {
@@ -244,11 +244,11 @@
     const c = current();
     if (!c) return '<section class="ui-section"><p class="ui-empty">지금 제출을 받는 연수가 없습니다. 담당 선생님이 「이수증 취합하기」에서 취합을 만들면 여기에 나옵니다.</p></section>';
     return `<section class="ui-section">${picker()}${about(c)}</section>
-      <section class="ui-section"><h2>이수증 올리기</h2><form class="ui-form" id="trUpload">
+      ${c.closed ? '' : `<section class="ui-section"><h2>이수증 올리기</h2><form class="ui-form" id="trUpload">
         <fieldset><legend>이수한 연수 <small>한 이수증에 여러 연수가 있으면 모두 체크</small></legend><div class="ui-checks" id="trCourses">${c.courses.map(check).join('')}</div></fieldset>
-        <div class="ui-bar"><input id="trCourseName" maxlength="80" placeholder="목록에 없는 연수 이름" aria-label="목록에 없는 연수 이름"><button type="button" data-tr="course">목록에 직접 추가</button></div>
+        ${info.blocked ? '' : '<div class="ui-bar"><input id="trCourseName" maxlength="80" placeholder="목록에 없는 연수 이름" aria-label="목록에 없는 연수 이름"><button type="button" data-tr="course">목록에 직접 추가</button></div>'}
         <label class="ui-field">이수증 파일 <small>PDF, ${Math.floor(info.maxBytes / 1048576)}MB까지. 체크한 연수에 전에 올린 파일이 있으면 새 파일로 바뀝니다.</small><input type="file" name="pdf" accept="application/pdf,.pdf" required></label>
-        <div class="ui-bar end"><button type="submit" class="primary">올리기</button></div></form></section>
+        <div class="ui-bar end"><button type="submit" class="primary">올리기</button></div></form></section>`}
       <section class="ui-section"><h2>내가 올린 파일</h2>${c.myFiles.length ? `<ul class="ui-rows">${c.myFiles.map(f => `<li class="ui-row wide"><div><b>${h(f.path.split('/').pop())}</b><small>${h(f.courses.map(x => x.name).join(', '))} · ${size(f.size)} · ${h(when(f.uploadedAt))}</small></div>
         <div class="ui-row-actions">${link(f)}<button type="button" class="ui-danger" data-delete="${h(f.fileId)}">지우기</button></div></li>`).join('')}</ul>` : '<p class="ui-empty">아직 올린 파일이 없습니다.</p>'}</section>`;
   }
@@ -262,12 +262,12 @@
     const id = encodeURIComponent(c.id), waiting = status.total - status.submitted;
     const shown = status.people.filter(p => filter === 'all' || (filter === 'done') === p.submitted);
     const local = n => { const d = new Date(Date.now() + n * 864e5); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-    return `<section class="ui-section">${picker()}${about(c)}<div class="ui-bar"><button type="button" data-tr="edit">취합 고치기</button>
+    return `<section class="ui-section">${picker()}${about(c)}<div class="ui-bar"><button type="button" data-tr="edit">취합 고치기</button><button type="button" data-tr="close">${c.closed ? '마감 해제' : '취합 마감'}</button>
           <a class="ui-button" href="/api/training/export.xlsx?id=${id}" download>이 취합 엑셀</a><a class="ui-button" href="/api/training/export.xlsx" download>내가 담당하는 취합 모두 엑셀</a></div></section>
       <section class="ui-section"><h2>제출 현황 <small>${status.total}명 중 ${status.submitted}명 제출, ${waiting}명 미제출</small></h2>
         <div class="ui-bar"><select id="trFilter" aria-label="제출 여부">${[['all', '모두 보기'], ['todo', '미제출만'], ['done', '제출만']].map(([k, t]) => `<option value="${k}" ${k === filter ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
         <div class="ui-scroll"><table class="ui-table"><thead><tr><th>이름</th><th>부서</th><th>직위</th><th>제출</th><th>제출한 연수</th><th>최근 제출일</th></tr></thead><tbody>${shown.map(p => `<tr><td>${h(p.name)}</td><td>${h(p.dept)}</td><td>${h(p.position)}</td><td>${p.submitted ? 'O' : ''}</td><td>${h(p.courses.join(', '))}</td><td>${h(day(p.uploadedAt))}</td></tr>`).join('') || '<tr><td colspan="6">해당하는 사람이 없습니다.</td></tr>'}</tbody></table></div>
-        ${waiting ? `<form class="ui-bar" id="trNotify"><label>제출 기한 <input type="date" name="date" required value="${local(7)}" min="${local(0)}" max="${local(59)}"></label><button>미제출자 ${waiting}명에게 알림 보내기</button></form>` : '<p class="ui-note">모두 제출했습니다.</p>'}</section>
+        ${c.closed ? '' : waiting ? `<form class="ui-bar" id="trNotify"><label>제출 기한 <input type="date" name="date" required value="${local(7)}" min="${local(0)}" max="${local(59)}"></label><button>미제출자 ${waiting}명에게 알림 보내기</button></form>` : '<p class="ui-note">모두 제출했습니다.</p>'}</section>
       <section class="ui-section"><h2>올라온 파일 <small>${files.length}개</small></h2>
         <p class="ui-note">폴더 구조(교사이름/연수명.pdf)로 한꺼번에 받으려면 PC의 「CampusView 알림」에서 「이수증 취합하기」를 쓰세요. 이 화면에서는 하나씩 받습니다.</p>
         ${files.length ? `<ul class="ui-rows">${files.map(f => `<li class="ui-row wide"><div><b>${h(f.path)}</b><small>${h(f.courses.map(x => x.name).join(', '))} · ${size(f.size)} · ${h(when(f.uploadedAt))}</small></div><div class="ui-row-actions">${link(f)}</div></li>`).join('')}</ul>` : '<p class="ui-empty">아직 올라온 파일이 없습니다.</p>'}</section>`;
@@ -284,6 +284,8 @@
         ${admin.organizers.length ? `<ul class="ui-rows">${admin.organizers.map(o => `<li class="ui-row wide"><div><b>${h(o.name || o.staffId)}</b><small>${h(o.title)} · ${h(when(o.joinedAt))}${blocked.has(o.staffId) ? ' · 차단됨' : ''}</small></div></li>`).join('')}</ul>` : '<p class="ui-empty">아직 담당자가 없습니다.</p>'}
         <form class="ui-bar" id="trBlock"><select name="staffId" required aria-label="차단할 교직원"><option value="">교직원 고르기</option>${Object.entries(names).filter(([id]) => !blocked.has(id)).sort((a, b) => a[1].localeCompare(b[1], 'ko')).map(([id, n]) => `<option value="${h(id)}">${h(n)} (${h(id)})</option>`).join('')}</select><input name="reason" maxlength="200" placeholder="사유" aria-label="사유"><button>취합 차단</button></form>
         ${admin.blocked.length ? `<ul class="ui-rows">${admin.blocked.map(b => `<li class="ui-row wide"><div><b>${h(b.name || b.staffId)}</b><small>${h([b.reason, when(b.at)].filter(Boolean).join(' · '))}</small></div><div class="ui-row-actions"><button type="button" data-unblock="${h(b.staffId)}">차단 해제</button></div></li>`).join('')}</ul>` : ''}</section>
+      <section class="ui-section"><h2>취합 삭제</h2><p>삭제하면 모든 선생님의 화면에서 사라지고 보낸 알림이 끝납니다. 올라온 PDF 파일은 저장 폴더에 그대로 남습니다. 되돌릴 수 없습니다.</p>
+        ${admin.collections.length ? `<ul class="ui-rows">${admin.collections.map(c => `<li class="ui-row wide"><div><b>${h(c.title)}</b><small>${h(c.createdBy)} 선생님 · 파일 ${c.files}개${c.closed ? ' · 마감' : ''}</small></div><div class="ui-row-actions"><button type="button" class="ui-danger" data-drop="${h(c.id)}">삭제</button></div></li>`).join('')}</ul>` : '<p class="ui-empty">취합이 없습니다.</p>'}</section>
       <section class="ui-section"><h2>감사 기록 <small>담당자 지정, 다른 사람 파일 내려받기 등 · 최근 1000건</small></h2>
         ${!audit ? '<button type="button" data-tr="audit">감사 기록 보기</button>' : audit.length ? `<div class="ui-scroll"><table class="ui-table"><thead><tr><th>때</th><th>누가</th><th>한 일</th><th>취합</th><th>대상</th><th>내용</th><th>접속 주소</th></tr></thead><tbody>${audit.map(a => `<tr><td>${h(when(a.at))}</td><td>${h(who(a.who))}</td><td>${h(a.action)}</td><td>${h(title(a.collection_id))}</td><td>${h(who(a.target))}</td><td>${h(a.detail)}</td><td>${h(a.ip)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="ui-empty">기록이 없습니다.</p>'}</section>`;
   }
@@ -299,7 +301,7 @@
         <label class="ui-field">인정 기간 시작<input type="date" name="start" required value="${h(c?.start || '')}"></label>
         <label class="ui-field">인정 기간 끝<input type="date" name="end" required value="${h(c?.end || '')}"></label></div>
       ${c?.courses.length ? `<p class="ui-note">지금 목록: ${h(c.courses.map(x => x.name).join(', '))}<br>이미 넣은 연수는 지우거나 이름을 바꿀 수 없습니다.</p>` : ''}
-      <label class="ui-field">${c ? '더할 인정 연수' : '인정 연수 목록'} <small>한 줄에 하나</small><textarea name="courses" rows="4"></textarea></label>
+      ${c?.closed ? '<p class="ui-note">마감된 취합에는 연수를 더할 수 없습니다.</p>' : `<label class="ui-field">${c ? '더할 인정 연수' : '인정 연수 목록'} <small>한 줄에 하나</small><textarea name="courses" rows="4"></textarea></label>`}
       <p class="ui-status" role="alert"></p><div class="ui-bar end"><button type="button" data-cancel>취소</button><button type="submit" class="primary">${c ? '저장' : '만들기'}</button></div></form>`;
     const form = d.querySelector('form'), say = d.querySelector('.ui-status');
     d.onclick = e => { if (e.target.closest('.close,[data-cancel]')) d.close(); };
@@ -308,7 +310,7 @@
       const f = form.elements;
       try {
         const out = await post('save', { ...(c ? { id: c.id } : {}), title: f.title.value, note: f.note.value, target: f.target.value, hours: Number(f.hours.value),
-          start: f.start.value, end: f.end.value, courses: f.courses.value.split('\n').map(x => x.trim()).filter(Boolean) });
+          start: f.start.value, end: f.end.value, courses: (f.courses?.value || '').split('\n').map(x => x.trim()).filter(Boolean) });
         d.close(); sel = out.id;
         await ui.act(load); toast(c ? '취합을 고쳤습니다.' : '취합을 만들었습니다.');
       } catch (x) { say.textContent = x.message; say.classList.add('bad'); } finally { go.disabled = false; }
@@ -325,6 +327,8 @@
     if (d.tab) { tab = d.tab; audit = null; draw(); ui.act(async () => { try { await loadTab(); } finally { draw(); } }); }
     else if (d.tr === 'new') openEdit(null);
     else if (d.tr === 'edit') openEdit(c);
+    else if (d.tr === 'close') { if (confirm(c.closed ? `「${c.title}」의 마감을 해제할까요?` : `「${c.title}」을(를) 마감할까요?\n더 이상 올리거나 알림을 보낼 수 없습니다. 마감은 해제할 수 있습니다.`)) change(() => post('close', { id: c.id, closed: !c.closed }), c.closed ? '마감을 해제했습니다.' : '마감했습니다.'); }
+    else if (d.drop) { const t = admin.collections.find(x => x.id === d.drop); if (confirm(`「${t.title}」 취합을 삭제할까요?\n파일 ${t.files}개는 저장 폴더에 남지만 화면에서는 사라집니다. 되돌릴 수 없습니다.`)) change(() => adminPost('delete', { id: d.drop }), '삭제했습니다.'); }
     else if (d.tr === 'join') { if (confirm(`「${c.title}」의 담당자가 될까요?\n참여와 내려받기는 기록됩니다.`)) change(() => post('organize', { id: c.id }), '담당자가 되었습니다.'); }
     else if (d.tr === 'course') ui.act(async () => {
       const name = el('trCourseName').value.trim();
