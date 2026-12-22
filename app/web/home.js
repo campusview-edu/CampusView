@@ -285,7 +285,7 @@
       go: () => (placed(a) && window.CampusDeviceMap ? window.CampusDeviceMap.locate(a) : el('assetNav')?.click()) }));
     if (on('cctv')) camList().forEach(c => out.push({ k: 'CCTV', t: `${c.number ?? ''}번 ${c.name || ''}`, d: [c.monitor, c.status].filter(Boolean).join(' · '), q: [c.number, c.name, c.monitor, c.note].join(' '), go: () => findCamera(c) }));
     if (on('timetable')) (window.CampusTimetable?.searchItems?.() || []).forEach(x => out.push(x));
-    [['기한 알림', 'remindersNav', 'reminders'], ['학교 지도', 'sceneNav'], ['학교 생활 안내', 'staffNav', 'staff'], ['시간표', 'timetableNav', 'timetable'], ['시수 점검', 'hoursNav', 'timetable'], ['프린터', 'printerNav', 'printers'], ['정보화기기·보관', 'assetNav', 'assets'],
+    [['기한 알림', 'remindersNav', 'reminders'], ['연수 이수증', 'trainingNav'], ['학교 지도', 'sceneNav'], ['학교 생활 안내', 'staffNav', 'staff'], ['시간표', 'timetableNav', 'timetable'], ['시수 점검', 'hoursNav', 'timetable'], ['프린터', 'printerNav', 'printers'], ['정보화기기·보관', 'assetNav', 'assets'],
       ['CCTV 설치 목록', 'cameraNav', 'cctv'], ['원본 학교 구조도', 'planNav'], ['자료 기준 및 확인사항', 'sourceNav']]
       .filter(([, id, f]) => el(id) && (!f || on(f))).forEach(([t, id]) => out.push({ k: '메뉴', t, d: '', q: t, go: () => el(id).click() }));
     if (isAdmin()) [['학교 설정', () => openSettings()], ['관리 화면', () => show('admin')]].forEach(([t, go]) => out.push({ k: '메뉴', t, d: '', q: t + ' 설정 관리', go }));
@@ -380,6 +380,7 @@
       { f: 'timetable', t: '학기말 시수 점검', d: '학급·과목별 시수와 수업일수 확인', go: () => el('hoursNav')?.click() },
       { f: 'timetable', t: '시간표 가져오기', d: 'NEIS 엑셀 올리기, 겹침 확인, 확정', go: () => window.CampusTimetable?.open('manage') },
       { f: 'staff', t: '학교 생활 안내 자료', d: '교직원·업무분장·가이드·학사 일정 편집', go: () => window.CampusStaff?.open('admin') },
+      { t: '연수 이수증 설정', d: '저장 폴더, 담당자 차단·해제, 감사 기록', go: () => window.CampusTraining?.open('admin') },
       { t: '학교 설정', d: '사용할 기능, 학교 이름·교표, 비밀번호, 백업', go: () => openSettings() },
     ].filter(x => !x.f || features[x.f] !== 'off');
     el('adQuick').innerHTML = quick.map((x, k) => `<button class="hm-tile" data-quick="${k}"><b>${h(x.t)}</b><span>${h(x.d)}</span></button>`).join('');

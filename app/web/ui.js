@@ -9,13 +9,13 @@
 
   // 주소(#이름) → [창, 메뉴 단추]
   const SCREENS = {
-    reminders: ['rmDialog', 'remindersNav'], timetable: ['ttDialog', 'timetableNav'], hours: ['hoursDialog', 'hoursNav'], maker: ['makerDialog', 'makerNav'],
+    reminders: ['rmDialog', 'remindersNav'], training: ['trDialog', 'trainingNav'], timetable: ['ttDialog', 'timetableNav'], hours: ['hoursDialog', 'hoursNav'], maker: ['makerDialog', 'makerNav'],
     staff: ['staffDialog', 'staffNav'], plan: ['plan', 'planNav'], printers: ['printerDialog', 'printerNav'], assets: ['assetDialog', 'assetNav'],
     sources: ['sources', 'sourceNav'], settings: ['settingsDialog', 'settingsNav'],
   };
   const GROUPS = [
     ['', ['homeNav']],
-    ['내 업무', ['remindersNav', 'timetableNav', 'hoursNav', 'makerNav']],
+    ['내 업무', ['remindersNav', 'trainingNav', 'timetableNav', 'hoursNav', 'makerNav']],
     ['학교', ['staffNav', 'sceneNav', 'planNav']],
     ['기기', ['printerNav', 'assetNav', 'cameraNav']],
     ['관리', ['adminNav', 'settingsNav', 'sourceNav']],
@@ -25,6 +25,7 @@
   const ICONS = {
     homeNav: '<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>',
     remindersNav: '<path d="M6 16V11a6 6 0 0112 0v5l2 2H4zM10 21h4"/>',
+    trainingNav: '<path d="M6 3h9l4 4v14H6zM9 13l2 2 4-4"/>',
     timetableNav: '<path d="M4 5h16v15H4zM4 10h16M9 10v10M15 10v10M8 3v4M16 3v4"/>',
     hoursNav: '<path d="M4 20V4M4 20h16M8 16v-5M12.500 16V7M17 16v-8"/>',
     makerNav: '<path d="M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM16.500 13v6M13.500 16h6"/>',
