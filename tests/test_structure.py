@@ -121,6 +121,10 @@ def cases():
         ('CCTV가 통로 id', state(three, [conn('PQ')], cameras=[camera('PQ')]), True),
         ('CCTV가 없는 건물 id', state(three, [], cameras=[camera('Z')]), False),
         ('CCTV가 실외', state(three, [], cameras=[camera('outside', f=0)]), True),
+        ('CCTV 위치 all(화면 필터용 예약어)', state(three, [], cameras=[camera('all')]), False),
+        ('실내 키 conn-유니코드 숫자', state(three, [conn('PQ')], interiors={'conn-\u0660:1': [ROOM]}), False),
+        ('실내 키 층이 유니코드 숫자', state(three, [conn('PQ')], interiors={'P:\u0661': [ROOM]}), False),
+        ('건물 id가 conn-유니코드 숫자', state([part('conn-\u0661')], []), False),
     ]
     return out
 
@@ -149,6 +153,20 @@ class ServerRules(unittest.TestCase):
         up = self.mod.upgrade_state(json.loads(json.dumps(V2_SEED)))
         self.assertTrue(self.mod.validate_state(up))
         self.assertEqual({b['id']: b.get('bf', 0) for b in up['structure']['buildings']}, {'D': 1, 'B': 1, 'C': 0, 'hall': 0, 'A': 0})
+
+
+    def test_ai_draft_replaces_a_structure_with_more_than_five_buildings(self):
+        ids = [f'b{i}' for i in range(8)]
+        links = [conn('L67', **{'from': 'b6', 'to': 'b7'}), conn('L05', **{'from': 'b0', 'to': 'b5'})]
+        current = state([part(i, x=1 + n * 2, fs=(1,)) for n, i in enumerate(ids)], links)
+        self.assertTrue(self.mod.validate_state(current))
+        raw = {'notes': '', 'buildings': [{'name': '신축동', 'firstFloor': 1, 'lastFloor': 2, 'x': 10, 'y': 10, 'w': 20, 'd': 10, 'rooms': []}]}
+        out = self.mod.plans.convert(raw, current, self.mod.validate_state)
+        built = out['structure']['buildings']
+        self.assertEqual([b['id'] for b in built[:8]], ids)
+        self.assertTrue(all(b.get('deleted') for b in built[:8]) and not built[8].get('deleted'))
+        self.assertTrue(all(c.get('deleted') for c in out['structure']['connections']))
+        self.assertIsNotNone(self.mod.validate_structure(out['structure']))
 
 
 class DefaultFromSeed(unittest.TestCase):
@@ -263,6 +281,135 @@ class WebMatchesServer(unittest.TestCase):
         self.assertEqual(o['all'], ['BD', 'BC', 'BH', 'HA'])
         self.assertEqual(o['names']['hall'], '강당동')
         self.assertEqual(o['names']['BH'], 'B–강당 연결통로')
+
+
+LEGACY_LAYOUT = {
+    'buildings': [{'id': 'D', 'x': 12, 'y': 10, 'w': 70, 'd': 8, 'fs': [1, 2, 3, 4]}, {'id': 'B', 'x': 8, 'y': 45, 'w': 84, 'd': 9, 'fs': [1, 2, 3, 4]},
+                  {'id': 'C', 'x': 58, 'y': 29, 'w': 27, 'd': 7, 'fs': [2, 3, 4]}, {'id': 'hall', 'x': 59, 'y': 66, 'w': 28, 'd': 14, 'fs': [1, 2, 3]}],
+    'connections': [{'id': 'BD', 'x': 44, 'y': 18, 'w': 8, 'd': 27, 'fs': [1, 2, 3, 4]}, {'id': 'BC', 'x': 58, 'y': 36, 'w': 4, 'd': 9, 'fs': [2, 3, 4]},
+                    {'id': 'BC', 'x': 81, 'y': 36, 'w': 4, 'd': 9, 'fs': [2, 3, 4]}, {'id': 'BH', 'x': 86, 'y': 54, 'w': 4, 'd': 10, 'fs': [2]},
+                    {'id': 'BH', 'x': 73, 'y': 61, 'w': 13, 'd': 3, 'fs': [2]}, {'id': 'BH', 'x': 73, 'y': 64, 'w': 4, 'd': 2, 'fs': [2]}],
+}
+PRESET_B = json.loads((REPO / 'schools/sample/presets/b/seed.json').read_text(encoding='utf-8'))['structure']
+
+# 5동 시절의 followCorridors(건물 id 하드코딩)를 그대로 옮긴 기준 구현. 같은 입력에서 지금 구현과 같은 결과여야 한다.
+NODE_FOLLOW = r"""
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+const line = re => { const m = src.match(re); if (!m) throw new Error('missing ' + re); return m[0]; };
+const code = [line(/^function inferConnEnds.*$/m), src.slice(src.indexOf('function followCorridors'), src.indexOf('function moveCorridorCameras')),
+  line(/^function connHasRoof.*$/m)].join('\n');
+const reference = `function refFollow(v,old,next){
+ const moved=[];
+ for(let i=0;i<v.connections.length;i++){
+  const c=v.connections[i],northId=c.id==='BD'?'D':c.id==='BC'?'C':null;
+  if(c.deleted||!northId||![northId,'B'].includes(old.id))continue;
+  const n=v.buildings.find(b=>b.id===northId),south=v.buildings.find(b=>b.id==='B');
+  const left=Math.max(n.x,south.x),right=Math.min(n.x+n.w,south.x+south.w),y=n.y+n.d,d=south.y-y;
+  const fs=[...c.fs];
+  if(right-left<1||d<1||!fs.length)throw Error('x');
+  const w=Math.min(c.w*next.w/old.w,right-left),center=next.x+(c.x+c.w/2-old.x)*next.w/old.w;
+  const updated={...c,x:Math.max(left,Math.min(right-w,center-w/2)),y,w:Math.max(1,w),d,fs};
+  updated.x=Math.max(left,Math.min(right-updated.w,updated.x));
+  v.connections[i]=updated;moved.push({old:c,next:updated});
+ }
+ return moved;
+}`;
+const run = new Function('input', 'NAMES', code + reference + `
+  const prep = st => { BLDGS = st.buildings.map(b => ({ ...b })); CONNS = st.connections.map(c => ({ ...c })); inferConnEnds(); return { buildings: BLDGS.map(b => ({ ...b })), connections: CONNS.map(c => ({ ...c })) }; };
+  const out = {};
+  const attempt = (fn, v, old, next) => { try { return { moved: fn(v, old, next), v }; } catch (e) { return { error: e.message }; } };
+  const copy = o => JSON.parse(JSON.stringify(o));
+  out.same = input.moves.map(m => {
+    const base = prep(input.legacy), old = base.buildings.find(b => b.id === m.id), next = { ...old, ...m.set };
+    const a = copy(base), b = copy(base);
+    a.buildings[a.buildings.indexOf(a.buildings.find(x => x.id === m.id))] = next; b.buildings[b.buildings.indexOf(b.buildings.find(x => x.id === m.id))] = next;
+    const ra = attempt(followCorridors, a, old, next), rb = attempt(refFollow, b, old, next);
+    return { generic: ra.error ? 'error' : ra.v.connections, ref: rb.error ? 'error' : rb.v.connections };
+  });
+  const base = prep(input.preset), old = base.buildings.find(b => b.id === 'main');
+  out.preset = input.presetMoves.map(set => {
+    const v = copy(base), next = { ...old, ...set };
+    v.buildings[v.buildings.findIndex(b => b.id === 'main')] = next;
+    const r = attempt(followCorridors, v, old, next);
+    return r.error ? { error: r.error } : { link: r.v.connections[0], n: r.moved.length };
+  });
+  const legacy = prep(input.legacy);
+  out.roof = legacy.connections.map(c => connHasRoof(c));
+  out.presetRoof = prep(input.preset).connections.map(c => connHasRoof(c));
+  return out;`);
+console.log(JSON.stringify(run(input, { main: '본관', annex: '별동', D: 'D동', B: 'B동', C: 'C동' })));
+"""
+
+
+class FollowCorridorsAndRoof(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which('node'):
+            raise unittest.SkipTest('Node.js가 없어 통로 따라 이동 시험을 건너뜁니다.')
+        moves = [{'id': i, 'set': s} for i, s in (('B', {'w': 60}), ('B', {'x': 20}), ('B', {'x': 30, 'w': 40}), ('D', {'w': 40}), ('D', {'x': 30}),
+                                                  ('C', {'x': 50, 'w': 20}), ('C', {'w': 10}), ('B', {'y': 25}), ('hall', {'x': 10}))]
+        preset_moves = [{'w': 40}, {'w': 56}, {'d': 6}, {'y': 28, 'd': 6}]
+        res = subprocess.run(['node', '-e', NODE_FOLLOW, str(WEB / 'app.js')], input=json.dumps({'legacy': LEGACY_LAYOUT, 'preset': PRESET_B, 'moves': moves, 'presetMoves': preset_moves}),
+                             capture_output=True, text=True, encoding='utf-8', timeout=60)
+        assert res.returncode == 0, res.stderr
+        cls.out = json.loads(res.stdout)
+
+    def test_same_result_as_the_old_five_building_code(self):
+        for i, m in enumerate(self.out['same']):
+            self.assertEqual(m['generic'], m['ref'], i)
+        self.assertTrue(any(m['generic'] != 'error' for m in self.out['same']))
+
+    def test_preset_b_link_follows_the_moved_building(self):
+        resized, no_gap, shorter, shifted = self.out['preset']
+        self.assertEqual(resized['n'], 1)
+        link = resized['link']
+        self.assertEqual((link['id'], link['x'], link['w']), ('link', 55, 15))    # 본관 오른쪽 끝(15+40)에서 별동 왼쪽(70)까지
+        self.assertGreaterEqual(link['y'], 30)
+        self.assertLessEqual(link['y'] + link['d'], 37)
+        self.assertIn('본관–별동', no_gap['error'])
+        self.assertEqual(shorter['n'], 1)
+        self.assertEqual(shifted['n'], 1)
+        self.assertGreaterEqual(shifted['link']['y'], 30)
+
+    def test_corridor_roof_comes_from_the_ends_not_an_id(self):
+        self.assertEqual(self.out['roof'], [True, False, False, False, False, False])    # BD만 두 건물의 모든 층(1~4)을 덮는다
+        self.assertEqual(self.out['presetRoof'], [False])
+
+
+class SeedErrors(unittest.TestCase):
+    def stage_with(self, seed_text):
+        tmp = Path(tempfile.mkdtemp(prefix='campusview-seed-err-'))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        stage(tmp)
+        (tmp / 'server/seed.json').write_text(seed_text, encoding='utf-8')
+        return tmp, load('campus_server_seed_err_' + str(abs(hash(seed_text))), tmp / 'server/server.py')
+
+    def test_unreadable_seed_gives_minimal_default(self):
+        tmp, mod = self.stage_with('{}')
+        seed_path = tmp / 'server/seed.json'
+        real = Path.read_text
+
+        def fail(self_, *a, **k):
+            if self_ == seed_path:
+                raise PermissionError('denied')
+            return real(self_, *a, **k)
+        Path.read_text = fail
+        try:
+            self.assertEqual(len(mod.default_structure()['buildings']), 1)
+            self.assertTrue(mod.validate_state(mod.load_seed()))
+        finally:
+            Path.read_text = real
+
+    def test_camera_pointing_at_missing_building_names_the_cause(self):
+        seed = json.loads(json.dumps(SAMPLE))
+        seed['cameras'] = [camera('nowhere')]
+        _, mod = self.stage_with(json.dumps(seed))
+        self.assertFalse(mod.validate_state(mod.load_seed()))
+        msg = mod.seed_problem(mod.load_seed())
+        self.assertIn('nowhere', msg)
+        self.assertIn('#1', msg)
 
 
 if __name__ == '__main__':

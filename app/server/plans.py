@@ -81,7 +81,6 @@ def convert(raw, current, validate):
     structure=json.loads(json.dumps(current['structure']))
     structure['site']={'x':0,'y':0,'w':100,'d':100}
     structure['facilities']=[]
-    structure['buildings']=structure['buildings'][:5]
     for b in structure['buildings']+structure['connections']:
         b.update(deleted=True,x=0,y=0,w=1,d=1,fs=[1])
     interiors={}

@@ -79,9 +79,11 @@ FLOORS = limits.FLOORS
 
 # 건물·통로 id는 학교가 정하는 설정 데이터다. 형식만 검사하고, 어떤 id가 있어야 하는지는 정하지 않는다.
 PART_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,79}')
+# 건물·통로 id로 쓸 수 없는 예약어('all'은 화면 필터용). CCTV 위치(b)로 건물·통로 외에 허용하는 값은 CAMERA_EXTRA_PLACES뿐이다(app.js partIdSet과 같다).
 RESERVED_IDS = frozenset(('outside', 'unknown', 'all'))
+CAMERA_EXTRA_PLACES = frozenset(('outside', 'unknown'))
 INTERIOR_KEY = re.compile(r'(' + PART_ID.pattern + r'):' + limits.floor_regex(outdoor=False))
-CONN_INTERIOR_KEY = re.compile(r'conn-(0|[1-9]\d{0,5}):' + limits.floor_regex(outdoor=False, roof=False, basement=False))
+CONN_INTERIOR_KEY = re.compile(r'conn-(0|[1-9][0-9]{0,5}):' + limits.floor_regex(outdoor=False, roof=False, basement=False))
 # 구조가 없거나 비어 있는 시드를 위한 최소 기본: 건물 1개, 통로 0개.
 MINIMAL_STRUCTURE = {'buildings': [{'id': 'main', 'name': '본관', 'x': 30, 'y': 40, 'w': 40, 'd': 10, 'fs': [1]}], 'connections': []}
 # v2 옛 자료 전용: 그때는 지하가 B·D동 한 층뿐이었다. 일반 구조 검증과는 무관하다.
@@ -89,7 +91,7 @@ LEGACY_V2_BASEMENT_IDS = ('B', 'D')
 
 
 def part_id_ok(v):
-    return isinstance(v, str) and bool(PART_ID.fullmatch(v)) and v not in RESERVED_IDS and not re.fullmatch(r'conn-\d+', v)
+    return isinstance(v, str) and bool(PART_ID.fullmatch(v)) and v not in RESERVED_IDS and not re.fullmatch(r'conn-[0-9]+', v)
 
 
 def interior_key_ok(key, building_ids, conn_count):
@@ -229,7 +231,7 @@ def validate_state(data):
     if checked is None:
         return False
     building_ids, basements, conn_ids = checked
-    part_ids = building_ids | conn_ids | RESERVED_IDS
+    part_ids = building_ids | conn_ids | CAMERA_EXTRA_PLACES
     if not isinstance(cameras, list) or len(cameras) > 2000:
         return False
     if sum(len(c.get('photo', '')) for c in cameras if isinstance(c, dict) and isinstance(c.get('photo', ''), str)) > 24 * 1024 * 1024:
@@ -298,6 +300,8 @@ def load_seed():
     path = ROOT / 'server/seed.json'
     try:
         seed = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+    except OSError:
+        seed = {}   # 읽을 수 없으면 시드가 없는 것과 같이 최소 기본으로 시작한다
     except ValueError:
         raise RuntimeError('Invalid bundled seed')
     seed = upgrade_state(seed) if isinstance(seed, dict) else {}
@@ -305,6 +309,18 @@ def load_seed():
     if not isinstance(structure, dict) or not structure.get('buildings'):
         seed = {**seed, 'structure': json.loads(json.dumps(MINIMAL_STRUCTURE))}
     return {'schema': SCHEMA, 'cameras': [], 'interiors': {}, **seed}
+
+
+def seed_problem(seed):
+    """시드가 거부된 이유 중 사람이 고칠 수 있는 것: CCTV가 구조에 없는 건물·통로 id를 가리키는 경우."""
+    checked = validate_structure(seed.get('structure'))
+    if checked is None:
+        return ' (구조가 올바르지 않습니다)'
+    known = checked[0] | checked[2] | CAMERA_EXTRA_PLACES
+    bad = [c for c in seed.get('cameras') if isinstance(c, dict) and not (isinstance(c.get('b'), str) and c['b'] in known)] if isinstance(seed.get('cameras'), list) else []
+    if bad:
+        return ': CCTV #%s(%s)가 구조에 없는 건물·통로 id %r를 가리킵니다' % (bad[0].get('number'), bad[0].get('name'), bad[0].get('b'))
+    return ''
 
 
 _default_cache = {}
@@ -323,7 +339,7 @@ def default_structure():
             structure = load_seed()['structure']
             if validate_structure(structure) is None:
                 raise RuntimeError('unusable structure')
-        except RuntimeError:
+        except (RuntimeError, OSError):
             structure = json.loads(json.dumps(MINIMAL_STRUCTURE))
         _default_cache.update(stamp=stamp, value=structure)
     return json.loads(json.dumps(_default_cache['value']))
@@ -367,7 +383,7 @@ class Store:
             maker.initialize(db)
             seed = load_seed()
             if not validate_state(seed):
-                raise RuntimeError('Invalid bundled seed')
+                raise RuntimeError('Invalid bundled seed' + seed_problem(seed))
             if not db.execute('SELECT 1 FROM state WHERE id=1').fetchone():
                 plans.import_seed_assets(db, ROOT)
             db.execute('INSERT OR IGNORE INTO state VALUES(1,1,?,?,?)', (now(), '초기 자료', json.dumps(seed, ensure_ascii=False)))

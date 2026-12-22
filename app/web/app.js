@@ -124,6 +124,8 @@ function setInteriors(v){INTERIORS=Object.fromEntries(Object.entries(v).map(([k,
 function connName(id){const segs=CONNS.filter(c=>c.id===id),named=segs.find(c=>c.name);if(named)return named.name;if(LEGACY_NAMES[id])return LEGACY_NAMES[id];const e=segs.find(c=>c.from!==undefined);return e?`${NAMES[e.from]??e.from}–${NAMES[e.to]??e.to} 연결통로`:id}
 function rebuildNames(){for(const k of Object.keys(NAMES))delete NAMES[k];for(const b of BLDGS)NAMES[b.id]=b.name||LEGACY_NAMES[b.id]||b.id;for(const id of new Set(CONNS.map(c=>c.id)))NAMES[id]=connName(id);NAMES.outside='실외';NAMES.unknown='미지정'}
 // from·to가 없는 통로(예전 저장본)는 닿아 있는 건물로 양 끝을 한 번 채웁니다. 정확히 두 건물에 닿을 때만 채우고, 저장하면 자료에 남습니다.
+// 통로가 이어 주는 두 건물의 모든 층을 덮는(맨 아래·맨 위가 양쪽 건물과 같거나 넘는) 통로는 건물처럼 옥상을 가진다. 양끝(from/to)이 없으면 옥상 없음.
+function connHasRoof(c){const ends=[c.from,c.to].map(id=>BLDGS.find(b=>b.id===id&&!b.deleted));return ends.every(Boolean)&&c.fs.length>0&&ends.every(e=>Math.min(...c.fs)<=Math.min(...e.fs)&&Math.max(...c.fs)>=Math.max(...e.fs))}
 function inferConnEnds(){const live=BLDGS.filter(b=>!b.deleted),touch=(c,b)=>c.x<=b.x+b.w+.01&&b.x<=c.x+c.w+.01&&c.y<=b.y+b.d+.01&&b.y<=c.y+c.d+.01;for(const id of new Set(CONNS.map(c=>c.id))){const segs=CONNS.filter(c=>c.id===id);if(segs.some(c=>c.from!==undefined))continue;const ends=live.filter(b=>segs.some(c=>!c.deleted&&touch(c,b)));if(ends.length===2)for(const c of segs){c.from=ends[0].id;c.to=ends[1].id}}}
 function syncBuildingNames(){rebuildNames();for(const id of ['building','cb']){const el=$(id),old=el.value;el.innerHTML=(id==='building'?'<option value="all">전체 캠퍼스</option>':'')+Object.entries(NAMES).filter(([v])=>(![...BLDGS,...CONNS].some(b=>b.id===v)||[...BLDGS,...CONNS].some(b=>b.id===v&&!b.deleted))).map(([v,t])=>`<option value="${v}">${esc(t)}</option>`).join('');el.value=(Object.hasOwn(NAMES,old)&&(![...BLDGS,...CONNS].some(b=>b.id===old)||[...BLDGS,...CONNS].some(b=>b.id===old&&!b.deleted)))||old==='all'?old:id==='building'?'all':'unknown';}}
 function structure(){return clone({buildings:BLDGS,connections:CONNS,site:SITE,facilities:FACILITIES})}
@@ -209,9 +211,9 @@ function draw(){let out='',bodies=[],badges=[];const isolated=!['all','0','unkno
  if($('labels').checked)shape+=txt(f.x+f.w/2,f.y+f.d/2,10,f.name,11,'#243B5A',600);out+=`<g data-facility="${esc(f.id)}"><title>${esc(FACILITY_TYPES[f.type].name+' · '+f.name)}</title>${shape}</g>`;
  }}
  const entries=[...BLDGS,...CONNS];const filteredB=selectedBuilding();
- for(const b of entries){if(b.deleted||interiorSession&&b!==interiorBuilding())continue;if(!belongsToBuilding(b.id,filteredB)&&(isolated||!['outside','unknown'].includes(filteredB)))continue;const isConn=!b.fill,activeFloors=floor==='all'?(mode===2?[b.fs[0]]:b.fs):floor==='unknown'||floor==='0'?[]:+floor<0?(!isConn&&bfOf(b)>=-floor?[+floor]:[]):floor===String(ROOF)?(!isConn||b.id==='BD'?[ROOF]:[]):b.fs.includes(+floor)?[+floor]:[];
+ for(const b of entries){if(b.deleted||interiorSession&&b!==interiorBuilding())continue;if(!belongsToBuilding(b.id,filteredB)&&(isolated||!['outside','unknown'].includes(filteredB)))continue;const isConn=!b.fill,activeFloors=floor==='all'?(mode===2?[b.fs[0]]:b.fs):floor==='unknown'||floor==='0'?[]:+floor<0?(!isConn&&bfOf(b)>=-floor?[+floor]:[]):floor===String(ROOF)?(!isConn||connHasRoof(b)?[ROOF]:[]):b.fs.includes(+floor)?[+floor]:[];
  const contextLayers=!['all','unknown'].includes(floor)&&!interiorSession;
- const fls=contextLayers?[...new Set([...b.fs,...(isConn?[]:basementList(b)),...(!isConn||b.id==='BD'?[ROOF]:[])])]:activeFloors;
+ const fls=contextLayers?[...new Set([...b.fs,...(isConn?[]:basementList(b)),...(!isConn||connHasRoof(b)?[ROOF]:[])])]:activeFloors;
  if(!fls.length){if(isolated)continue;out+=poly([[b.x,b.y,0],[b.x+b.w,b.y,0],[b.x+b.w,b.y+b.d,0],[b.x,b.y+b.d,0]],'#EAF0F7','#A8B8CE',.8);if($('labels').checked&&!isConn)out+=txt(b.x+b.w/2,b.y+b.d/2,1,NAMES[b.id]+' (윤곽)',10);continue}
  for(const f of fls){const ghost=!activeFloors.includes(f);const z=mode===2?0:levelZ(b,f),h=mode===2?0:f===ROOF?2:16;let s=box(b.x,b.y,b.w,b.d,z,h,isConn?'#C6E9FF':f<0?'#E2E8F0':b.fill);{for(const rf of (!isConn&&floor==='all'&&f===(mode===2?b.fs[0]:Math.max(...b.fs))?[f,ROOF]:[f])){for(const room of [...roomsFor(interiorPartId(b),rf)].sort((a,b)=>(a.type==='door')-(b.type==='door'))){const x=b.x+b.w*room.x/100,y=b.y+b.d*room.y/100,w=b.w*room.w/100,d=b.d*room.d/100,rz=rf===ROOF?(mode===2?0:Math.max(...b.fs)*21+2.2):room.type==='door'?z+.2:z+h+.2;let rs;
 if(room.type==='door'){
@@ -333,15 +335,22 @@ function transformCameras(records,old,b){return records.map(c=>{if(c.b!==old.id|
 function followCorridors(v,old,next){
  const moved=[];
  for(let i=0;i<v.connections.length;i++){
-  const c=v.connections[i],northId=c.id==='BD'?'D':c.id==='BC'?'C':null;
-  if(c.deleted||!northId||![northId,'B'].includes(old.id))continue;
-  const n=v.buildings.find(b=>b.id===northId),south=v.buildings.find(b=>b.id==='B');if(!n||!south)continue;
-  const left=Math.max(n.x,south.x),right=Math.min(n.x+n.w,south.x+south.w),y=n.y+n.d,d=south.y-y;
+  const c=v.connections[i];
+  if(c.deleted||c.from===undefined||![c.from,c.to].includes(old.id))continue;
+  const o=v.buildings.find(b=>b.id===(c.from===old.id?c.to:c.from));if(!o||o.deleted)continue;
+  // 옮기기 전 두 건물의 위치로 통로 방향을 정한다: 동서로 겹치고 남북으로 떨어져 있으면 남북 통로, 반대면 동서 통로. 대각선이면 따라가지 않는다.
+  const ox=Math.min(old.x+old.w,o.x+o.w)-Math.max(old.x,o.x),oy=Math.min(old.y+old.d,o.y+o.d)-Math.max(old.y,o.y);
+  const ns=ox>=1&&oy<=0,ew=oy>=1&&ox<=0;if(!ns&&!ew)continue;
+  const [A,AS,G,GS]=ns?['x','w','y','d']:['y','d','x','w'],pre=old[G]<o[G]?[old,o]:[o,old],firstId=pre[0].id;
+  // 두 건물 사이를 곧게 잇는 구간만 따라간다(꺾인 통로의 조각은 그대로 둔다).
+  if(c[G]>pre[0][G]+pre[0][GS]+.01||c[G]+c[GS]<pre[1][G]-.01)continue;
+  const n=v.buildings.find(b=>b.id===firstId),s=v.buildings.find(b=>b.id!==firstId&&(b.id===old.id||b.id===o.id));
+  const left=Math.max(n[A],s[A]),right=Math.min(n[A]+n[AS],s[A]+s[AS]),g0=n[G]+n[GS],gap=s[G]-g0;
   const fs=[...c.fs];
-  if(right-left<1||d<1||!fs.length)throw Error('B–C·B–D 복도가 연결될 공간이 부족합니다. 건물이 동서로 겹치는 구간과 남북 간격을 유지하세요.');
-  const w=Math.min(c.w*next.w/old.w,right-left),center=next.x+(c.x+c.w/2-old.x)*next.w/old.w;
-  const updated={...c,x:Math.max(left,Math.min(right-w,center-w/2)),y,w:Math.max(1,w),d,fs};
-  updated.x=Math.max(left,Math.min(right-updated.w,updated.x));
+  if(right-left<1||gap<1||!fs.length)throw Error(`${NAMES[n.id]}–${NAMES[s.id]} 통로가 연결될 공간이 부족합니다. 건물이 ${ns?'동서':'남북'}로 겹치는 구간과 ${ns?'남북':'동서'} 간격을 유지하세요.`);
+  const size=Math.min(c[AS]*next[AS]/old[AS],right-left),center=next[A]+(c[A]+c[AS]/2-old[A])*next[AS]/old[AS];
+  const updated={...c,[A]:Math.max(left,Math.min(right-size,center-size/2)),[G]:g0,[AS]:Math.max(1,size),[GS]:gap,fs};
+  updated[A]=Math.max(left,Math.min(right-updated[AS],updated[A]));
   v.connections[i]=updated;moved.push({old:c,next:updated});
  }
  return moved;
