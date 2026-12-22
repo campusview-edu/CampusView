@@ -246,7 +246,7 @@ def name_lines(name):
 
 
 def label_lines(label):
-    return max(1, -(-_units(label + ' 계속') // 22)) if _units(label) > 20 else 1
+    return max(1, -(-_units(label + ' 계속') // 22))
 
 
 def box_lines(box):
@@ -445,13 +445,13 @@ def get(handler, db, path):
         return handler.reply(200, _view(db))
     if path not in ('/api/roster/view', '/api/roster/export.xlsx'):
         return handler.fail(404, '요청한 기능이 없습니다.')
+    query = parse_qs(urlsplit(handler.path).query)
+    kind = query.get('kind', [''])[0]
     if tier == 'public':
-        if parse_qs(urlsplit(handler.path).query).get('kind') == ['contacts']:
+        if kind == 'contacts':
             staff.log_access(db, handler, '', '거부', '비상연락망')
             db.commit()
         return handler.fail(401, '교직원 로그인 후 볼 수 있습니다.')
-    query = parse_qs(urlsplit(handler.path).query)
-    kind = query.get('kind', [''])[0]
     if kind not in KINDS:
         return handler.fail(400, '명렬 종류를 고르세요.')
     try:

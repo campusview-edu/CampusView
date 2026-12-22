@@ -487,7 +487,9 @@
     }
   }
   function drawPreview() {
-    const r = rosterData, cfg = printSettings(), plan = printPlan(r, cfg), count = pickedPages(r).length;
+    const r = rosterData;
+    if (!r) return;
+    const cfg = printSettings(), plan = printPlan(r, cfg), count = pickedPages(r).length;
     el('roPreviewTitle').textContent = `인쇄 미리보기 (A4 ${paper(r).name})`;
     for (const i of preview.querySelectorAll('[data-pv]')) i.value = cfg[i.dataset.pv];
     el('roPrintInfo').innerHTML = `${r.pages.length}쪽 가운데 <b>${count}쪽</b> 인쇄 · 실제 배율 <b>${plan.scale}%</b>${plan.scale < cfg.scale ? ` <span class="st-error">${cfg.scale}%는 여백 안에 들어가지 않아 ${plan.scale}%로 줄였습니다.</span>` : ''}${count ? '' : ' <span class="st-error">인쇄할 쪽을 고르세요.</span>'}`;

@@ -446,6 +446,13 @@ class Contacts(RosterBase):
         for entry in (('T002', '열람', '명렬(비상연락망)'), ('T002', '내려받기', '명렬 엑셀(비상연락망)'), ('(비로그인)', '거부', '비상연락망')):
             self.assertIn(entry, log)
 
+    def test_duplicate_kind_query_still_logs_denied_contacts_access(self):
+        public = self.client()
+        denied = lambda: sum(1 for l in self.logs()['access'] if (l['who'], l['action'], l['detail']) == ('(비로그인)', '거부', '비상연락망'))
+        before = denied()
+        self.assertEqual(public.get('/api/roster/view?kind=contacts&kind=x')[0], 401)
+        self.assertEqual(denied(), before + 1)
+
     def test_locked_vault(self):
         box = self.httpd.store.staff_vault
         self.httpd.store.staff_vault = None
@@ -468,6 +475,13 @@ class LongContacts(RosterBase):
             at = re.search(rf'<row r="(\d+)" ht="(\d+)"[^>]*>(?:(?!</row>).)*?s="{style}"><is><t xml:space="preserve">{text}<', xml)
             self.assertIsNotNone(at, text)
             self.assertGreater(int(at.group(2)), 30)
+
+    def test_label_lines_accounts_for_continued_suffix(self):
+        label_lines = self.server_mod.roster.label_lines
+        self.assertEqual(label_lines('교무기획부'), 1)
+        self.assertEqual(label_lines('a' * 17), 1)
+        self.assertEqual(label_lines('가' * 9 + '1'), 2)
+        self.assertEqual(label_lines('가' * 10), 2)
 
 
 class ManyContacts(RosterBase):
