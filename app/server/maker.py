@@ -258,11 +258,15 @@ def read_rows(blob):
 
 
 def template(plan):
-    rows = [[('시간표 만들기 시수표: 한 줄에 수업 하나. 선택군이 같은 줄은 같은 시간에 함께 놓습니다(예: A).', 4)], [(c, 1) for c in COLUMNS]]
+    title = '시간표 만들기 시수표: 한 줄에 수업 하나. 선택군이 같은 줄은 같은 시간에 함께 놓습니다(예: A).'
+    widths = [22, 16, 12, 10, 8, 8]
+    rows = [[(title, 7)], [(c, 1) for c in COLUMNS]]
     example = plan['rows'] or [{'classes': ['1-1'], 'subject': '국어', 'teacher': '홍길동', 'hours': 4, 'run': 1, 'group': ''}]
     for r in example:
         rows.append([(v, 2) for v in ('·'.join(r['classes']), r['subject'], r['teacher'], str(r['hours']), str(r['run']), r['group'])])
-    return tt.write_xlsx([{'name': '시수표', 'rows': rows, 'widths': [22, 16, 12, 10, 8, 8], 'freeze': (2, 0)}])
+    return tt.write_xlsx([{'name': '시수표', 'rows': rows, 'widths': widths, 'heights': {0: tt._title_height(title, widths)},
+                           'merges': [f'A1:{tt._col(len(widths) - 1)}1'], 'freeze': (2, 0),
+                           'page': {'fit': True, 'portrait': True, 'titles': 2}}])
 
 
 # ------------------------------------------------------------------ compiling the problem

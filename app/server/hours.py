@@ -254,20 +254,24 @@ def report(db, s=None):
 
 def export_xlsx(r):
     title = f'시수 점검 · {r["settings"]["from"]} ~ {r["settings"]["to"]} · {r["today"]} 기준'
-    body = [[(title, 4)], [(h, 1) for h in ('학급', '과목', '주당', '한 수업', '남은 수업', '합계', '기준', '차이', '기준 정한 방법')]]
+
+    def sheet(name, rows, widths, freeze):      # A4 portrait, one page wide, the two heading rows on every page
+        return {'name': name, 'rows': rows, 'widths': widths, 'heights': {0: tt._title_height(title, widths)}, 'freeze': freeze,
+                'merges': [f'A1:{tt._col(len(widths) - 1)}1'], 'page': {'fit': True, 'portrait': True, 'titles': 2}}
+    body = [[(title, 7)], [(h, 1) for h in ('학급', '과목', '주당', '한 수업', '남은 수업', '합계', '기준', '차이', '기준 정한 방법')]]
     for x in r['rows']:
         low = 3 if x['diff'] < 0 else 2
         body.append([(x['cls'], 2), (x['subject'], 2)] + [(str(x[k]), 2) for k in ('weekly', 'done', 'left', 'total', 'target')]
                     + [(f'{x["diff"]:+d}' if x['diff'] else '0', low), ('주당 시수 × 기준 주수' if x['auto'] else '직접 정함', 2)])
     names = tt.DAY_NAMES[:r['weekdays']]
-    days = [[(title, 4)], [(h, 1) for h in ['학년', '수업일수', '수업하는 날', '수업 없는 날'] + [f'{n}요일' for n in names]]]
+    days = [[(title, 7)], [(h, 1) for h in ['학년', '수업일수', '수업하는 날', '수업 없는 날'] + [f'{n}요일' for n in names]]]
     for d in r['days']:
         days.append([(str(v), 2) for v in [f'{d["grade"]}학년', d['schoolDays'], d['lessonDays'], d['noLesson'], *d['byWeekday']]])
-    people = [[(title, 4)], [(h, 1) for h in ('교사', '한 수업', '남은 수업', '합계')]]
+    people = [[(title, 7)], [(h, 1) for h in ('교사', '한 수업', '남은 수업', '합계')]]
     people += [[(str(v), 2) for v in (p['name'], p['done'], p['left'], p['total'])] for p in r['teachers']]
-    return tt.write_xlsx([{'name': '학급별 시수', 'rows': body, 'widths': [8, 16, 8, 10, 10, 8, 8, 8, 22], 'freeze': (2, 2)},
-                          {'name': '수업일', 'rows': days, 'widths': [8, 10, 12, 13] + [8] * len(names)},
-                          {'name': '교사별 시수', 'rows': people, 'widths': [12, 10, 10, 8]}])
+    return tt.write_xlsx([sheet('학급별 시수', body, [8, 16, 8, 10, 10, 8, 8, 8, 22], (2, 2)),
+                          sheet('수업일', days, [8, 10, 12, 13] + [8] * len(names), (0, 0)),
+                          sheet('교사별 시수', people, [12, 10, 10, 8], (0, 0))])
 
 
 # ------------------------------------------------------------------ requests

@@ -211,17 +211,39 @@ class SampleTimetable(TimetableBase):
         z = zipfile.ZipFile(io.BytesIO(body))
         book = z.read('xl/workbook.xml').decode()
         for i, (name, titles) in enumerate((('전체판', 3), ('학급별', 2), ('교사별', 2), ('교실별', 2), ('표준 목록', 2))):
-            self.assertIn(f'localSheetId="{i}">\'{name}\'!$1:${titles}</definedName>', book)
+            self.assertIn(f'localSheetId="{i}">\'{name}\'!{"$A:$A," + chr(39) + name + chr(39) + "!" if name == "전체판" else ""}$1:${titles}</definedName>', book)
         rows = {s['name']: s['rows'] for s in sheets_of(body)}
-        for i, name in enumerate(rows, 1):
+        for i, name in list(enumerate(rows, 1))[1:]:
             xml = z.read(f'xl/worksheets/sheet{i}.xml').decode()
             self.assertIn('<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>', xml, name)   # without it Excel ignores fitToWidth
-            self.assertIn(f'<pageSetup paperSize="9" orientation="{"landscape" if name == "전체판" else "portrait"}" fitToWidth="1" fitToHeight="0"/>', xml)
+            self.assertIn(f'<pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/>', xml)
             breaks = [int(b) for b in re.findall(r'<brk id="(\d+)"', xml)]
             if name in ('학급별', '교사별', '교실별'):
                 self.assertTrue(breaks, name)
                 for b in breaks:
                     self.assertEqual(rows[name][b][1], '월', 'a new page starts at the heading of a timetable')
+
+    def test_whole_board_prints_whole_days_side_by_side(self):
+        body = self.client().get('/api/timetable/export.xlsx')[1]
+        xml = zipfile.ZipFile(io.BytesIO(body)).read('xl/worksheets/sheet1.xml').decode()
+        rows = sheets_of(body)[0]['rows']
+        self.assertNotIn('fitTo', xml)       # Excel ignores the scale and the column breaks when fitting to a page
+        scale = int(re.search(r'<pageSetup paperSize="9" scale="(\d+)" pageOrder="overThenDown" orientation="landscape"/>', xml).group(1))
+        self.assertGreaterEqual(scale, 75)
+        at = [int(c) for c in re.findall(r'<brk id="(\d+)" max="1048575"', xml)]
+        self.assertEqual([rows[1][c] for c in at], ['목'])
+        self.assertEqual([rows[2][c] for c in at], ['1'], 'a page starts at the first period of a day')
+        self.assertEqual(rows[0][0], '[CampusView 편집용]')
+        self.assertTrue(all('기준일' in rows[0][c] for c in [1] + at), 'every page says which version it is')
+
+    def test_day_pages(self):
+        for counts in ([7] * 5, [8] * 5, [8] * 6, [5] * 5, [4] * 5, [12] * 6):
+            groups, scale = tt._day_pages(counts, 12, 7, 5)
+            self.assertEqual(sum(groups), len(counts))
+            self.assertTrue(75 <= scale <= 100, (counts, groups, scale))
+            self.assertLessEqual((12 + 7 * counts[0] * groups[0]) * 5.55 * scale / 100, 786)
+        self.assertEqual(tt._day_pages([7] * 5, 12, 7, 5)[0], [3, 2])
+        self.assertEqual(tt._day_pages([4] * 5, 12, 7, 5)[0], [5])
 
     def test_rows_grow_with_their_text(self):
         self.assertEqual(tt._lines('1-1\n국어', 7), 2)

@@ -948,17 +948,22 @@ def form_values(db, info, s):
 def form_xlsx(db, info, s):
     v = form_values(db, info, s)
     signers = s['signers']
-    sheet_rows = [[(f'{v["학교"]} {s["title"]}'.strip(), 4)], [],
+    widths = [16, 11, 10, 22, 22, 10, 10]        # the form is A-F wide; G is only for a sixth signer
+    title = f'{v["학교"]} {s["title"]}'.strip()
+    rest = [('', 2)] * 4        # the other cells of a merged row, so that its frame prints all the way round
+    sheet_rows = [[(title, 7)], [],
                   [('결재', 1)] + [(x, 1) for x in signers], [('', 2)] + [('', 2) for _ in signers], [],
                   [('신청일', 1), (v['신청일'], 2), ('신청자', 1), (v['신청자'], 2), ('상태', 1), (v['상태'], 2)],
-                  [('사유', 1), (v['사유'], 2)], [('기간', 1), (v['기간'], 2)], [],
+                  [('사유', 1), (v['사유'], 2)] + rest, [('기간', 1), (v['기간'], 2)] + rest, [],
                   [('날짜', 1), ('교시', 1), ('학급', 1), ('바꾸기 전', 1), ('바꾼 뒤', 1), ('종류', 1)]]
     for r in info['rows']:
         sheet_rows.append([(r['dateText'], 2), (str(r['period']), 2), (r['cls'], 2), (r['before'], 2), (r['after'], 2), (r['kind'], 2)])
     if info['status'] == 'approved':
         sheet_rows += [[], [(f'CampusView 승인: {v["승인일"]} {v["승인자"]}', 0)]]
-    return tt.write_xlsx([{'name': '신청서', 'rows': sheet_rows, 'widths': [16, 8, 10, 22, 22, 10, 10],
-                           'heights': {3: 40}, 'merges': ['A1:G1', 'B7:G7', 'B8:G8']}])
+    return tt.write_xlsx([{'name': '신청서', 'rows': sheet_rows, 'widths': widths,
+                           'heights': {0: tt._title_height(title, widths[:6]), 3: 40, 6: tt._row_height([(v['사유'], 2)], [sum(widths[1:6])], 20)},
+                           'merges': ['A1:F1', 'B7:F7', 'B8:F8'],
+                           'page': {'fit': True, 'portrait': True, 'titles': (10, 10)}}])
 
 
 def _zip_check(blob):
