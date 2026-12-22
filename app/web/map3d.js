@@ -122,8 +122,9 @@ window.Map3D = (() => {
   const live = b => !b.deleted && b.fs && b.fs.length;
   const partId = b => interiorPartId(b);
   const shown = b => belongsToBuilding(b.id, selectedBuilding());
-  const floorY = f => f < 0 ? f * FH : (f - 1) * FH;   // 지하 -1~-3은 땅 아래, 옥상(ROOF)은 따로 계산
+  const floorY = f => f < 0 ? f * FH : (f - 1) * FH;   // 지하 -1~-5는 땅 아래, 옥상(ROOF)은 따로 계산
   // 고른 층까지만 그립니다. 지하 층을 고르면 그 층까지 땅 아래만 보입니다.
+  // 99는 '층 제한 없음(옥상 포함 전부)'이라는 뜻의 예약값입니다. 서버 상한(지상 20)보다 커서 층 번호와 겹치지 않습니다.
   function maxFloor() { return floor === 'all' || ['0', 'unknown', String(ROOF)].includes(floor) ? 99 : +floor; }
 
   function furnish(g, type, x0, z0, w, d, y) {
@@ -267,6 +268,33 @@ precision mediump float;void main(){}`;
   const norm = v => { const l = Math.hypot(...v); return v.map(x => x / l); }, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   function look(e, t) { const z = norm([0, 1, 2].map(i => e[i] - t[i])), x = norm(cross([0, 1, 0], z)), y = cross(z, x); return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, e), -dot(y, e), -dot(z, e), 1]); }
   const SUN = norm([-.42, .78, .55]);
+  // 건물 높이(m): 가장 높은 층의 천장·옥상 난간까지(20층 ≈ 76m). 그림자 범위·시점·확대 한계가 이 높이를 따릅니다.
+  const heightOf = list => Math.max(0, ...list.filter(live).map(b => (Math.max(...b.fs) + 1) * FH));
+  // 그림자 지도: 해 방향 직교 투영. 낮은 건물은 거리 150·깊이 320·반경 site*.62 그대로, 높은 건물은 높이만큼 넓힙니다.
+  const shadowFor = (site, H) => ({ dist: 150 + H, span: 320 + 2 * H, R: Math.hypot(site.w, site.d) * .62 + H * .65 });
+  // 처음 시점. 세로 화각 FOV·기울기 PITCH는 fit()·frame()과 같은 값입니다.
+  // top = 캔버스 위에 겹친 도구줄이 가리는 높이(캔버스 높이의 비율), below = 지하 깊이(m).
+  // 예전 시점(40m 이하는 예전 값 그대로)이 도구줄 아래 가시 영역에 들어오면 그대로 쓰고, 안 들어오면
+  // 건물 맨 위(H)와 맨 아래(-below)가 가시 영역 [-0.88, 0.88-2·top]에 들어오도록 물러서고 목표점을 올립니다.
+  const FOV = .35, PITCH = .55;
+  const viewFor = (site, H, asp, top = 0, below = 0, reach = 0) => {
+    const t = Math.tan(FOV), c = Math.cos(PITCH), s = Math.sin(PITCH), hi = Math.max(.2, .88 - 2 * Math.min(.45, Math.max(0, top))), lo = -.88;
+    const old = { dist: Math.max(Math.max(site.w, site.d) * 1.6 / Math.min(1, asp), H * 2.4), ty: Math.max(0, H - 40) * .4 };
+    // 중심선 위 점(hf=0)에 더해, 꼭대기는 뒤쪽 모서리(hf=+reach)·바닥은 앞쪽 모서리(hf=-reach)를 기준으로 삼습니다. 40m 이하는 쓰지 않아 예전 시점을 지킵니다.
+    const rc = H > 40 ? reach : 0, ndc = (v, y, hf = 0) => ((y - v.ty) * c + hf * s) / ((v.dist - (y - v.ty) * s + hf * c) * t);
+    if (ndc(old, H, rc) <= hi && ndc(old, -below, -rc) >= lo) return old;
+    // 거리를 조금씩 늘려 가며, 목표 높이 ty를 이분법으로 맞춰 위·아래 여유가 같아지게 합니다. 둘 다 0 이상이 되는 첫 거리를 씁니다.
+    const slack = v => [hi - ndc(v, H, rc), ndc(v, -below, -rc) - lo];
+    for (let dist = old.dist; ; dist *= 1.01) {
+      let a = 0, b = H;
+      for (let i = 0; i < 40; i++) { const m = (a + b) / 2, [st, sb] = slack({ dist, ty: m }); if (st < sb) a = m; else b = m; }
+      const v = { dist, ty: (a + b) / 2 }, [st, sb] = slack(v);
+      if ((st >= 0 && sb >= 0) || dist > 5000) return v;
+    }
+  };
+  // 투영 앞·뒤 평면: 가까이는 5, 멀리 물러날수록 깊이 정밀도를 위해 거리의 2%까지 키우고, 먼 쪽은 부지·건물 높이까지 덮습니다.
+  const clipFor = (dist, H) => ({ n: Math.max(5, dist * .02), f: Math.max(2000, dist + 2 * Math.hypot(SITE.w, SITE.d) + 2 * H) });
+  const maxDist = () => Math.min(1800, Math.max(600, viewFor(SITE, heightOf([...BLDGS, ...CONNS]), 1).dist * 3));
   // SVG를 256×256 그림으로 바꿔 무늬 배열의 한 층에 올립니다. 화면 보안 규칙(img-src 'self' data:) 안에서 동작하도록 data: 주소로 읽습니다.
   function loadTextures() {
     const canvas = document.createElement('canvas'); canvas.width = canvas.height = TEX; const ctx = canvas.getContext('2d');
@@ -305,11 +333,11 @@ precision mediump float;void main(){}`;
     const r = Math.min(2, devicePixelRatio || 1), w = Math.round(cv.clientWidth * r), h = Math.round(cv.clientHeight * r); if (!w || !h) return;
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; dirty = true; } if (!dirty) return; dirty = false;
     del(camMesh); del(coneMesh); const [cg, kg] = cameraGeo(visibleCameras()); camMesh = mesh(cg); coneMesh = mesh(kg);
-    const list = items(), ce = [SITE.x + SITE.w / 2, 0, SITE.y + SITE.d / 2], R = Math.hypot(SITE.w, SITE.d) * .62, lv = look(ce.map((v, i) => v + SUN[i] * 150), ce);
-    const L = mul(new Float32Array([1 / R, 0, 0, 0, 0, 1 / R, 0, 0, 0, 0, -2 / 320, 0, 0, 0, -1, 1]), lv);
+    const list = items(), ce = [SITE.x + SITE.w / 2, 0, SITE.y + SITE.d / 2], sh = shadowFor(SITE, heightOf([...BLDGS, ...CONNS])), R = sh.R, lv = look(ce.map((v, i) => v + SUN[i] * sh.dist), ce);
+    const L = mul(new Float32Array([1 / R, 0, 0, 0, 0, 1 / R, 0, 0, 0, 0, -2 / sh.span, 0, 0, 0, -1, 1]), lv);
     const pass = (pr, set) => { for (const [m] of set) { gl.bindVertexArray(m.vao); gl.drawArrays(gl.TRIANGLES, 0, m.n); } };
     gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFb); gl.viewport(0, 0, SM, SM); gl.clear(gl.DEPTH_BUFFER_BIT); gl.useProgram(depth.p); gl.uniformMatrix4fv(depth.u.L, false, L); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 3); pass(depth, [...list, [camMesh]]); gl.disable(gl.POLYGON_OFFSET_FILL);
-    const n = 5, f = 2000, t = 1 / Math.tan(.35), asp = w / h;
+    const { n, f } = clipFor(view.dist, heightOf([...BLDGS, ...CONNS])), t = 1 / Math.tan(FOV), asp = w / h;
     VP = mul(new Float32Array([t / asp, 0, 0, 0, 0, t, 0, 0, 0, 0, -(f + n) / (f - n), -1, 0, 0, -2 * f * n / (f - n), 0]), look(eye(), [view.tx, view.ty, view.tz]));
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.useProgram(main.p); gl.uniformMatrix4fv(main.u.V, false, VP); gl.uniformMatrix4fv(main.u.L, false, L); gl.uniform3fv(main.u.D, SUN); gl.uniform1i(main.u.T, 0); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, shadowTex); gl.uniform1i(main.u.X, 1); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, texArr); gl.activeTexture(gl.TEXTURE0); gl.uniform1f(main.u.A, 1); pass(main, [...list, [camMesh]]);
@@ -353,13 +381,21 @@ precision mediump float;void main(){}`;
     });
     cv.addEventListener('pointerup', () => { drag = null; }); cv.addEventListener('pointercancel', () => { drag = null; });
     cv.addEventListener('contextmenu', e => e.preventDefault());
-    cv.addEventListener('wheel', e => { e.preventDefault(); view.dist = Math.max(20, Math.min(600, view.dist * (e.deltaY > 0 ? 1.12 : 1 / 1.12))); dirty = true; }, { passive: false });
+    cv.addEventListener('wheel', e => { e.preventDefault(); view.dist = Math.max(20, Math.min(maxDist(), view.dist * (e.deltaY > 0 ? 1.12 : 1 / 1.12))); dirty = true; }, { passive: false });
     labels.addEventListener('click', e => { const dv = e.target.closest('[data-dev]'); if (dv && !draft && !layoutSession && !interiorSession && !siteSession) return window.CampusDeviceMap?.openSpot(dv.dataset.dev); const b = e.target.closest('[data-cam]'); if (b && typeof edit === 'function' && !draft && !layoutSession && !interiorSession && !siteSession) edit(b.dataset.cam); });
     document.getElementById('cut3d').addEventListener('change', e => { view.cut = e.target.checked; dirty = true; });
     document.getElementById('reset3d').addEventListener('click', () => { fit(); dirty = true; });
     new ResizeObserver(() => { dirty = true; }).observe(cv);
   }
-  function fit() { const asp = cv && cv.clientHeight ? cv.clientWidth / cv.clientHeight : 1.6; Object.assign(view, { yaw: -.5, pitch: .55, dist: Math.max(SITE.w, SITE.d) * 1.6 / Math.min(1, asp), tx: SITE.x + SITE.w / 2, ty: 0, tz: SITE.y + SITE.d / 2 }); }
+  // 도구줄(.bar3d)이 캔버스 위쪽을 가린 만큼(비율)과 지하 깊이를 시점 계산에 넘깁니다.
+  function fit() {
+    const list = [...BLDGS, ...CONNS], bar = cv && cv.parentElement && cv.parentElement.querySelector('.bar3d');
+    const asp = cv && cv.clientHeight ? cv.clientWidth / cv.clientHeight : 1.6, top = bar && cv.clientHeight ? (bar.offsetTop + bar.offsetHeight) / cv.clientHeight : 0;
+    const below = Math.max(0, ...list.filter(live).map(b => Number.isInteger(b.bf) ? b.bf : 0)) * FH, H = heightOf(list), cx = SITE.x + SITE.w / 2, cz = SITE.y + SITE.d / 2;
+    // 가장 높은 건물(들)의 모서리가 부지 중심(시점 목표)에서 가장 멀리 떨어진 거리
+    const reach = Math.max(0, ...list.filter(b => live(b) && (Math.max(...b.fs) + 1) * FH >= H).flatMap(b => [b.x, b.x + b.w].flatMap(x => [b.y, b.y + b.d].map(z => Math.hypot(x - cx, z - cz)))));
+    Object.assign(view, { yaw: -.5, pitch: PITCH, ...viewFor(SITE, H, asp, top, below, reach), tx: SITE.x + SITE.w / 2, tz: SITE.y + SITE.d / 2 });
+  }
 
   function open() {
     if (active) { sync(); return; } const root = ROOT(); if (ok === false) return;
@@ -373,5 +409,5 @@ precision mediump float;void main(){}`;
     if (s !== sig) { sig = s; build(); } dirty = true;
   }
   // furnitureGeo·textureLayers는 자동 시험(tests/test_map3d.py)이 가구 모양을 확인할 때 씁니다.
-  return { open, close, sync, get active() { return active; }, furnitureGeo: (kind, w, d) => furnitureGeo(kind, w, d).a, placeFurniture: (it, q) => { const g = new Geo(); putFurniture(g, it, q, 0); return g.a; }, textureLayers: LAYERS, stride: STRIDE };
+  return { open, close, sync, get active() { return active; }, furnitureGeo: (kind, w, d) => furnitureGeo(kind, w, d).a, placeFurniture: (it, q) => { const g = new Geo(); putFurniture(g, it, q, 0); return g.a; }, textureLayers: LAYERS, stride: STRIDE, heightOf, shadowFor, viewFor, clipFor, maxDist, floorY, floorGeo: (b, f, c) => floorGeo(b, f, c).a, wallGeo: (b, f, side, c) => wallGeo(b, f, side, c).a };
 })();

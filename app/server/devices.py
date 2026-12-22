@@ -12,7 +12,29 @@ import socket
 import struct
 import subprocess
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import quote
+
+def _load_limits():
+    """층 상한은 limits.py 한 곳에서만 정한다(server.py가 먼저 올려 둔 것을 재사용, 같은 파일일 때만)."""
+    import importlib.util
+    import sys
+    path = Path(__file__).resolve().with_name('limits.py')
+    mod = sys.modules.get('campus_limits')
+    if mod is not None:
+        try:
+            if Path(mod.__file__).resolve() == path:
+                return mod
+        except (AttributeError, TypeError, OSError):
+            pass
+    spec = importlib.util.spec_from_file_location('campus_limits', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    sys.modules['campus_limits'] = mod
+    return mod
+
+
+limits = _load_limits()
 
 # Ports are module-level so tests can point them at a simulator.
 RAW_PORT, IPP_PORT, LPD_PORT, SNMP_PORT = 9100, 631, 515, 161
@@ -58,7 +80,7 @@ def clean_place(data, out):
     f = data.get('f')
     if f in ('', None):
         out['f'] = None
-    elif isinstance(f, int) and not isinstance(f, bool) and (-3 <= f <= 10 or f == 99):   # 지하 -1~-3, 1~10층, 옥상 99, 실외 0
+    elif limits.floor_ok(f):   # 지하 -1~-5, 1~20층, 옥상 99, 실외 0 (limits.py)
         out['f'] = f
     else:
         raise ValueError('층 값이 올바르지 않습니다.')
@@ -160,7 +182,7 @@ def clean_asset(data):
     return out
 
 
-SEAT_ROOM = re.compile(r'[A-Za-z0-9_\-]{1,40}\|(?:-[1-3]|[0-9]|10|99)\|[^|\x00-\x1f]{1,100}')
+SEAT_ROOM = re.compile(r'[A-Za-z0-9_\-]{1,40}\|' + limits.floor_regex() + r'\|[^|\x00-\x1f]{1,100}')
 SEAT_LIMIT = 200
 
 

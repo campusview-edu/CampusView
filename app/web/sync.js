@@ -9,7 +9,7 @@ window.CampusAPI={
    if(!response.ok){const error=new Error(data.error||'서버 요청에 실패했습니다.');error.status=response.status;throw error}return data;
   }catch(error){if(error.name==='AbortError')throw new Error('서버 응답이 지연되었습니다. 편집본을 보존했습니다.');throw error}finally{clearTimeout(timer)}
  },
- session(){return this.request('/api/session')},
+ session(){return this.request('/api/session').then(s=>{if(typeof applyFloorLimits==='function')applyFloorLimits(s?.floorLimits);return s})},
  state(revision){return this.request('/api/state'+(revision===undefined?'':'?since='+revision))},
  auth(path,data,csrf){return this.request('/api/'+path,{method:'POST',headers:csrf?{'X-CSRF-Token':csrf}:{},body:JSON.stringify(data)})},
  save(state,revision,csrf){return this.request('/api/state',{method:'PUT',headers:{'If-Match':String(revision),'X-CSRF-Token':csrf},body:JSON.stringify({schema:'campusview-v3',...state})})}

@@ -1,5 +1,9 @@
 """화면 규약(docs/UI-GUIDE.md): ui.css writes spacing, type size and radius through its variables only."""
+import importlib.util
+import json
 import re
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -38,6 +42,74 @@ class UiRules(unittest.TestCase):
 
     def test_both_copies_of_the_manual_match(self):
         self.assertEqual((REPO / 'docs/manual.html').read_text(encoding='utf-8'), (REPO / 'app/launchers/MANUAL-KO.html').read_text(encoding='utf-8'))
+
+
+FLOOR_NODE = r"""
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const pick = (a, b) => src.slice(src.indexOf(a), src.indexOf(b));
+const code = pick('const DEFAULT_LIMITS', 'function floorFromText') + src.match(/^function floorFromText.*$/m)[0] + '\n' + src.match(/^function validInteriorKey.*$/m)[0];
+const run = new Function('ROOF', 'document', 'DEFAULT_STRUCTURE', 'floorName', 'floorText_', code + `
+  const out = { def: { ...LIMITS }, choices: FLOOR_CHOICES.length };
+  const t = () => ({ ok: [20, 21, -5, -6, 99, 0, 1.5].map(validFloor), text: ['20층', '21', '지하5층', 'b5', '지하6', '지하0', '99', '실외', '지하'].map(floorFromText),
+    keys: ['A:20', 'A:21', 'A:-5', 'A:-6', 'custom-x:20', 'conn-0:20', 'conn-0:21', 'conn-0:99', 'A:99', 'A:0', 'A:01', 'hall:-1'].map(validInteriorKey), range: floorRangeText(), choices: FLOOR_CHOICES.length });
+  out.d = t();
+  applyFloorLimits({ maxFloor: 30, maxBasement: 2, maxBuildings: 60, maxInteriorKeys: 7 });
+  out.n = t(); out.n.limits = { ...LIMITS };
+  applyFloorLimits({ maxFloor: 'x', maxBasement: -1, maxBuildings: 1e9 });   // 엉뚱한 값은 무시
+  out.bad = { ...LIMITS };
+  return out;`);
+console.log(JSON.stringify(run(99, { getElementById: () => null }, { buildings: [1, 2, 3, 4, 5] }, f => String(f))));
+"""
+
+
+class FloorLimits(unittest.TestCase):
+    """층 상한은 서버(limits.py) 한 곳에서 정하고, 화면은 floorLimits로 받아 쓴다. app/web에 10/3/55/250이 남지 않는다."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location('campus_limits_ui', REPO / 'app/server/limits.py')
+        cls.limits = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.limits)
+        cls.app = (WEB / 'app.js').read_text(encoding='utf-8')
+
+    def test_default_before_session_equals_server_default(self):
+        body = re.search(r'const DEFAULT_LIMITS=\{([^}]*)\}', self.app).group(1)
+        got = {k: int(v) for k, v in re.findall(r'(\w+):(\d+)', body)}
+        self.assertEqual(got, self.limits.public())
+
+    def test_session_floor_limits_reach_the_client(self):
+        self.assertIn('floorLimits', (WEB / 'sync.js').read_text(encoding='utf-8'))
+        self.assertIn('applyFloorLimits', (WEB / 'sync.js').read_text(encoding='utf-8'))
+
+    def test_no_hardcoded_floor_limits_left_in_web(self):
+        index = (WEB / 'index.html').read_text(encoding='utf-8')
+        for sel in ('layoutFirst', 'layoutLast', 'layoutBasement', 'recallFloor'):
+            block = re.search(rf'<select id="{sel}"[^>]*>(.*?)</select>', index, flags=re.S).group(1)
+            self.assertLessEqual(len(re.findall('<option', block)), 1, sel)   # 나머지는 app.js가 floorLimits로 채움
+        banned = [r'length<=10&&', r'f<=10&&', r'b\.bf<=3', r'length<=55', r'length>=55', r'<=250', r'\[1-3\]\)\(\?:층', r'-\[1-3\]\|', r'\[-3,-2,-1', r'\|10\)\$']
+        for pat in banned:
+            self.assertNotRegex(self.app, pat)
+        for name in ('devices-map.js', 'devices-printer.js'):
+            js = (WEB / name).read_text(encoding='utf-8')
+            self.assertNotRegex(js, r'\[0-[345]\]\$/')
+            self.assertNotIn('1층~10층', js)
+
+    @unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 층 상한 실행 시험을 건너뜁니다.')
+    def test_client_validators_follow_the_limits(self):
+        res = subprocess.run(['node', '-e', FLOOR_NODE, str(WEB / 'app.js')], capture_output=True, text=True, encoding='utf-8', timeout=60)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        o = json.loads(res.stdout)
+        self.assertEqual(o['def'], self.limits.public())
+        self.assertEqual(o['d']['ok'], [True, False, True, False, True, True, False])
+        self.assertEqual(o['d']['text'], [20, None, -5, -5, None, None, 99, 0, -1])
+        self.assertEqual(o['d']['keys'], [True, False, True, False, True, True, False, False, True, False, False, True])
+        self.assertEqual(o['d']['choices'], 20 + 5 + 2)
+        self.assertEqual(o['d']['range'], '지하1층~지하5층, 1층~20층')
+        self.assertEqual(o['n']['limits'], {'maxFloor': 30, 'maxBasement': 2, 'roof': 99, 'outdoor': 0, 'maxBuildings': 60, 'maxInteriorKeys': 7})
+        self.assertEqual(o['n']['ok'], [True, True, False, False, True, True, False])   # 30층·지하2층으로 바뀐 뒤
+        self.assertEqual(o['n']['choices'], 30 + 2 + 2)
+        self.assertEqual(o['bad'], o['n']['limits'])
 
 
 if __name__ == '__main__':

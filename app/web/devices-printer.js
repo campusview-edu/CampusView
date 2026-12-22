@@ -229,7 +229,7 @@
     serial: ['시리얼', '시리얼번호', '일련번호', 's/n'], mac: ['mac', 'mac주소', '맥주소'], note: ['메모', '비고']
   };
   const norm = s => String(s ?? '').replace(/[\s*]/g, '').toLowerCase();
-  const parseFloor = floorFromText;   // app.js: 지하1~3층, 1~10층, 옥상, 실외
+  const parseFloor = floorFromText;   // app.js: 지하·지상(서버 floorLimits까지), 옥상, 실외
   function parseBuilding(v) {
     const s = norm(v); if (!s) return undefined;
     const ids = buildings();
@@ -242,7 +242,7 @@
       .map(p => COLS.map(([k]) => k === 'b' ? bname(p.b) : k === 'f' ? floorText(p.f) : p[k] ?? ''))];
     const guide = [['프린터 목록 작성 안내'], [''],
       ['1. 「프린터」 시트에 한 줄에 한 대씩 적습니다. 이름과 IP 주소는 꼭 적어야 합니다.'],
-      ['2. 건물·층·상태는 칸을 누르면 나오는 목록에서 고릅니다. 층은 지하1층~지하3층, 1층~10층, 옥상, 실외로 적습니다.'],
+      ['2. 건물·층·상태는 칸을 누르면 나오는 목록에서 고릅니다. 층은 ' + floorRangeText() + ', 옥상, 실외로 적습니다.'],
       ['3. 드라이버 이름은 이미 연결된 PC의 [프린터 속성 → 고급 → 드라이버]에 나오는 이름을 그대로 적습니다.'],
       ['   비워 두면 Windows 기본 IPP 드라이버로 연결을 시도합니다(최근 기종은 대부분 가능).'],
       ['4. 드라이버 INF 경로(선택): 드라이버가 없는 PC에서 자동 설치할 때 쓸 공유 폴더 경로입니다. 예) \\\\서버\\drivers\\canon\\CNP60MA64.INF'],

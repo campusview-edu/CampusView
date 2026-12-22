@@ -16,6 +16,7 @@ import secrets
 import socket
 import sqlite3
 import ssl
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -26,6 +27,10 @@ from urllib.parse import urlsplit, parse_qs
 
 ROOT = Path(__file__).resolve().parent.parent
 import importlib.util
+_limits_spec = importlib.util.spec_from_file_location('campus_limits', ROOT / 'server/limits.py')
+limits = importlib.util.module_from_spec(_limits_spec)
+_limits_spec.loader.exec_module(limits)
+sys.modules['campus_limits'] = limits
 _plan_spec = importlib.util.spec_from_file_location('campus_plans', ROOT / 'server/plans.py')
 plans = importlib.util.module_from_spec(_plan_spec)
 _plan_spec.loader.exec_module(plans)
@@ -66,10 +71,13 @@ maker = _module('maker')
 maker.bind(timetable, staff)
 SCHEMA = 'campusview-v3'
 OLD_SCHEMA = 'geoje-jungang-v2'
-# 층 번호(1.2.8~): 지하 -1~-3, 지상 1~10, 옥상 99, 실외 0. 지하층 수는 건물마다 bf(0~3)로 정한다.
+# 층 번호(1.2.8~): 지하 -1~-5, 지상 1~20, 옥상 99, 실외 0 (상한은 limits.py 한 곳). 지하층 수는 건물마다 bf로 정한다.
 # 예전 v2 자료는 지하가 B·D동 한 층뿐이고 옥상이 5였다. upgrade_state가 v3로 바꾼다.
-ROOF = 99
-FLOORS = frozenset((-3, -2, -1, 0, *range(1, 11), ROOF))
+ROOF = limits.ROOF
+FLOORS = limits.FLOORS
+
+INTERIOR_KEY = re.compile(r'(?:A|B|C|D|hall|custom-[a-z0-9-]{1,60}):' + limits.floor_regex(outdoor=False)
+                          + r'|conn-[0-6]:' + limits.floor_regex(outdoor=False, roof=False, basement=False))
 
 
 def upgrade_state(data):
@@ -168,7 +176,7 @@ def validate_state(data):
         if 'installationType' in c and c['installationType'] not in ('installed', 'planned'):
             return False
         f = c.get('f')
-        if f is not None and (type(f) is not int or f not in FLOORS):
+        if f is not None and not limits.floor_ok(f):
             return False
         if not all(k in c and (c[k] is None or number(c[k]) and -100 <= c[k] <= 200) for k in ('x', 'y')):
             return False
@@ -196,7 +204,7 @@ def validate_state(data):
         return False
     for key, expected in [('buildings', BIDS), ('connections', CIDS)]:
         arr = structure.get(key)
-        if not isinstance(arr, list) or (not 5 <= len(arr) <= 55 if key == 'buildings' else len(arr) != len(expected)):
+        if not isinstance(arr, list) or (not 5 <= len(arr) <= limits.MAX_BUILDINGS if key == 'buildings' else len(arr) != len(expected)):
             return False
         if key == 'buildings' and (any(not isinstance(b,dict) or not isinstance(b.get('id'),str) for b in arr) or len({b['id'] for b in arr}) != len(arr)):
             return False
@@ -209,14 +217,14 @@ def validate_state(data):
                 return False
             if 'deleted' in b and type(b['deleted']) is not bool: return False
             fs = b.get('fs')
-            if not isinstance(fs, list) or not 1 <= len(fs) <= 10 or any(type(f) is not int or not 1 <= f <= 10 for f in fs) or fs != list(range(fs[0], fs[0] + len(fs))):
+            if not isinstance(fs, list) or not 1 <= len(fs) <= limits.MAX_FLOOR or any(type(f) is not int or not 1 <= f <= limits.MAX_FLOOR for f in fs) or fs != list(range(fs[0], fs[0] + len(fs))):
                 return False
-            if 'bf' in b and (key != 'buildings' or type(b['bf']) is not int or not 0 <= b['bf'] <= 3):
+            if 'bf' in b and (key != 'buildings' or type(b['bf']) is not int or not 0 <= b['bf'] <= limits.MAX_BASEMENT):
                 return False
-    if not isinstance(interiors, dict) or len(interiors) > 250:
+    if not isinstance(interiors, dict) or len(interiors) > limits.MAX_INTERIOR_KEYS:
         return False
     for key, rooms in interiors.items():
-        if not re.fullmatch(r'(?:A|B|C|D|hall|custom-[a-z0-9-]{1,60}):(?:-[1-3]|[1-9]|10|99)|conn-[0-6]:(?:[1-9]|10)', key) or not isinstance(rooms, list) or len(rooms) > 100:
+        if not INTERIOR_KEY.fullmatch(key) or not isinstance(rooms, list) or len(rooms) > 100:
             return False
         room_ids = set()
         for r in rooms:
@@ -552,7 +560,7 @@ class Handler(BaseHTTPRequestHandler):
                     session = self.session(db)
                     needs_setup = db.execute('SELECT COUNT(*) FROM admins').fetchone()[0] == 0
                     return self.reply(200, {'authenticated': bool(session), 'username': session['username'] if session else None, 'csrfToken': session['csrf'] if session else None, 'needsSetup': needs_setup, 'canSetup': needs_setup and self.local_setup(),
-                                            'viewLocked': bool(self.view_lock(db)), 'viewer': not session and self.viewer(db),
+                                            'viewLocked': bool(self.view_lock(db)), 'floorLimits': limits.public(), 'viewer': not session and self.viewer(db),
                                             'loginScreen': self.login_screen(db)})
                 if path == '/api/state':
                     row = db.execute('SELECT * FROM state WHERE id=1').fetchone()
