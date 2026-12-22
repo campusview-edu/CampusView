@@ -59,6 +59,47 @@
   #staffLoginDialog .st-pick button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:9px 12px}
   #staffLoginDialog .st-pick button.on{background:#e8f0ff;font-weight:600}
   #rpStaff .st-card{margin:10px 0 0}
+  .ro-page{margin:14px 0;border:1px solid var(--line);border-radius:10px;padding:12px;background:white}
+  .ro-title{font-weight:700;margin-bottom:8px}
+  .ro-blocks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px;align-items:start}
+  #staffDialog .ro-t,.ro-t{width:100%;min-width:0;border-collapse:collapse;table-layout:fixed}
+  #staffDialog .ro-t :is(th,td),.ro-t :is(th,td){border:1px solid #b7c3d0;padding:5px 4px;text-align:center;vertical-align:middle;font-weight:400;color:#111;overflow-wrap:anywhere;position:static;white-space:normal;min-width:0;max-width:none}
+  #staffDialog .ro-t :is(thead th,.ro-group td),.ro-t :is(thead th,.ro-group td){background:#dce6f2;font-weight:700}
+  #staffDialog .ro-t tbody tr:not(.ro-group) td:first-child,.ro-t tbody tr:not(.ro-group) td:first-child{padding-inline:1px}
+  #staffDialog .ro-groups{display:grid;gap:8px}
+  #staffDialog fieldset .ro-set textarea{min-height:88px;min-width:min(220px,100%)}
+  #staffDialog .ro-pins{list-style:none;margin:4px 0;padding:0;max-width:420px}
+  #staffDialog .ro-pins li{display:flex;gap:6px;align-items:center;padding:3px 0;border-bottom:1px solid var(--line)}
+  #staffDialog .ro-pins li span{flex:1}
+  body dialog#roPreview{width:min(1200px,96vw);max-width:none;max-height:94vh;padding:12px}
+  #roPreview .ro-tools{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:8px 0}
+  #roPreview .ro-tools label{display:flex;gap:4px;align-items:center;margin:0;width:auto}
+  #roPreview .ro-tools input[type=number]{width:72px;margin:0}
+  #roPreview .ro-paper{margin:12px 0}
+  #roPreview .ro-paper>label{display:flex;gap:6px;align-items:center;margin:0 0 4px}
+  #roPreview .ro-paper input{width:auto;margin:0}
+  #roPreview .ro-frame{overflow:hidden;border:1px solid #8a97a8;box-sizing:content-box}
+  #roPreview .ro-paper.off .ro-frame{opacity:.3}
+  .ro-measure{position:absolute;left:0;top:0;visibility:hidden;pointer-events:none}
+  /* 인쇄 용지 한 장. 미리보기와 인쇄가 같은 요소·같은 규칙을 씁니다. */
+  .ro-sheet{position:relative;width:296mm;height:209mm;overflow:hidden;background:white;color:#111;font:10pt/1.15 'Segoe UI','Malgun Gothic','Apple SD Gothic Neo',sans-serif;letter-spacing:0;text-align:left;transform-origin:0 0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .ro-sheet .ro-body{position:absolute;width:275mm;transform-origin:0 0}
+  .ro-sheet .ro-title{height:8mm;margin:0;font-size:13pt;line-height:8mm;white-space:nowrap;overflow:hidden}
+  .ro-sheet .ro-sub{font-size:9pt;font-weight:400;color:#566}
+  .ro-sheet .ro-blocks{grid-template-columns:1fr 1fr;gap:7mm}
+  .ro-sheet .ro-t :is(th,td){height:6.3mm;padding:0 1mm;font-size:10pt;line-height:1.15}
+  .ro-sheet .ro-c{max-height:6mm;overflow:hidden;white-space:nowrap}
+  .ro-sheet td[rowspan] .ro-c{max-height:none;white-space:normal}
+  .ro-sheet .ro-c.s{font-size:7pt}
+  .ro-sheet .ro-c.xs{font-size:6pt;white-space:normal}
+  #rosterPrint{display:none}
+  @media print{
+   html,body.ro-printing{margin:0!important;padding:0!important;min-height:0!important;height:auto!important;background:white!important}
+   body.ro-printing>*:not(#rosterPrint){display:none!important}
+   body.ro-printing>#rosterPrint{display:block}
+   #rosterPrint .ro-sheet{break-inside:avoid}
+   #rosterPrint .ro-sheet+.ro-sheet{break-before:page}
+  }
   </style>`);
 
   const nav = document.createElement('button');
@@ -118,11 +159,11 @@
   const activeStaff = () => data.staff.filter(s => s.active !== false);
 
   // ---------------------------------------------------------------- tabs
-  const TABS = [['onboarding', '첫 주 체크리스트'], ['staff', '교직원'], ['duties', '업무분장'], ['guides', '업무 가이드'],
+  const TABS = [['onboarding', '첫 주 체크리스트'], ['staff', '교직원'], ['roster', '명렬 출력'], ['duties', '업무분장'], ['guides', '업무 가이드'],
     ['accounts', '공용 계정'], ['school', '학교 정보·교실'], ['calendar', '학사일정'], ['admin', '관리']];
   function renderTabs() {
     el('staffDialog').querySelector('.st-tabs').innerHTML = TABS.filter(([k]) => k !== 'admin' || isAdmin()).map(([k, t]) =>
-      `<button role="tab" data-tab="${k}" class="${k === tab ? 'on' : ''}">${t}${k === 'accounts' ? '<span class="st-lock">로그인</span>' : ''}</button>`).join('');
+      `<button role="tab" data-tab="${k}" class="${k === tab ? 'on' : ''}">${t}${k === 'accounts' || k === 'roster' ? '<span class="st-lock">로그인</span>' : ''}</button>`).join('');
     el('stWho').textContent = isAdmin() ? `관리자(${authState.username})로 보고 있습니다. 항목마다 [수정]으로 고칠 수 있습니다.`
       : me.staff ? `${me.staff.name} 선생님으로 로그인했습니다. 비상연락망·공용 계정까지 볼 수 있습니다.`
         : '로그인하지 않아도 학교 정보·업무분장·업무 가이드를 볼 수 있습니다. 비상연락망과 공용 계정은 교직원 로그인 후에 보입니다.';
@@ -140,7 +181,7 @@
     if (!data) return;
     if (tab === 'admin' && !isAdmin()) tab = 'onboarding';
     renderTabs(); say('');
-    const body = { onboarding: renderOnboarding, staff: renderStaff, duties: renderDuties, guides: renderGuides, accounts: renderAccounts, school: renderSchool, calendar: renderCalendar, admin: renderAdmin }[tab];
+    const body = { onboarding: renderOnboarding, staff: renderStaff, roster: renderRoster, duties: renderDuties, guides: renderGuides, accounts: renderAccounts, school: renderSchool, calendar: renderCalendar, admin: renderAdmin }[tab];
     body().then?.(() => {}).catch?.(e => say(e.message, true));
   }
   const addBtn = (kind, text) => isAdmin() ? `<button data-new="${kind}">＋ ${text}</button>` : '';
@@ -223,6 +264,201 @@
       ${rooms.length ? `<div style="font-size:13px"><b>담당 교실</b> ${rooms.map(r => h(r.name)).join(', ')}</div>` : ''}
       <div class="tt-mini" data-tt="teacher:${h(s.id)}" data-tt-name="${h(s.name)}"></div></div>`;
   }
+
+  // ---------------------------------------------------------------- 명렬 출력 (부서별 · 이름순 · 연령순)
+  // 순서와 쪽 나눔은 서버(roster.py)가 정합니다. 화면·인쇄·엑셀이 같은 배치를 씁니다. 생년월일은 받지 않습니다.
+  const ROSTERS = [['dept', '부서별'], ['name', '이름순'], ['age', '연령순']];
+  let rosterKind = 'dept', rosterSeq = 0, rosterData = null, rosterForm = null, rosterNames = { departments: [], positions: [] };
+  async function rosterApi(path, body) {
+    const res = await fetch('/api/roster' + path, {
+      method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store',
+      headers: body === undefined ? {} : { 'Content-Type': 'application/json', 'X-CSRF-Token': authState.csrfToken || '' },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    if (!res.ok) throw Error((await res.json().catch(() => ({}))).error || '서버 요청에 실패했습니다.');
+    return path.startsWith('/export') ? res.blob() : res.json();
+  }
+  // 인쇄할 때 긴 글자는 작게 해 한 줄 높이를 지킵니다(쪽 나눔이 흔들리지 않게). room = 10pt로 한 줄에 들어가는 한글 수.
+  function cell(text, room, attrs = '') {
+    const units = [...String(text)].reduce((a, c) => a + (c.charCodeAt(0) > 0x2e80 ? 1 : .6), 0);
+    return `<td${attrs}><div class="ro-c ${units <= room ? '' : units <= room * 1.4 ? 's' : 'xs'}">${h(text)}</div></td>`;
+  }
+  function rosterBlock(items, dept) {
+    if (!items.length) return '<div></div>';
+    const cols = dept ? [['부서', 30], ['성명', 40], ['확인', 30]] : [['연번', 16], ['성명', 27], ['과목/직책', 35], ['비고', 22]];
+    const rows = items.map(i => {
+      if (i.type === 'dept') return i.rows.map((p, n) => `<tr>${n ? '' : cell(i.count === null ? i.label : `${i.label}(${i.count}명)`, 10, ` rowspan="${i.rows.length}"`)}${cell(p.name, 14)}<td></td></tr>`).join('');
+      if (i.type === 'group') return `<tr class="ro-group">${cell(`${i.label} (${i.count}명)${i.cont ? ' 계속' : ''}`, 36, ' colspan="4"')}</tr>`;
+      return `<tr>${cell(i.no, 5)}${cell(i.name, 9)}${cell(i.subject, 12)}<td></td></tr>`;
+    }).join('');
+    return `<div><table class="ro-t"><colgroup>${cols.map(c => `<col style="width:${c[1]}%">`).join('')}</colgroup><thead><tr>${cols.map(c => `<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  }
+  const rosterTitle = (r, n) => `<div class="ro-title">${h([r.school, r.title].filter(Boolean).join(' '))} <span class="ro-sub">${h(r.date)} 기준 · 총 ${r.total}명${r.pages.length > 1 ? ` · ${n + 1}/${r.pages.length}쪽` : ''}</span></div>`;
+  const rosterBody = (r, n) => `${rosterTitle(r, n)}<div class="ro-blocks">${r.pages[n].blocks.map(b => rosterBlock(b, r.kind === 'dept')).join('')}</div>`;
+  function rosterPages(r) {
+    return `<div class="ro-pages">${r.pages.map((p, n) => `<section class="ro-page">${rosterBody(r, n)}</section>`).join('') || '<p class="st-muted">재직 중인 교직원이 없습니다.</p>'}</div>`;
+  }
+  async function renderRoster() {
+    const seq = ++rosterSeq;
+    rosterData = null;
+    if (!signedIn()) {
+      el('stBody').innerHTML = '<div class="st-card"><b>교직원 로그인 후 볼 수 있습니다.</b><p>명렬은 연령순 배열이 있어 로그인한 교직원과 관리자만 보고 내려받습니다.</p><button class="primary" id="stLoginHere">교직원 로그인</button></div>';
+      return;
+    }
+    el('stBody').innerHTML = `<div class="st-bar">${ROSTERS.map(([k, t]) => `<button class="st-chip ${k === rosterKind ? 'on' : ''}" data-ro-kind="${k}">${t}</button>`).join('')}</div>
+      <div id="roSettings"></div><div id="roOut"><p class="st-muted">불러오는 중입니다.</p></div>`;
+    const kind = rosterKind;
+    const [r, view] = await Promise.all([rosterApi('/view?kind=' + kind).catch(e => e), isAdmin() ? rosterApi('/settings').catch(() => null) : null]);
+    if (seq !== rosterSeq || tab !== 'roster') return;
+    if (view) drawRosterSettings(view);
+    if (r instanceof Error) { el('roOut').innerHTML = `<div class="st-card st-error">${h(r.message)}</div>`; return; }
+    rosterData = r;
+    el('roOut').innerHTML = `<div class="st-bar"><button class="primary" data-ro-print ${r.pages.length ? '' : 'disabled'}>인쇄 미리보기 (A4 가로)</button><button data-ro-xlsx>엑셀 내려받기</button>
+      <span class="st-muted">${ROSTERS.find(x => x[0] === kind)[1]} · ${r.total}명 · ${r.pages.length}쪽</span></div>
+      ${r.noBirthDate ? `<div class="st-card">생년월일이 없는 교직원 <b>${r.noBirthDate}명</b>은 각 구분의 맨 아래에 놓았습니다. 이 안내는 관리자에게만 보입니다.</div>` : ''}
+      ${rosterPages(r)}`;
+  }
+  function drawRosterSettings(view, open = !!el('roSettings')?.querySelector('details[open]')) {
+    rosterForm = view.settings; rosterNames = view;
+    const lines = a => h(a.join('\n'));
+    el('roSettings').innerHTML = `<details class="st-card" ${open ? 'open' : ''}><summary><b>명렬 설정</b> <span class="st-muted">관리자 · 부서 순서, 맨 위 직위, 직군</span></summary>
+      <p class="st-muted">한 줄에 하나씩 적습니다. 사용 중인 부서: ${h(view.departments.join(', ')) || '없음'} / 직위: ${h(view.positions.join(', ')) || '없음'}</p>
+      <fieldset><legend>순서</legend><div class="ro-set">
+       <label>부서 순서 (부서별)<textarea id="roDept" rows="6">${lines(rosterForm.deptOrder)}</textarea></label>
+      </div>
+       <div><b>맨 위에 둘 직위 (이름순·연령순)</b>
+        <ol class="ro-pins">${rosterForm.pinned.map((p, i) => `<li data-ro-pin="${h(p)}"><span>${i + 1}. ${h(p)}</span>
+          <button type="button" data-ro-up="${i}" aria-label="${h(p)} 위로" ${i ? '' : 'disabled'}>▲</button>
+          <button type="button" data-ro-down="${i}" aria-label="${h(p)} 아래로" ${i < rosterForm.pinned.length - 1 ? '' : 'disabled'}>▼</button>
+          <button type="button" data-ro-pdel="${i}" aria-label="${h(p)} 빼기">빼기</button></li>`).join('') || '<li class="st-muted">맨 위에 두는 직위가 없습니다.</li>'}</ol>
+        <div class="st-bar"><input id="roPinNew" list="roPositions" maxlength="40" placeholder="직위를 고르거나 적기" autocomplete="off"><button type="button" data-ro-padd>＋ 직위 넣기</button></div>
+        <datalist id="roPositions">${view.positions.filter(p => !rosterForm.pinned.includes(p)).map(p => `<option value="${h(p)}">`).join('')}</datalist></div>
+       <p class="st-muted">목록에 없는 부서는 뒤에 가나다순으로 놓습니다. 직위는 교직원 정보의 「직위」와 글자가 똑같아야 합니다. 부서별 명렬은 이 목록과 관계없이 교장, 교감이 항상 맨 위입니다. 부서 안에서는 교직원의 「명렬순서」 번호, 「부장」, 가나다순입니다.</p></fieldset>
+      <fieldset><legend>직군 (이름순·연령순)</legend><div class="ro-groups">${rosterForm.groups.map((g, i) => `<div class="st-card ro-set" data-ro-group="${i}">
+        <label>직군 이름<input data-g="name" maxlength="20" value="${h(g.name)}"></label><label>속하는 부서<textarea data-g="depts" rows="3">${lines(g.depts)}</textarea></label><label>속하는 직위<textarea data-g="positions" rows="3">${lines(g.positions)}</textarea></label>
+        <label><span>나머지 모두</span><input type="radio" name="roFallback" ${g.name === rosterForm.fallback ? 'checked' : ''} style="width:auto"></label>
+        <button type="button" data-ro-gdel="${i}">직군 삭제</button></div>`).join('')}</div>
+       <p class="st-muted">직위 지정이 부서 지정보다 먼저입니다. 어디에도 해당하지 않으면 「나머지 모두」로 고른 직군에 들어갑니다.</p>
+       <div class="st-bar"><button type="button" data-ro-gadd>＋ 직군 추가</button><span style="flex:1"></span><button type="button" class="primary" data-ro-save>설정 저장</button></div></fieldset></details>`;
+  }
+  function readRosterForm() {
+    const split = v => v.split('\n').map(x => x.trim()).filter(Boolean);
+    const rows = [...el('roSettings').querySelectorAll('[data-ro-group]')];
+    const groups = rows.map(row => ({ name: row.querySelector('[data-g=name]').value.trim(), depts: split(row.querySelector('[data-g=depts]').value), positions: split(row.querySelector('[data-g=positions]').value) }));
+    const at = rows.findIndex(row => row.querySelector('[name=roFallback]').checked);
+    return { deptOrder: split(el('roDept').value), pinned: [...el('roSettings').querySelectorAll('[data-ro-pin]')].map(li => li.dataset.roPin), groups, fallback: groups[at]?.name || '' };
+  }
+  function rosterClick(t) {
+    if (t.dataset.roKind) { rosterKind = t.dataset.roKind; return render(); }
+    if (t.dataset.roPrint !== undefined) return openPreview();
+    if (t.dataset.roXlsx !== undefined) return act(async () => {
+      const url = URL.createObjectURL(await rosterApi('/export.xlsx?kind=' + rosterKind));
+      const a = document.createElement('a'); a.href = url; a.download = `교직원명렬_${ROSTERS.find(x => x[0] === rosterKind)[1]}.xlsx`;
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    if (t.dataset.roSave !== undefined) {
+      if (el('roPinNew').value.trim()) return say('적어 둔 직위를 「직위 넣기」로 목록에 넣거나 칸을 비운 뒤 저장하세요.', true);
+      return act(async () => { await rosterApi('/settings', { settings: readRosterForm() }); await renderRoster(); say('명렬 설정을 저장했습니다.'); });
+    }
+    const form = readRosterForm(), d = t.dataset, pins = form.pinned;
+    let typed = el('roPinNew').value.trim();
+    const swap = (i, j) => { [pins[i], pins[j]] = [pins[j], pins[i]]; };
+    if (d.roPadd !== undefined) {
+      if (!typed) return say('넣을 직위를 고르거나 적어 주세요.', true);
+      if (pins.includes(typed)) return say(`「${typed}」은(는) 이미 목록에 있습니다.`, true);
+      if (pins.length >= 20) return say('맨 위 직위는 20개까지 둘 수 있습니다.', true);
+      pins.push(typed); typed = '';
+    } else if (d.roUp !== undefined) swap(+d.roUp, +d.roUp - 1);
+    else if (d.roDown !== undefined) swap(+d.roDown, +d.roDown + 1);
+    else if (d.roPdel !== undefined) pins.splice(+d.roPdel, 1);
+    else if (d.roGadd !== undefined) form.groups.push({ name: '', depts: [], positions: [] });
+    else if (d.roGdel !== undefined) form.groups.splice(+d.roGdel, 1);
+    say('');
+    drawRosterSettings({ ...rosterNames, settings: form }, true);
+    el('roPinNew').value = typed;
+  }
+  // ---- 인쇄 미리보기. 미리보기와 인쇄는 같은 용지 요소(.ro-sheet)를 만들어 쓰므로 모양이 같습니다.
+  // 여백·배율은 이 브라우저에만 기억합니다. 엑셀 내려받기에는 적용되지 않습니다.
+  const PRINT_KEY = 'campusview.rosterPrint', PRINT_DEFAULT = { top: 10, bottom: 10, left: 10, right: 10, scale: 100 };
+  const PRINT_RANGE = { top: [5, 40], bottom: [5, 40], left: [5, 40], right: [5, 40], scale: [50, 130] };
+  let skipped = new Set();                      // 인쇄에서 뺀 쪽
+  function printValue(k, v) {
+    const n = Math.round(Number(v)), [lo, hi] = PRINT_RANGE[k];
+    return String(v ?? '').trim() === '' || !Number.isFinite(n) ? PRINT_DEFAULT[k] : Math.max(lo, Math.min(hi, n));
+  }
+  function printSettings(saved) {
+    if (!saved) { try { saved = JSON.parse(localStorage.getItem(PRINT_KEY)); } catch { } }
+    return Object.fromEntries(Object.keys(PRINT_DEFAULT).map(k => [k, printValue(k, saved?.[k])]));
+  }
+  function savePrintSettings(cfg) { try { localStorage.setItem(PRINT_KEY, JSON.stringify(cfg)); } catch { } }
+  // 넣을 수 있는 가장 큰 배율을 재어, 고른 배율이 용지를 넘으면 줄입니다(두 번째 용지로 넘어가지 않게).
+  function printPlan(r, cfg) {
+    document.body.insertAdjacentHTML('beforeend', `<div class="ro-measure">${r.pages.map((p, n) => `<div class="ro-sheet"><div class="ro-body">${rosterBody(r, n)}</div></div>`).join('')}</div>`);
+    const host = document.body.lastElementChild, mm = 25.4 / 96;
+    const tall = Math.max(1, ...[...host.querySelectorAll('.ro-body')].map(x => x.offsetHeight * mm));
+    host.remove();
+    const width = 297 - cfg.left - cfg.right, fit = Math.floor(Math.min(width / 275, (210 - cfg.top - cfg.bottom) / tall) * 100);
+    const scale = Math.min(cfg.scale, fit);
+    return { scale, fit, left: cfg.left + (width - 275 * scale / 100) / 2, top: cfg.top };
+  }
+  const sheetHtml = (r, n, plan) => `<div class="ro-sheet"><div class="ro-body" style="left:${plan.left.toFixed(2)}mm;top:${plan.top}mm;transform:scale(${plan.scale / 100})">${rosterBody(r, n)}</div></div>`;
+  const pickedPages = r => r.pages.map((p, n) => n).filter(n => !skipped.has(n));
+
+  document.body.insertAdjacentHTML('beforeend', `<dialog id="roPreview" aria-label="인쇄 미리보기">
+    <div class="modal-title"><h2>인쇄 미리보기 (A4 가로)</h2><button type="button" class="close" aria-label="닫기">✕</button></div>
+    <div class="ro-tools">${[['top', '위'], ['bottom', '아래'], ['left', '왼쪽'], ['right', '오른쪽']].map(([k, t]) => `<label>${t} 여백<input type="number" data-pv="${k}" min="5" max="40" step="1">mm</label>`).join('')}
+      <label>배율<input type="number" data-pv="scale" min="50" max="130" step="1">%</label>
+      <button type="button" id="roDefaults">기본값으로</button><button type="button" class="primary" id="roPrintGo">인쇄</button></div>
+    <p class="st-muted" id="roPrintInfo" role="status"></p>
+    <p class="st-muted">브라우저 인쇄 창에서는 용지 A4, 여백 「기본」, 배율 100%를 그대로 두어야 아래 모양대로 나옵니다. 프린터에 따라 가장자리 몇 mm는 찍히지 않을 수 있습니다. 여기서 정한 쪽·여백·배율은 엑셀 내려받기에는 적용되지 않습니다.</p>
+    <div id="roSheets"></div></dialog>`);
+  const preview = el('roPreview');
+  function zoomSheets() {
+    const wide = el('roSheets').clientWidth - 2, k = Math.min(1, wide / (297 * 96 / 25.4));
+    for (const f of preview.querySelectorAll('.ro-frame')) {
+      f.style.width = `${297 * k}mm`; f.style.height = `${210 * k}mm`;
+      f.firstElementChild.style.transform = `scale(${k})`;
+    }
+  }
+  function drawPreview() {
+    const r = rosterData, cfg = printSettings(), plan = printPlan(r, cfg), count = pickedPages(r).length;
+    for (const i of preview.querySelectorAll('[data-pv]')) i.value = cfg[i.dataset.pv];
+    el('roPrintInfo').innerHTML = `${r.pages.length}쪽 가운데 <b>${count}쪽</b> 인쇄 · 실제 배율 <b>${plan.scale}%</b>${plan.scale < cfg.scale ? ` <span class="st-error">${cfg.scale}%는 여백 안에 들어가지 않아 ${plan.scale}%로 줄였습니다.</span>` : ''}${count ? '' : ' <span class="st-error">인쇄할 쪽을 고르세요.</span>'}`;
+    el('roPrintGo').disabled = !count;
+    el('roSheets').innerHTML = r.pages.map((p, n) => `<div class="ro-paper ${skipped.has(n) ? 'off' : ''}"><label><input type="checkbox" data-page="${n}" ${skipped.has(n) ? '' : 'checked'}>${n + 1}쪽 인쇄</label><div class="ro-frame">${sheetHtml(r, n, plan)}</div></div>`).join('');
+    zoomSheets();
+  }
+  function openPreview() {
+    if (!rosterData?.pages.length) return;
+    skipped = new Set();
+    preview.showModal();
+    drawPreview();
+  }
+  preview.querySelector('.close').onclick = () => preview.close();
+  preview.addEventListener('close', () => { el('roSheets').innerHTML = ''; });
+  preview.addEventListener('change', e => {
+    const t = e.target;
+    if (t.dataset.pv) savePrintSettings(printSettings({ ...printSettings(), [t.dataset.pv]: t.value }));
+    else if (t.dataset.page !== undefined) skipped[t.checked ? 'delete' : 'add'](+t.dataset.page);
+    drawPreview();
+  });
+  el('roDefaults').onclick = () => { try { localStorage.removeItem(PRINT_KEY); } catch { } skipped = new Set(); drawPreview(); };
+  el('roPrintGo').onclick = () => window.print();
+  window.addEventListener('resize', () => { if (preview.open) zoomSheets(); });
+  el('staffDialog').addEventListener('close', () => preview.close());
+
+  // 브라우저 메뉴의 인쇄(Ctrl+P)도 저장한 여백·배율을 씁니다. 미리보기를 닫은 상태면 모든 쪽입니다.
+  function endPrint() { el('rosterPrint')?.remove(); el('roPageSize')?.remove(); document.body.classList.remove('ro-printing'); }
+  window.addEventListener('beforeprint', () => {
+    endPrint();
+    const r = rosterData;
+    if (!r?.pages.length || !el('staffDialog').open || tab !== 'roster') return;
+    const plan = printPlan(r, printSettings()), pages = preview.open ? pickedPages(r) : r.pages.map((p, n) => n);
+    document.head.insertAdjacentHTML('beforeend', '<style id="roPageSize">@page{size:A4 landscape;margin:0}</style>');
+    document.body.insertAdjacentHTML('beforeend', `<div id="rosterPrint">${pages.map(n => sheetHtml(r, n, plan)).join('') || '<p>인쇄할 쪽을 고르지 않았습니다.</p>'}</div>`);
+    document.body.classList.add('ro-printing');
+  });
+  window.addEventListener('afterprint', endPrint);
 
   // ---------------------------------------------------------------- duties
   async function renderDuties() {
@@ -308,7 +544,7 @@
       ${reg.registrations.sort((a, b) => ko(a.name, b.name)).map(r => `<tr><td>${h(r.name)}${r.active ? '' : ' <span class="st-lock">퇴직·전출</span>'}</td><td>${h(r.dept)}</td><td>${r.registeredAt ? h(r.registeredAt.slice(0, 16).replace('T', ' ')) + (r.signedIn ? ' · 로그인 중' : '') : '<span class="st-muted">미등록</span>'}</td><td>${r.registeredAt ? `<button data-reset="${h(r.id)}">초기화</button>` : ''}</td></tr>`).join('')}
       </tbody></table></div></fieldset>
      <fieldset><legend>교직원 명렬 엑셀</legend>
-      <p class="st-muted">[내려받기]는 가나다순·연령순·연수등록부 시트를 만듭니다(개인정보 포함, 내려받은 기록이 남습니다). 올릴 때는 첫 줄에 「교직원코드, 이름, 부서, 직위, 담당과목, 담임, 내선, 신발장, 근무장소, 휴대전화, 생년월일, 비상연락메모」 중 필요한 열을 두세요. 교직원코드가 같거나, 코드가 없을 때 이름·부서가 같은 사람은 수정, 나머지는 새로 등록합니다.</p>
+      <p class="st-muted">[내려받기]는 가나다순·연령순·연수등록부 시트를 만듭니다(개인정보 포함, 내려받은 기록이 남습니다). 올릴 때는 첫 줄에 「교직원코드, 이름, 부서, 직위, 담당과목, 담임, 내선, 신발장, 근무장소, 휴대전화, 생년월일, 비상연락메모, 명렬순서」 중 필요한 열을 두세요. 교직원코드가 같거나, 코드가 없을 때 이름·부서가 같은 사람은 수정, 나머지는 새로 등록합니다.</p>
       <a href="/api/staff/admin/export.xlsx"><button type="button">명렬 내려받기</button></a> <input id="stXlsx" type="file" accept=".xlsx" style="display:inline-block;width:auto"><div id="stXlsxOut"></div></fieldset>
      ${me.sampleCount ? `<fieldset><legend>샘플 자료</legend><p class="st-muted">설치할 때 들어 있던 가상의 샘플 학교 자료가 ${me.sampleCount}건 있습니다. 실제 자료를 넣기 전에 지우세요. 기본 체크리스트는 남습니다.</p><button id="stClearSample">샘플 자료 지우기</button></fieldset>` : ''}
      <fieldset><legend>열람 기록 <span class="st-muted">최근 300건</span></legend><div class="st-scroll" style="max-height:28vh"><table><thead><tr><th>시각</th><th>누가</th><th>무엇</th><th>내용</th><th>IP</th></tr></thead><tbody>
@@ -320,10 +556,10 @@
   const KIND = { staff: '교직원', duty: '업무분장', guide: '업무 가이드', account: '공용 계정', event: '학사일정', room: '교실', onboarding: '체크리스트', school: '학교 정보', setting: '설정', sample: '샘플' };
 
   // ---------------------------------------------------------------- admin edit forms
-  const LABEL = { id: '교직원코드', name: '이름', dept: '부서', position: '직위', subject: '담당 과목', homeroom: '담임 학급', extension: '내선번호', shoe: '신발장 번호', workplace: '근무 장소', active: '재직 중', mobile: '휴대전화', birthDate: '생년월일', emergency: '비상 연락 메모', training: '연수 기록', title: '제목', team: '부서·팀', staffId: '담당자', year: '학년도', note: '메모', order: '순서(작을수록 위)', category: '분류', body: '내용', tags: '검색어', site: '사이트', url: '주소', username: '아이디', password: '비밀번호', start: '시작일', end: '종료일', kind: '종류', building: '건물', floor: '층', use: '용도', capacity: '정원', managerId: '관리 교사', detail: '설명', target: '바로 가기' };
+  const LABEL = { id: '교직원코드', name: '이름', dept: '부서', position: '직위', subject: '담당 과목', homeroom: '담임 학급', extension: '내선번호', shoe: '신발장 번호', workplace: '근무 장소', active: '재직 중', mobile: '휴대전화', birthDate: '생년월일', emergency: '비상 연락 메모', training: '연수 기록', title: '제목', team: '부서·팀', staffId: '담당자', year: '학년도', note: '메모', order: '순서(작을수록 위)', category: '분류', body: '내용', tags: '검색어', site: '사이트', url: '주소', username: '아이디', password: '비밀번호', start: '시작일', end: '종료일', kind: '종류', rosterOrder: '명렬순서', deptOrder: '부서 순서', pinned: '맨 위 직위', groups: '직군', fallback: '기본 직군', building: '건물', floor: '층', use: '용도', capacity: '정원', managerId: '관리 교사', detail: '설명', target: '바로 가기' };
   const TARGET_LABEL = { staff: '교직원 명렬', 'staff:extension': '내선번호', 'staff:shoe': '신발장 배부', 'staff:contacts': '비상연락망', 'staff:training': '연수등록부', duties: '업무분장', guides: '업무 가이드', 'guides:사용법': '사용법', 'guides:결재라인': '결재라인', 'guides:공문 양식': '공문 양식', accounts: '공용 계정', school: '학교 정보', rooms: '교실 현황', calendar: '학사일정', seat: '내 자리(지도)', printer: '프린터 연결' };
   const FORMS = {
-    staff: [['id', 'text', '비우면 자동'], ['name', 'text'], ['dept', 'text'], ['position', 'text'], ['subject', 'text'], ['homeroom', 'text', '예: 2-3'], ['extension', 'text'], ['shoe', 'text'], ['workplace', 'text', '예: 2층 교무실'], ['active', 'check'], ['mobile', 'secret'], ['birthDate', 'secretDate'], ['emergency', 'secret', '예: 배우자 010-0000-0000'], ['training', 'training']],
+    staff: [['id', 'text', '비우면 자동'], ['name', 'text'], ['dept', 'text'], ['position', 'text'], ['subject', 'text'], ['homeroom', 'text', '예: 2-3'], ['extension', 'text'], ['shoe', 'text'], ['workplace', 'text', '예: 2층 교무실'], ['rosterOrder', 'number', '부서별 명렬에서 작은 번호가 위'], ['active', 'check'], ['mobile', 'secret'], ['birthDate', 'secretDate'], ['emergency', 'secret', '예: 배우자 010-0000-0000'], ['training', 'training']],
     duty: [['title', 'text'], ['team', 'text', '예: 교무기획부, 행정실'], ['staffId', 'staff'], ['year', 'text', '2026'], ['note', 'text'], ['order', 'number']],
     guide: [['category', 'cats'], ['title', 'text'], ['body', 'area'], ['tags', 'text', '검색에 쓸 낱말'], ['order', 'number']],
     account: [['site', 'text'], ['url', 'text'], ['username', 'secret'], ['password', 'secret', '비워 두면 기존 값 유지'], ['note', 'text'], ['order', 'number']],
@@ -417,6 +653,7 @@
   });
   el('stBody').addEventListener('click', e => {
     const t = e.target.closest('button,a,[data-card]'); if (!t) return;
+    if (Object.keys(t.dataset).some(k => k.startsWith('ro'))) return rosterClick(t);
     if (t.dataset.view) { view = t.dataset.view; return render(); }
     if (t.dataset.cat !== undefined) { guideCat = t.dataset.cat; return render(); }
     if (t.dataset.go) return go(t.dataset.go);

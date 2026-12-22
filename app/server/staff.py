@@ -54,7 +54,8 @@ TARGETS = ('staff', 'staff:extension', 'staff:shoe', 'staff:contacts', 'staff:tr
 # kind: (public fields, secret fields). A field is (name, type, limit, required).
 STAFF_PUBLIC = [('name', 'str', 40, True), ('dept', 'str', 40, False), ('position', 'str', 40, False),
                 ('subject', 'str', 40, False), ('homeroom', 'str', 20, False), ('extension', 'str', 20, False),
-                ('shoe', 'str', 20, False), ('workplace', 'str', 60, False), ('active', 'bool', 0, False)]
+                ('shoe', 'str', 20, False), ('workplace', 'str', 60, False), ('active', 'bool', 0, False),
+                ('rosterOrder', 'int', 9999, False)]
 STAFF_SECRET = [('mobile', 'str', 20, False), ('birthDate', 'date', 0, False), ('emergency', 'str', 120, False),
                 ('training', 'training', 50, False)]
 KINDS = {
@@ -231,7 +232,7 @@ FIELD_LABELS = {'name': '이름', 'dept': '부서', 'position': '직위', 'subje
                 'category': '분류', 'body': '내용', 'tags': '검색어', 'site': '사이트', 'url': '주소',
                 'username': '아이디', 'password': '비밀번호', 'start': '시작일', 'end': '종료일', 'kind': '종류',
                 'building': '건물', 'floor': '층', 'use': '용도', 'capacity': '정원', 'managerId': '관리 교사',
-                'detail': '설명', 'target': '바로 가기', 'active': '재직'}
+                'detail': '설명', 'target': '바로 가기', 'active': '재직', 'rosterOrder': '명렬순서'}
 
 
 def clean_staff(data, db=None):
@@ -445,10 +446,12 @@ def get(handler, db, path):
 # ------------------------------------------------------------------ excel
 COLUMNS = [('id', '교직원코드'), ('name', '이름'), ('dept', '부서'), ('position', '직위'), ('subject', '담당과목'),
            ('homeroom', '담임'), ('extension', '내선'), ('shoe', '신발장'), ('workplace', '근무장소'),
-           ('mobile', '휴대전화'), ('birthDate', '생년월일'), ('emergency', '비상연락메모')]
+           ('mobile', '휴대전화'), ('birthDate', '생년월일'), ('emergency', '비상연락메모'),
+           ('rosterOrder', '명렬순서')]
 ALIASES = {'코드': 'id', '교직원 코드': 'id', '성명': 'name', '소속': 'dept', '부서명': 'dept', '직급': 'position',
            '과목': 'subject', '담임학급': 'homeroom', '내선번호': 'extension', '신발장번호': 'shoe',
-           '근무 장소': 'workplace', '휴대폰': 'mobile', '연락처': 'mobile', '생일': 'birthDate', '비상연락': 'emergency'}
+           '근무 장소': 'workplace', '휴대폰': 'mobile', '연락처': 'mobile', '생일': 'birthDate', '비상연락': 'emergency',
+           '명렬 순서': 'rosterOrder'}
 
 
 def _ko(s):
@@ -464,13 +467,13 @@ def export_xlsx(db, box, devices):
         p.update(_secret(box, r['secret']) or {})
         people.append(p)
     header = [label for _, label in COLUMNS]
-    row = lambda p: [p.get(k, '') or '' for k, _ in COLUMNS]
+    row = lambda p: ['' if p.get(k) is None else p[k] for k, _ in COLUMNS]
     by_name = sorted(people, key=_ko)
     by_age = sorted(people, key=lambda p: (p.get('birthDate') or '9999', _ko(p)))
     training = [['이름', '부서', '연도', '연수명', '시간', '비고']] + [
         [p['name'], p.get('dept', ''), t.get('year', ''), t.get('title', ''), t.get('hours', ''), t.get('note', '')]
         for p in by_name for t in (p.get('training') or [])]
-    widths = [12, 10, 14, 10, 12, 8, 8, 8, 14, 15, 12, 24]
+    widths = [12, 10, 14, 10, 12, 8, 8, 8, 14, 15, 12, 24, 10]
     return devices.write_xlsx([
         {'name': '가나다순', 'rows': [header] + [row(p) for p in by_name], 'widths': widths},
         {'name': '연령순', 'rows': [header] + [row(p) for p in by_age], 'widths': widths},

@@ -335,6 +335,7 @@
   }
 
   // ---------------------------------------------------------------- print: 지금 보이는 표만 새 창에 담아 인쇄합니다.
+  // 전체판은 칸을 종이 폭에 맞춰 나눕니다. 폭을 두면 브라우저가 오른쪽 요일을 잘라 냅니다. 색 칸(달라진 칸·교체)도 그대로 찍습니다.
   function printNow() {
     const table = el('ttBody').querySelector('.tt-wide') || el('ttBody').querySelector('.tt-grid');
     if (!table) return;
@@ -343,7 +344,10 @@
     if (!w) { say('팝업이 막혀 인쇄 창을 열지 못했습니다. 엑셀로 내려받아 인쇄해 주세요.', true); return; }
     const css = [...document.head.querySelectorAll('style')].map(s => s.textContent).filter(t => t.includes('.tt-grid')).join('\n');
     w.document.write(`<!doctype html><meta charset="utf-8"><title>${h(title)} 시간표</title><style>${css}
-      body{font:12px sans-serif;margin:10mm}h2{margin:0 0 6px}.tt-wide{max-height:none;overflow:visible;border:0}.tt-wide th{position:static}@page{size:landscape}</style>
+      body{font:12px sans-serif;margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}h2{margin:0 0 6px}tr{break-inside:avoid}
+      .tt-wide{max-height:none;overflow:visible;border:0}.tt-wide table{width:100%;table-layout:fixed;font-size:7.5px}.tt-wide .tt-note{font-size:inherit}
+      .tt-wide thead th,.tt-wide tbody th{position:static;min-width:0}.tt-wide th,.tt-wide td{min-width:0;padding:2px 1px;overflow-wrap:anywhere}
+      .tt-wide tr th:first-child{width:52px}@page{size:A4 landscape;margin:10mm}</style>
       <h2>${h(title)} 시간표${week ? ` (${h(week)} 주, 교체 반영)` : ''}</h2><p class="tt-note">${h(el('ttWho').textContent)}</p>${table.outerHTML}`);
     w.document.close(); w.focus(); w.print();
   }
