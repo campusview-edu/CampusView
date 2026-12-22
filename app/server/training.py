@@ -207,6 +207,14 @@ def _not_closed(db, cid):
         raise Denied(CLOSED)
 
 
+def _end_notices(db, cid):
+    """Takes back every reminder this collection has sent: nobody is told to hand in what can no longer be handed in."""
+    items = 'SELECT item_id FROM tr_notices WHERE collection_id=?'
+    db.execute(f'DELETE FROM rm_people WHERE item_id IN ({items})', (cid,))
+    db.execute(f'DELETE FROM rm_items WHERE id IN ({items})', (cid,))
+    db.execute('DELETE FROM tr_notices WHERE collection_id=?', (cid,))
+
+
 def _collections(db):
     """Those not deleted, newest first."""
     return db.execute('''SELECT * FROM tr_collections WHERE id NOT IN (SELECT collection_id FROM tr_deleted)
@@ -398,6 +406,8 @@ def _save(handler, db, uid, data):
     at = staff.now()
     if cid:
         old = _organizing(db, uid, cid)
+        if _closed(db, cid) and (title, start, end) != (old['title'], old['start'], old['end']):
+            raise Denied('마감된 취합은 제목과 인정 기간을 고칠 수 없습니다. 마감을 해제한 뒤 고치세요.')
         db.execute('UPDATE tr_collections SET title=?, note=?, target=?, hours=?, start=?, end=?, updated_at=? WHERE id=?',
                    (title, note, target, hours, start, end, at, cid))
         for field, label, new in (('title', '제목', title), ('note', '안내', note), ('target', '대상', target),
@@ -544,6 +554,7 @@ def _write(handler, db, uid, route, data, undo, stale):
         if closed != _closed(db, cid):
             if closed:
                 db.execute('INSERT INTO tr_closed VALUES(?,?,?)', (cid, uid, staff.now()))
+                _end_notices(db, cid)       # reopening does not bring them back; a new notice can be sent
             else:
                 db.execute('DELETE FROM tr_closed WHERE collection_id=?', (cid,))
             audit(db, handler, uid, '취합 마감' if closed else '취합 마감 해제', cid)
@@ -554,6 +565,7 @@ def _write(handler, db, uid, route, data, undo, stale):
         row = db.execute('SELECT * FROM tr_files WHERE id=? AND staff_id=?', (str(data.get('fileId', '')), uid)).fetchone()
         if not row or _deleted(db, row['collection_id']):
             raise LookupError('내 파일이 아니거나 이미 지운 파일입니다.')
+        _not_closed(db, row['collection_id'])
         db.execute('DELETE FROM tr_file_courses WHERE file_id=?', (row['id'],))
         db.execute('DELETE FROM tr_files WHERE id=?', (row['id'],))
         file_path(handler, row).unlink(missing_ok=True)
@@ -684,10 +696,7 @@ def _admin_post(handler, db, route, data):
             cid = collection['id']
             # The rows and the PDFs stay (proof of training, and their names are not handed out again); nothing lists them.
             db.execute('INSERT INTO tr_deleted VALUES(?,?,?)', (cid, by, staff.now()))
-            items = 'SELECT item_id FROM tr_notices WHERE collection_id=?'
-            db.execute(f'DELETE FROM rm_people WHERE item_id IN ({items})', (cid,))
-            db.execute(f'DELETE FROM rm_items WHERE id IN ({items})', (cid,))
-            db.execute('DELETE FROM tr_notices WHERE collection_id=?', (cid,))
+            _end_notices(db, cid)
             audit(db, handler, by, '취합 삭제', cid, detail=f'{collection["title"]} (파일 {len(_files(db, cid))}개 보존)')
         else:
             raise LookupError(NOT_FOUND)

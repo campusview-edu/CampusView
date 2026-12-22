@@ -228,7 +228,7 @@
 
   // ---------------------------------------------------------------- 그리기
   const picker = () => `<div class="ui-bar"><select id="trPick" aria-label="연수 취합">${info.collections.map(c => `<option value="${h(c.id)}" ${c.id === sel ? 'selected' : ''}>${h(c.title)} (${h(c.createdBy)} 선생님)${c.closed ? ' · 마감' : ''}</option>`).join('')}</select></div>`;
-  const about = c => `${c.closed ? '<p><span class="ui-pill warn">마감</span> 마감된 취합이라 올리기·연수 추가·알림 보내기를 할 수 없습니다.</p>' : ''}<p class="ui-note">인정 기간(이때 이수한 연수) ${h(c.start)} ~ ${h(c.end)}${c.target ? ` · 대상 ${h(c.target)}` : ''}${c.hours ? ` · 필수 ${c.hours}시간(안내용이며 시간 합산·인정 판정은 하지 않습니다)` : ''}</p>${c.note ? `<p style="white-space:pre-wrap">${h(c.note)}</p>` : ''}`;
+  const about = c => `${c.closed ? '<p><span class="ui-pill warn">마감</span> 마감된 취합이라 올리기·파일 지우기·연수 추가·알림 보내기·제목과 인정 기간 고치기를 할 수 없습니다.</p>' : ''}<p class="ui-note">인정 기간(이때 이수한 연수) ${h(c.start)} ~ ${h(c.end)}${c.target ? ` · 대상 ${h(c.target)}` : ''}${c.hours ? ` · 필수 ${c.hours}시간(안내용이며 시간 합산·인정 판정은 하지 않습니다)` : ''}</p>${c.note ? `<p style="white-space:pre-wrap">${h(c.note)}</p>` : ''}`;
   const check = c => `<label><input type="checkbox" name="course" value="${h(c.id)}" ${ticked.has(c.id) ? 'checked' : ''}>${h(c.name)}</label>`;
 
   function draw() {
@@ -250,7 +250,7 @@
         <label class="ui-field">이수증 파일 <small>PDF, ${Math.floor(info.maxBytes / 1048576)}MB까지. 체크한 연수에 전에 올린 파일이 있으면 새 파일로 바뀝니다.</small><input type="file" name="pdf" accept="application/pdf,.pdf" required></label>
         <div class="ui-bar end"><button type="submit" class="primary">올리기</button></div></form></section>`}
       <section class="ui-section"><h2>내가 올린 파일</h2>${c.myFiles.length ? `<ul class="ui-rows">${c.myFiles.map(f => `<li class="ui-row wide"><div><b>${h(f.path.split('/').pop())}</b><small>${h(f.courses.map(x => x.name).join(', '))} · ${size(f.size)} · ${h(when(f.uploadedAt))}</small></div>
-        <div class="ui-row-actions">${link(f)}<button type="button" class="ui-danger" data-delete="${h(f.fileId)}">지우기</button></div></li>`).join('')}</ul>` : '<p class="ui-empty">아직 올린 파일이 없습니다.</p>'}</section>`;
+        <div class="ui-row-actions">${link(f)}${c.closed ? '' : `<button type="button" class="ui-danger" data-delete="${h(f.fileId)}">지우기</button>`}</div></li>`).join('')}</ul>` : '<p class="ui-empty">아직 올린 파일이 없습니다.</p>'}</section>`;
   }
 
   function collectTab() {
@@ -294,12 +294,13 @@
   function openEdit(c) {
     const d = el('trEdit');
     d.innerHTML = `<form class="ui-form"><div class="modal-title"><h2 id="trEditTitle">${c ? '취합 고치기' : '새 취합 만들기'}</h2><button type="button" class="close" aria-label="닫기">✕</button></div>
-      <label class="ui-field">제목<input name="title" maxlength="80" required value="${h(c?.title || '')}"></label>
+      ${c?.closed ? '<p class="ui-note">마감된 취합은 제목과 인정 기간을 고칠 수 없습니다. 고치려면 먼저 마감을 해제하세요.</p>' : ''}
+      <label class="ui-field">제목<input name="title" maxlength="80" required value="${h(c?.title || '')}" ${c?.closed ? 'disabled' : ''}></label>
       <label class="ui-field">안내 문구<textarea name="note" rows="3" maxlength="500">${h(c?.note || '')}</textarea></label>
       <div class="ui-fields"><label class="ui-field">대상<input name="target" maxlength="200" value="${h(c?.target || '')}" placeholder="예: 전 교직원"></label>
         <label class="ui-field">필수 시간 <small>안내용 · 합산하지 않음</small><input type="number" name="hours" min="0" max="1000" required value="${c ? c.hours : 0}"></label>
-        <label class="ui-field">인정 기간 시작<input type="date" name="start" required value="${h(c?.start || '')}"></label>
-        <label class="ui-field">인정 기간 끝<input type="date" name="end" required value="${h(c?.end || '')}"></label></div>
+        <label class="ui-field">인정 기간 시작<input type="date" name="start" required value="${h(c?.start || '')}" ${c?.closed ? 'disabled' : ''}></label>
+        <label class="ui-field">인정 기간 끝<input type="date" name="end" required value="${h(c?.end || '')}" ${c?.closed ? 'disabled' : ''}></label></div>
       ${c?.courses.length ? `<p class="ui-note">지금 목록: ${h(c.courses.map(x => x.name).join(', '))}<br>이미 넣은 연수는 지우거나 이름을 바꿀 수 없습니다.</p>` : ''}
       ${c?.closed ? '<p class="ui-note">마감된 취합에는 연수를 더할 수 없습니다.</p>' : `<label class="ui-field">${c ? '더할 인정 연수' : '인정 연수 목록'} <small>한 줄에 하나</small><textarea name="courses" rows="4"></textarea></label>`}
       <p class="ui-status" role="alert"></p><div class="ui-bar end"><button type="button" data-cancel>취소</button><button type="submit" class="primary">${c ? '저장' : '만들기'}</button></div></form>`;
@@ -327,7 +328,7 @@
     if (d.tab) { tab = d.tab; audit = null; draw(); ui.act(async () => { try { await loadTab(); } finally { draw(); } }); }
     else if (d.tr === 'new') openEdit(null);
     else if (d.tr === 'edit') openEdit(c);
-    else if (d.tr === 'close') { if (confirm(c.closed ? `「${c.title}」의 마감을 해제할까요?` : `「${c.title}」을(를) 마감할까요?\n더 이상 올리거나 알림을 보낼 수 없습니다. 마감은 해제할 수 있습니다.`)) change(() => post('close', { id: c.id, closed: !c.closed }), c.closed ? '마감을 해제했습니다.' : '마감했습니다.'); }
+    else if (d.tr === 'close') { if (confirm(c.closed ? `「${c.title}」의 마감을 해제할까요?` : `「${c.title}」을(를) 마감할까요?\n더 이상 올리거나 지우거나 알림을 보낼 수 없고, 보낸 미제출 알림은 끝납니다. 마감은 해제할 수 있지만 끝난 알림은 되살아나지 않습니다.`)) change(() => post('close', { id: c.id, closed: !c.closed }), c.closed ? '마감을 해제했습니다.' : '마감했습니다.'); }
     else if (d.drop) { const t = admin.collections.find(x => x.id === d.drop); if (confirm(`「${t.title}」 취합을 삭제할까요?\n파일 ${t.files}개는 저장 폴더에 남지만 화면에서는 사라집니다. 되돌릴 수 없습니다.`)) change(() => adminPost('delete', { id: d.drop }), '삭제했습니다.'); }
     else if (d.tr === 'join') { if (confirm(`「${c.title}」의 담당자가 될까요?\n참여와 내려받기는 기록됩니다.`)) change(() => post('organize', { id: c.id }), '담당자가 되었습니다.'); }
     else if (d.tr === 'course') ui.act(async () => {

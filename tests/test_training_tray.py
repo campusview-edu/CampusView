@@ -43,6 +43,7 @@ try {
         }
         'close' { Invoke-Step $api 'SetClosed' @([string]$req.server, [string]$req.token, [string]$req.cid, [bool]$req.closed) | Out-Null }
         'closed' { $answer.closed = @((Invoke-Step $api 'Load' @([string]$req.server, [string]$req.token)).Collections | Where-Object { $_.Closed } | ForEach-Object { $_.Id }) }
+        'delete' { Invoke-Step $api 'Delete' @([string]$req.server, [string]$req.token, [string]$req.fid) | Out-Null }
         'notify' { $answer.sent = Invoke-Step $api 'Notify' @([string]$req.server, [string]$req.token, [string]$req.cid, [string]$req.date) }
     }
 } catch { $answer.error = $_.Exception.Message }
@@ -144,6 +145,8 @@ class TrayTraining(TrainingBase):
         closed = self.run_tray('closed', server=server, token=teacher)['closed']
         self.assertIn(closed, (cid, [cid]))
         self.assertIn('마감', self.run_tray('upload', **args).get('error', ''))
+        fid = self.files(owner, cid)[0]['fileId']
+        self.assertIn('마감', self.run_tray('delete', server=server, token=teacher, fid=fid).get('error', ''))
 
 
 if __name__ == '__main__':
