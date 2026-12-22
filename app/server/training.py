@@ -122,12 +122,13 @@ def retire(handler, db, by, uid):
 
 # ------------------------------------------------------------------ names
 def course_key(name):
-    """Spacing, case and punctuation do not make a different course, except '+', '#' (C, C++, C#) and a '.' or
-    dash between two numbers (1.5시간 is not 15시간, 1-2차 is not 12차)."""
+    """Spacing, case and punctuation do not make a different course, except '+', '#' (C, C++, C#) and '.', '-',
+    '~', '/' between two numbers (1.5시간 is not 15시간, 1-2차, 1~2차, 1/2차 are distinct from 12차 and each other)."""
     text = ''.join(unicodedata.normalize('NFKC', name).casefold().split())
-    text = ''.join('-' if c == '\u2212' or unicodedata.category(c) == 'Pd' else c for c in text)
+    text = ''.join('~' if c in '\u301c\u223c' else '/' if c in '\u2044\u2215'
+                   else '-' if c == '\u2212' or unicodedata.category(c) == 'Pd' else c for c in text)
     return ''.join(c for i, c in enumerate(text)
-                   if c.isalnum() or c in '+#' or c in '.-' and text[i - 1:i].isdigit() and text[i + 1:i + 2].isdigit())
+                   if c.isalnum() or c in '+#' or c in '.-~/' and text[i - 1:i].isdigit() and text[i + 1:i + 2].isdigit())
 
 
 def safe_name(text, limit):
