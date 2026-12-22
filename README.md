@@ -87,6 +87,18 @@ docs/                  GitHub Pages 다운로드 안내 페이지·사용설명�
 | `school-plan.png` | 학교안내도 |
 | `seed-assets.json` (선택) | 도면 파일·학교 이름/로고를 DB에 미리 넣을 때 |
 
+### 샘플 프리셋 3종
+
+`schools/sample/presets/` 아래에 구조가 다른 가상 학교 3종이 들어 있습니다. 각 폴더에 `seed.json`·`school.js`·`data.js`가 있고, `schools/sample` 바로 아래 파일은 `a`와 같습니다.
+
+| 폴더 | 구조 | 실 수 |
+|---|---|---|
+| `presets/a` | 단일동 복도 양측형 3층 | 24 |
+| `presets/b` | 본관 + 별동(연결통로 1) | 16 |
+| `presets/c` | 소규모 단층 | 7 |
+
+사용법: `schools/sample`을 `schools/<학교영문약칭>`으로 복사하고, 원하는 프리셋의 파일 3개를 그 폴더에 덮어쓴 뒤 `.\build\build.ps1 -School <학교영문약칭>`으로 빌드합니다. 이미지(`school-logo.png`, `school-plan.png`)는 복사본에 들어 있는 것을 학교 것으로 바꿉니다. 건물 수·층수·통로는 모두 `seed.json`의 `structure` 데이터이므로 코드를 고칠 필요가 없습니다.
+
 > ⚠️ 실제 학교 폴더는 `.gitignore`로 커밋되지 않습니다. CCTV 위치는 보안 정보이므로 **공개 저장소에 올리지 마세요.**
 
 ## 직접 빌드하기 (Windows)
@@ -117,6 +129,6 @@ GitHub Actions가 Windows에서 빌드·시험한 뒤 Releases에 `setup.exe`와
 
 ## 참고
 
-- 데이터 형식 식별자 `geoje-jungang-v2`와 브라우저 저장 키는 기존 백업 JSON과의 호환을 위해 그대로 둡니다.
+- 예전 백업 JSON을 읽기 위한 호환용 식별자(`geoje-jungang-v2`, 브라우저 저장 키 `geoje-jungang-cctv-v2`)가 코드에 남아 있습니다. 특정 학교와는 무관하며, 값을 바꾸면 옛 백업을 읽지 못하므로 그대로 둡니다.
 - 설치파일은 코드 서명이 없어 SmartScreen 경고가 나올 수 있습니다.
 - AI 기능의 API 키는 `runtime\*.openai-key`에 저장되며 저장소에 올라가지 않습니다.

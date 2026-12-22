@@ -1,0 +1,150 @@
+{
+  "schema": "campusview-v3",
+  "cameras": [
+    {
+      "id": "CCTV-001",
+      "number": 1,
+      "name": "정문(교문 방향)",
+      "sourceLocation": "정문(교문 방향)",
+      "monitor": "행정실",
+      "channel": 1,
+      "b": "outside",
+      "f": 0,
+      "x": 60,
+      "y": 94,
+      "angle": 0,
+      "positionStatus": "추정",
+      "status": "미확인",
+      "note": "샘플 자료입니다. 실제 학교 자료로 바꿔 주세요.",
+      "sourceRow": 4,
+      "sourceSheet": "전체목록",
+      "checkedAt": "",
+      "updatedAt": ""
+    },
+    {
+      "id": "CCTV-002",
+      "number": 2,
+      "name": "본관 현관",
+      "sourceLocation": "본관 현관",
+      "monitor": "행정실",
+      "channel": 2,
+      "b": "main",
+      "f": 1,
+      "x": 50,
+      "y": 38,
+      "angle": 180,
+      "positionStatus": "추정",
+      "status": "미확인",
+      "note": "샘플 자료입니다. 실제 학교 자료로 바꿔 주세요.",
+      "sourceRow": 5,
+      "sourceSheet": "전체목록",
+      "checkedAt": "",
+      "updatedAt": ""
+    },
+    {
+      "id": "CCTV-003",
+      "number": 3,
+      "name": "본관 복도(서→동)",
+      "sourceLocation": "본관 복도(서→동)",
+      "monitor": "행정실",
+      "channel": 3,
+      "b": "main",
+      "f": 1,
+      "x": 28,
+      "y": 35,
+      "angle": 90,
+      "positionStatus": "추정",
+      "status": "미확인",
+      "note": "샘플 자료입니다. 실제 학교 자료로 바꿔 주세요.",
+      "sourceRow": 6,
+      "sourceSheet": "전체목록",
+      "checkedAt": "",
+      "updatedAt": ""
+    },
+    {
+      "id": "CCTV-004",
+      "number": 4,
+      "name": "운동장",
+      "sourceLocation": "운동장",
+      "monitor": "교무실",
+      "channel": 4,
+      "b": "outside",
+      "f": 0,
+      "x": 25,
+      "y": 70,
+      "angle": 0,
+      "positionStatus": "추정",
+      "status": "미확인",
+      "note": "샘플 자료입니다. 실제 학교 자료로 바꿔 주세요.",
+      "sourceRow": 7,
+      "sourceSheet": "전체목록",
+      "checkedAt": "",
+      "updatedAt": ""
+    },
+    {
+      "id": "CCTV-005",
+      "number": 5,
+      "name": "후문",
+      "sourceLocation": "후문",
+      "monitor": "행정실",
+      "channel": null,
+      "b": "unknown",
+      "f": null,
+      "x": null,
+      "y": null,
+      "angle": null,
+      "positionStatus": "미배치",
+      "status": "미확인",
+      "note": "위치 확인 후 배치해 주세요.",
+      "sourceRow": 8,
+      "sourceSheet": "전체목록",
+      "checkedAt": "",
+      "updatedAt": ""
+    }
+  ],
+  "structure": {
+    "buildings": [
+      {
+        "id": "main",
+        "name": "본관",
+        "x": 25,
+        "y": 30,
+        "w": 50,
+        "d": 10,
+        "fs": [
+          1
+        ],
+        "bf": 0,
+        "fill": "#e3e8cd"
+      }
+    ],
+    "connections": [],
+    "site": {
+      "x": 0,
+      "y": 0,
+      "w": 100,
+      "d": 100
+    },
+    "facilities": [
+      {
+        "id": "field",
+        "type": "field",
+        "name": "운동장",
+        "x": 5,
+        "y": 55,
+        "w": 45,
+        "d": 38
+      },
+      {
+        "id": "gate",
+        "type": "gate",
+        "name": "정문",
+        "x": 55,
+        "y": 90,
+        "w": 12,
+        "d": 6
+      }
+    ]
+  },
+  "interiors": {}
+}

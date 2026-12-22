@@ -3,7 +3,7 @@
 
   Examples
     .\build\build.ps1                                  # public sample school
-    .\build\build.ps1 -School geoje -Version 1.0.0     # a private school folder (schools\geoje)
+    .\build\build.ps1 -School myschool -Version 1.0.0   # a private school folder (schools\myschool)
     .\build\build.ps1 -PythonDir C:\CampusCCTV\python  # reuse an existing embedded Python (offline)
     .\build\build.ps1 -Test                            # also run a server smoke test
 
