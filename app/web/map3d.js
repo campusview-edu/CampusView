@@ -214,9 +214,10 @@ window.Map3D = (() => {
     const inset = roof ? 0 : WALL - .02;
     const inner = q => { const x = Math.max(q.x, b.x + inset), z = Math.max(q.z, b.y + inset); return { x, z, w: Math.min(q.x + q.w, b.x + b.w - inset) - x, d: Math.min(q.z + q.d, b.y + b.d - inset) - z }; };
     for (const r of roomsFor(partId(b), f)) {
-      const t = ROOM_TYPES[r.type] || ROOM_TYPES.other, q = rectOf(b, r);
-      if (r.type === 'door') {
-        const th = Math.max(.4, Math.min(q.w, q.d)), w = q.w >= q.d ? q.w : th, d = q.d > q.w ? q.d : th, x = q.x + q.w / 2, z = q.z + q.d / 2;
+      // 출입문은 wall·offset·span이 없는 옛 자료도 개구부(openings)·2D와 같은 벽 자리에 둡니다.
+      const t = ROOM_TYPES[r.type] || ROOM_TYPES.other, door = r.type === 'door' ? attachedDoor(r) : null, q = rectOf(b, door || r);
+      if (door) {
+        const across = door.wall === 'n' || door.wall === 's', th = Math.max(.4, across ? q.d : q.w), w = across ? q.w : th, d = across ? th : q.d, x = q.x + q.w / 2, z = q.z + q.d / 2;
         // 층의 출입문은 벽의 개구부(wallGeo)로 그리고, 벽을 숨겨도 자리가 보이게 문턱만 남깁니다. 옥상에는 바깥벽이 없어 문을 세웁니다.
         if (roof) { full.box(x, y, z, w, 2.2, d, rgb(t.color)); low.box(x, y, z, w, LOW, d, rgb(t.color)); } else base.box(x, y, z, w, .07, d, rgb(t.color));
         continue;
@@ -225,17 +226,19 @@ window.Map3D = (() => {
       base.box(q.x + q.w / 2, y, q.z + q.d / 2, q.w, .05, q.d, rgb(t.color), fl ? { top: LAYER[fl[0]], k: fl[1] } : NOTEX);
       if (r.type !== 'corridor') {
         // 층에서는 건물 바깥선에 있는 변을 바깥벽이 대신합니다.
-        const sides = [[roof || q.z > b.y + .25, q.x + q.w / 2, q.z, m.w, .14], [roof || q.z + q.d < b.y + b.d - .25, q.x + q.w / 2, q.z + q.d, m.w, .14], [roof || q.x > b.x + .25, q.x, q.z + q.d / 2, .14, m.d], [roof || q.x + q.w < b.x + b.w - .25, q.x + q.w, q.z + q.d / 2, .14, m.d]];
-        for (const [used, px, pz, pw, pd] of sides) {
-          if (!used) continue; const x = pw > pd ? m.x + m.w / 2 : px, z = pw > pd ? pz : m.z + m.d / 2;
+        // [바깥선에 닿지 않는가, 동서 방향인가, 놓는 자리]. 벽 두께 안에 다 들어가는 좁은 실은 그 방향의 칸막이를 만들지 않습니다.
+        const sides = [[roof || q.z > b.y + .25, true, q.z], [roof || q.z + q.d < b.y + b.d - .25, true, q.z + q.d], [roof || q.x > b.x + .25, false, q.x], [roof || q.x + q.w < b.x + b.w - .25, false, q.x + q.w]];
+        for (const [used, ew, at] of sides) {
+          const len = ew ? m.w : m.d; if (!used || len <= .01) continue;
+          const x = ew ? m.x + len / 2 : at, z = ew ? at : m.z + len / 2, pw = ew ? len : .14, pd = ew ? .14 : len;
           full.box(x, y, z, pw, roof ? PENTHOUSE : PARTITION, pd, roof ? C.wall : C.wallIn, PAINT);
           low.box(x, y, z, pw, LOW, pd, C.wallIn, PAINT);
         }
-        if (roof) full.box(q.x + q.w / 2, y + PENTHOUSE, q.z + q.d / 2, q.w - .1, .15, q.d - .1, rgb(t.color));
+        if (roof && q.w > .1 && q.d > .1) full.box(q.x + q.w / 2, y + PENTHOUSE, q.z + q.d / 2, q.w - .1, .15, q.d - .1, rgb(t.color));
       }
       const placedFurniture = furnitureIn(b, f, r);
       if (placedFurniture.length) { for (const it of placedFurniture) putFurniture(base, it, q, y + .05); }
-      else if (r.type === 'stairs') { const g = roof ? low : base, along = m.w >= m.d, n = 8; for (let i = 0; i < n; i++) { const h = .38 * (i + 1); along ? g.box(m.x + m.w * (i + .5) / n, y, m.z + m.d / 2, m.w / n, h, m.d * .8, C.slab) : g.box(m.x + m.w / 2, y, m.z + m.d * (i + .5) / n, m.w * .8, h, m.d / n, C.slab); } }
+      else if (r.type === 'stairs') { if (m.w <= .01 || m.d <= .01) continue; const g = roof ? low : base, along = m.w >= m.d, n = 8; for (let i = 0; i < n; i++) { const h = .38 * (i + 1); along ? g.box(m.x + m.w * (i + .5) / n, y, m.z + m.d / 2, m.w / n, h, m.d * .8, C.slab) : g.box(m.x + m.w / 2, y, m.z + m.d * (i + .5) / n, m.w * .8, h, m.d / n, C.slab); } }
       else furnish(base, r.type, q.x + .2, q.z + .2, q.w - .4, q.d - .4, y, full);
     }
     return { base, full, low };
@@ -302,7 +305,7 @@ window.Map3D = (() => {
   const colorOf = c => { try { return cameraColor(c, false); } catch { return '#dc2626'; } };
   function camPoint(c) {
     const b = BLDGS.find(b => b.id === c.b) || CONNS.find(b => b.id === c.b);
-    const y = c.f === 0 || c.f === null || c.f === undefined ? 3 : c.f === ROOF ? (b ? Math.max(...b.fs) : 4) * FH + 1 : floorY(c.f) + 2.6, ground = c.f === 0 || c.f === null || c.f === undefined ? .15 : c.f === ROOF ? y - 1 : floorY(c.f) + .2;
+    const y = c.f === 0 || c.f === null || c.f === undefined ? 3 : c.f === ROOF ? (b ? Math.max(...b.fs) : 4) * FH + 1 : floorY(c.f) + 2.6, ground = c.f === 0 || c.f === null || c.f === undefined ? .15 : c.f === ROOF ? y - 1 + .28 : floorY(c.f) + .2;   // 옥상 부채꼴은 지붕 윗면(+.21)과 옥상 실 바닥 위
     return { x: c.x, y, z: c.y, ground };
   }
   function visibleCameras() {
@@ -414,8 +417,12 @@ precision mediump float;void main(){}`;
     const { n, f } = clipFor(view.dist, heightOf([...BLDGS, ...CONNS])), t = 1 / Math.tan(FOV), asp = w / h;
     VP = mul(new Float32Array([t / asp, 0, 0, 0, 0, t, 0, 0, 0, 0, -(f + n) / (f - n), -1, 0, 0, -2 * f * n / (f - n), 0]), look(eye(), [view.tx, view.ty, view.tz]));
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.useProgram(main.p); gl.uniformMatrix4fv(main.u.V, false, VP); gl.uniformMatrix4fv(main.u.L, false, L); gl.uniform3fv(main.u.D, SUN); gl.uniform1i(main.u.T, 0); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, shadowTex); gl.uniform1i(main.u.X, 1); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, texArr); gl.activeTexture(gl.TEXTURE0); gl.uniform1f(main.u.A, 1); pass(main, [...list, [camMesh]]);
-    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.uniform1f(main.u.A, .28); pass(main, [[coneMesh]]); gl.depthMask(true); gl.disable(gl.BLEND);
+    gl.useProgram(main.p); gl.uniformMatrix4fv(main.u.V, false, VP); gl.uniformMatrix4fv(main.u.L, false, L); gl.uniform3fv(main.u.D, SUN); gl.uniform1i(main.u.T, 0); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, shadowTex); gl.uniform1i(main.u.X, 1); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, texArr); gl.activeTexture(gl.TEXTURE0); gl.uniform1f(main.u.A, 1); pass(main, list);
+    // CCTV 현황판이므로 벽·지붕·옥탑에 가려진 마커와 범위도 흐리게 보입니다(깊이 비교를 뒤집어 가려진 곳만). 마커를 깊이에 쓰기 전에 그려야 자기 뒷면이 겹치지 않습니다.
+    const faded = (m, a) => { gl.uniform1f(main.u.A, a); pass(main, [[m]]); };
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.depthFunc(gl.GREATER); faded(camMesh, .45); faded(coneMesh, .16);
+    gl.depthFunc(gl.LESS); gl.depthMask(true); gl.disable(gl.BLEND); gl.uniform1f(main.u.A, 1); pass(main, [[camMesh]]);
+    gl.enable(gl.BLEND); gl.depthMask(false); faded(coneMesh, .28); gl.depthMask(true); gl.disable(gl.BLEND);
     drawLabels();
   }
   function toScreen(p) { const v = [0, 1, 3].map(r => VP[r] * p[0] + VP[4 + r] * p[1] + VP[8 + r] * p[2] + VP[12 + r]); return v[2] <= 0 ? null : [(v[0] / v[2] * .5 + .5) * cv.clientWidth, (.5 - v[1] / v[2] * .5) * cv.clientHeight]; }
