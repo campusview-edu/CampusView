@@ -41,7 +41,7 @@ body:not(.is-admin) [data-admin-only]{display:none!important}#adminDialog{width:
 .g3d-name{position:absolute;transform:translate(-50%,-50%);padding:2px 8px;border-radius:10px;background:rgba(36,59,90,.85);color:#fff;font-size:12px;white-space:nowrap}
 .g3d-cam{position:absolute;transform:translate(-50%,-50%);min-width:22px;height:22px;padding:0 5px;border-radius:11px;border:2px solid #fff;color:#fff;font-size:12px;font-weight:650;line-height:18px;cursor:pointer;pointer-events:auto;box-shadow:0 1px 4px rgba(0,0,0,.35)}
 .g3d-dev{position:absolute;transform:translate(-50%,-100%);display:flex;gap:2px;align-items:center;height:24px;padding:0 6px;border-radius:7px;border:1.5px solid #0f766e;background:#fff;color:#1f2937;font-size:12px;cursor:pointer;pointer-events:auto;box-shadow:0 1px 4px rgba(0,0,0,.3)}.g3d-dev img{width:17px;height:17px}.g3d-dev i{font-style:normal}.g3d-dev b{font-weight:650;margin-right:4px}.g3d-dev b:last-child{margin-right:0}.g3d-dev.store{background:#fef3c7;border-color:#b45309}
-.bar3d{position:absolute;left:12px;top:12px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:6px 12px;border-radius:8px;background:rgba(255,255,255,.92);border:1px solid var(--line);font-size:12px}
-.bar3d label{display:flex;gap:6px;align-items:center;white-space:nowrap}.bar3d span{color:var(--muted)}
-.bar3d .hint3d{flex-basis:100%;color:#334155}
+.bar3d{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:6px 20px;border-bottom:1px solid var(--line);background:#f8faff;font-size:12px}.bar3d[hidden]{display:none}
+.bar3d label{display:flex;gap:6px;align-items:center;white-space:nowrap}
+.help3d summary{cursor:pointer;color:var(--muted)}.help3d[open]{flex-basis:100%}.help3d p{margin:6px 0 0;line-height:1.6;color:#334155}
 .canvas-wrap.is3d :is(.hint,.zoom,.compass,.scene-caption){display:none}

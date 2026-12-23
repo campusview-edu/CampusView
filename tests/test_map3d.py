@@ -89,7 +89,7 @@ console.log(JSON.stringify(out));
 TALL_NODE = r"""
 const fs = require('fs');
 const window = {};
-Object.assign(globalThis, { interiorPartId: b => b.id, ROOM_TYPES: { classroom: { color: '#aabbcc' }, other: { color: '#cccccc' } },
+Object.assign(globalThis, { ROOF: 99, interiorPartId: b => b.id, ROOM_TYPES: { classroom: { color: '#aabbcc' }, other: { color: '#cccccc' } },
   roomsFor: () => [{ id: 'r1', type: 'classroom', x: 0, y: 0, w: 50, d: 50 }, { id: 'r2', type: 'other', x: 50, y: 0, w: 50, d: 50 }] });
 new Function('window', fs.readFileSync(process.argv[1], 'utf8'))(window);
 const M = window.Map3D, FH = 3.6, site = { x: 0, y: 0, w: 100, d: 100 };
@@ -207,6 +207,117 @@ class TallBuilding(unittest.TestCase):
         self.assertGreater(far['f'], 2000 - 1)
         self.assertGreater(widest['f'], 1800 + 2 * 141)               # 최대 확대 거리 + 부지 대각선
         self.assertLess(widest['f'] / widest['n'], 400)              # 깊이 정밀도: 앞뒤 비율이 예전(400) 이하
+
+
+VIEW_NODE = r"""
+const fs = require('fs');
+const window = {};
+const app = fs.readFileSync(process.argv[2], 'utf8');
+const attachedDoor = new Function(app.match(/^function attachedDoor\(r\)\{[\s\S]*?^\}/m)[0] + ';return attachedDoor;')();
+const ROOMS = {
+  'A:1': [{ id: 'c', type: 'classroom', x: 0, y: 0, w: 50, d: 67 }, { id: 'd', type: 'door', wall: 's', offset: 50, span: 10 }, { id: 'e', type: 'door', wall: 'w', offset: 50, span: 20 }],
+  'A:99': [{ id: 'p', type: 'stairs', x: 0, y: 0, w: 20, d: 50 }, { id: 'q', type: 'other', x: 80, y: 0, w: 20, d: 50 }],
+};
+const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+const A = { id: 'A', x: 10, y: 20, w: 40, d: 12, fs: range(1, 20), bf: 5 };
+Object.assign(globalThis, { ROOF: 99, attachedDoor, interiorPartId: b => b.id, roomsFor: (id, f) => ROOMS[id + ':' + f] || [],
+  ROOM_TYPES: { door: { color: '#338acb' }, classroom: { color: '#FFF0B3' }, stairs: { color: '#D8CCFF' }, other: { color: '#cccccc' } },
+  basementList: b => range(-b.bf, -1), belongsToBuilding: () => true, selectedBuilding: () => 'all', BLDGS: [A], CONNS: [] });
+new Function('window', fs.readFileSync(process.argv[1], 'utf8'))(window);
+const M = window.Map3D, S = M.stride, out = {};
+const points = a => range(0, a.length / S - 1).map(i => ({ p: a.slice(i * S, i * S + 3), n: a.slice(i * S + 3, i * S + 6) }));
+const sides = M.outline(A);
+out.outline = sides.map(s => ({ side: s.side, n: s.n, len: Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]) }));
+out.open = {};
+for (const f of [1, 2, -1]) for (const s of sides) out.open[f + s.side] = M.openings(A, f, s);
+// 벽이 실제로 뚫렸는지: 바깥면(z = 32)의 삼각형이 창·문 한가운데를 덮지 않는다.
+const covered = (a, x, y) => { const p = points(a); for (let i = 0; i < p.length; i += 3) { const t = p.slice(i, i + 3); if (!t.every(v => Math.abs(v.p[2] - 32) < 1e-6 && v.n[2] > .9)) continue; const e = [0, 1, 2].map(k => { const u = t[k].p, v = t[(k + 1) % 3].p; return (v[0] - u[0]) * (y - u[1]) - (v[1] - u[1]) * (x - u[0]); }); if (e.every(c => c >= 0) || e.every(c => c <= 0)) return true; } return false; };
+const south = M.wallGeo(A, 1, 's', false), w = out.open['1s'].find(o => !o.door), door = out.open['1s'].find(o => o.door);
+out.holes = { window: covered(south, 10 + (w.u0 + w.u1) / 2 + .5, (w.y0 + w.y1) / 2), door: covered(south, 10 + (door.u0 + door.u1) / 2 + .5, 1.2), pier: covered(south, 10 + w.u0 / 2, 1.8), sill: covered(south, 10 + (w.u0 + w.u1) / 2 + .5, .5) };
+// 비스듬한 선분도 같은 함수로 벽이 된다(곡선을 선분으로 근사하는 경우). 모든 점이 선분에서 안쪽 0.3m, 바깥 0.08m 안.
+const slant = { side: 'x', a: [0, 0], b: [8, 6], n: [-.6, .8] };
+out.slant = points(M.wallGeo(A, 2, slant, false)).reduce((r, { p }) => { const u = p[0] * .8 + p[2] * .6, v = p[0] * -.6 + p[2] * .8; return [Math.min(r[0], u), Math.max(r[1], u), Math.min(r[2], v), Math.max(r[3], v)]; }, [1e9, -1e9, 1e9, -1e9]);
+const g = M.partGeo(A, false), roofY = 20 * 3.6 + .21;
+const inRoom = (a, x0, x1, lo, hi) => points(a).some(({ p }) => p[0] >= x0 && p[0] <= x1 && p[1] >= lo - 1e-6 && p[1] <= hi + 1e-6);
+out.attic = { floors: g.floors.length, rooms: [[10, 18], [42, 50]].map(([x0, x1]) => [inRoom(g.attic.base.a, x0, x1, roofY, roofY + .1), inRoom(g.attic.full.a, x0, x1, roofY + 2.6, roofY + 2.8), inRoom(g.attic.low.a, x0, x1, roofY + 1, roofY + 1.2)]) };
+const top = a => Math.max(...points(a).map(v => v.p[1])), one = g.floors.find(f => f.f === 1);
+out.partition = { full: top(one.full.a), low: top(one.low.a) };
+out.hidden = sides.map(s => [s.side, M.wallHidden(s.n, -.5, true), M.wallHidden(s.n, -.5, false)]);
+out.follow = [M.followFloor('all'), M.followFloor('3')];
+M.setCut(false); out.follow.push(M.followFloor('3'), M.followFloor('all'), M.followFloor('-2'), M.followFloor('99'), M.followFloor('0'), M.followFloor('20'));
+out.roof = { all: M.roofShown('all', 20, false), allCut: M.roofShown('all', 20, true), roofCut: M.roofShown('99', 20, true), floor3: M.roofShown('3', 20, false), top: M.roofShown('20', 20, true) };
+window.CampusDeviceMap = { badgeGroups: () => [1, 4, 5, 12, 20, 99].map(f => ({ key: String(f), b: 'A', f, x: 20, y: 25 })) };
+out.badges = {};
+for (const f of ['all', '3', '5', '12', '20', '99']) { globalThis.floor = f; out.badges[f] = M.deviceGroups().map(x => x.f); }
+console.log(JSON.stringify(out));
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 외관·단면 시험을 건너뜁니다.')
+class ExteriorAndSection(unittest.TestCase):
+    """외관 기본, 한 층은 단면, 벽 선분과 실제 개구부, 옥상 실, 고층 장비 배지."""
+
+    @classmethod
+    def setUpClass(cls):
+        res = subprocess.run(['node', '-e', VIEW_NODE, str(WEB / 'map3d.js'), str(WEB / 'app.js')], capture_output=True, text=True, encoding='utf-8', timeout=60)
+        if res.returncode:
+            raise AssertionError(res.stderr)
+        cls.out = json.loads(res.stdout)
+
+    def test_section_is_off_by_default_and_follows_the_chosen_floor(self):
+        # 전체=외관, 한 층=단면, 직접 끈 것은 같은 층에서 유지, 지하는 단면, 옥상·실외는 외관
+        self.assertEqual(self.out['follow'], [False, True, False, False, True, False, False, True])
+        self.assertNotRegex((WEB / 'index.html').read_text(encoding='utf-8'), r'id="cut3d"[^>]*checked')
+
+    def test_outline_is_four_segments_with_outward_normals(self):
+        o = {s['side']: s for s in self.out['outline']}
+        self.assertEqual({k: v['n'] for k, v in o.items()}, {'n': [0, -1], 's': [0, 1], 'e': [1, 0], 'w': [-1, 0]})
+        self.assertEqual({k: v['len'] for k, v in o.items()}, {'n': 40, 's': 40, 'e': 12, 'w': 12})
+
+    def test_only_camera_side_walls_are_hidden_in_section(self):
+        self.assertEqual({s: (cut, whole) for s, cut, whole in self.out['hidden']},
+                         {'s': (True, False), 'w': (True, False), 'n': (False, False), 'e': (False, False)})
+
+    def test_doors_come_from_room_data_and_replace_windows(self):
+        o = self.out['open']
+        door = [x for x in o['1s'] if x.get('door')]
+        self.assertEqual(len(door), 1)
+        self.assertAlmostEqual(door[0]['u0'], 18, places=6)                 # 남쪽 40m의 가운데 10%
+        self.assertAlmostEqual(door[0]['u1'], 22, places=6)
+        self.assertEqual(len([x for x in o['1w'] if x.get('door')]), 1)
+        self.assertFalse(any(x.get('door') for k in ('1n', '1e', '2s') for x in o[k]))
+        for wall in o.values():
+            for a, b in zip(wall, wall[1:]):
+                self.assertLessEqual(a['u1'], b['u0'])                       # 개구부끼리 겹치지 않음
+        self.assertGreater(len(o['2s']), len([x for x in o['1s'] if not x.get('door')]))
+        self.assertEqual(o['-1s'], [])                                       # 지하에는 창이 없음
+
+    def test_windows_and_doors_are_real_openings_in_the_wall(self):
+        self.assertEqual(self.out['holes'], {'window': False, 'door': False, 'pier': True, 'sill': True})
+
+    def test_wall_builder_accepts_a_segment_at_any_angle(self):
+        u0, u1, v0, v1 = self.out['slant']
+        self.assertAlmostEqual(u0, 0, places=6)
+        self.assertAlmostEqual(u1, 10, places=6)
+        self.assertGreaterEqual(v0, -.3 - 1e-6)
+        self.assertLessEqual(v1, .08 + 1e-6)
+
+    def test_partitions_are_lowered_for_section(self):
+        self.assertAlmostEqual(self.out['partition']['full'], 2.9, delta=.3)
+        self.assertAlmostEqual(self.out['partition']['low'], 1.1, places=6)
+
+    def test_roof_rooms_are_built(self):
+        self.assertEqual(self.out['attic'], {'floors': 25, 'rooms': [[True] * 3, [True] * 3]})
+        r = self.out['roof']
+        self.assertEqual(r['all'], {'slab': True, 'attic': True})
+        self.assertEqual(r['roofCut'], {'slab': True, 'attic': True})
+        self.assertEqual(r['allCut'], {'slab': False, 'attic': False})
+        self.assertEqual(r['floor3'], {'slab': False, 'attic': False})
+        self.assertEqual(r['top'], {'slab': False, 'attic': False})
+
+    def test_device_badges_above_the_chosen_floor_are_hidden_up_to_floor_20(self):
+        self.assertEqual(self.out['badges'], {'all': [1, 4, 5, 12, 20, 99], '3': [1], '5': [1, 4, 5], '12': [1, 4, 5, 12],
+                                              '20': [1, 4, 5, 12, 20], '99': [1, 4, 5, 12, 20, 99]})
 
 
 class Floors(unittest.TestCase):

@@ -10,8 +10,8 @@ window.Map3D = (() => {
     metal: '#8b98a8', dark: '#27313f', white: '#f7f8fa', board: '#3f6b57', grass: '#a3c285', soil: '#a58a6c', trunk: '#8a6a4b', leaf: '#6f9e5a', leaf2: '#88b36d', stand: '#cbd3dd',
     base: '#cfc8bb', conn: '#a9cbe8', pole: '#e5e9ef' }).map(([k, v]) => [k, rgb(v)]));
   const ROOT = () => document.getElementById('stage3d');
-  let gl, cv, labels, main, depth, shadowTex, shadowFb, texArr, ok = null, active = false, dirty = true, raf = 0, sig = '', parts = [], ground = null, VP = null, cones = null, markers = [];
-  const view = { cut: true, yaw: -0.5, pitch: 0.55, dist: 150, tx: 50, ty: 0, tz: 50 };
+  let gl, cv, labels, main, depth, shadowTex, shadowFb, texArr, ok = null, active = false, dirty = true, raf = 0, sig = '', parts = [], ground = null, VP = null, cones = null, markers = [], cutFloor = null;
+  const view = { cut: false, yaw: -0.5, pitch: 0.55, dist: 150, tx: 50, ty: 0, tz: 50 };
   const SM = 2048;
 
   // 꼭짓점 하나 = 위치3·법선3·색3·무늬 좌표2·무늬 번호1(-1이면 무늬 없음, 100 이상이면 투명한 곳을 뚫는 바닥 그림).
@@ -53,6 +53,15 @@ window.Map3D = (() => {
       for (let i = 0; i < v.length; i += STRIDE) {
         const x = v[i], z = v[i + 2], nx = v[i + 3], nz = v[i + 5];
         this.a.push(ox + x * co - z * si, oy + v[i + 1], oz + x * si + z * co, nx * co - nz * si, v[i + 4], nx * si + nz * co, ...v.slice(i + 6, i + STRIDE));
+      }
+      return this;
+    }
+    // 벽 선분 좌표(x: 시작점에서 끝점 쪽, z: 바깥쪽)로 만든 모양을 선분 자리에 옮겨 붙입니다. 선분 방향은 어느 각도여도 됩니다.
+    along(g, seg, oy) {
+      const [ax, az] = seg.a, len = segLength(seg), tx = (seg.b[0] - ax) / len, tz = (seg.b[1] - az) / len, [nx, nz] = seg.n, v = g.a;
+      for (let i = 0; i < v.length; i += STRIDE) {
+        const u = v[i], w = v[i + 2], mu = v[i + 3], mw = v[i + 5];
+        this.a.push(ax + u * tx + w * nx, oy + v[i + 1], az + u * tz + w * nz, mu * tx + mw * nx, v[i + 4], mu * tz + mw * nz, ...v.slice(i + 6, i + STRIDE));
       }
       return this;
     }
@@ -125,16 +134,19 @@ window.Map3D = (() => {
   const floorY = f => f < 0 ? f * FH : (f - 1) * FH;   // 지하 -1~-5는 땅 아래, 옥상(ROOF)은 따로 계산
   // 고른 층까지만 그립니다. 지하 층을 고르면 그 층까지 땅 아래만 보입니다.
   // 99는 '층 제한 없음(옥상 포함 전부)'이라는 뜻의 예약값입니다. 서버 상한(지상 20)보다 커서 층 번호와 겹치지 않습니다.
-  function maxFloor() { return floor === 'all' || ['0', 'unknown', String(ROOF)].includes(floor) ? 99 : +floor; }
+  const limitOf = v => v === 'all' || ['0', 'unknown', String(ROOF)].includes(v) ? 99 : +v;
+  function maxFloor() { return limitOf(floor); }
+  // 전체·옥상·실외는 외관, 한 층(지상·지하)을 고르면 단면. 고른 층이 바뀔 때만 바꾸므로 직접 누른 체크는 그대로 남습니다.
+  function followFloor(v) { if (v !== cutFloor) { cutFloor = v; view.cut = limitOf(v) !== 99; } return view.cut; }
 
-  function furnish(g, type, x0, z0, w, d, y) {
+  function furnish(g, type, x0, z0, w, d, y, tall) {
     const desk = (x, z) => { g.box(x, y + .62, z, .9, .07, .6, C.desk); g.box(x - .38, y, z, .06, .62, .5, C.metal); g.box(x + .38, y, z, .06, .62, .5, C.metal); g.box(x, y + .38, z + .55, .42, .05, .4, C.chair); };
     const cx = x0 + w / 2, cz = z0 + d / 2;
     if (type === 'classroom' && w > 4 && d > 4) {
       const nx = Math.max(1, Math.min(6, Math.floor((w - 1.2) / 1.5))), nz = Math.max(1, Math.min(5, Math.floor((d - 3) / 1.4)));
       for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) desk(x0 + .6 + (w - 1.2) * (i + .5) / nx, z0 + 2.2 + (d - 3.2) * (j + .3) / nz);
       g.box(cx, y + 1, z0 + .2, Math.min(w * .6, 4.5), 1.2, .06, C.board, { s: LAYER.blackboard_math }); g.box(x0 + .9, y, z0 + 1, 1.2, .9, .55, C.desk);
-      g.box(cx, y + 1.1, z0 + d + .14, Math.min(w * .4, 3), 1, .05, rgb('#c99a62'), { n: LAYER.corkboard });
+      tall.box(cx, y + 1.1, z0 + d + .14, Math.min(w * .4, 3), 1, .05, rgb('#c99a62'), { n: LAYER.corkboard });
     } else if (type === 'office' && w > 4 && d > 4) {
       for (const i of [-.25, .25]) for (const j of [-.22, .22]) desk(cx + w * i, cz + d * j);
       g.box(x0 + .4, y, cz, .4, 1.5, Math.min(d * .5, 3), C.metal);
@@ -151,35 +163,94 @@ window.Map3D = (() => {
     g.put(furnitureGeo(it.kind, w, d), q.x + q.w * (it.x + it.w / 2) / 100, y, q.z + q.d * (it.y + it.d / 2) / 100, +it.rot || 0);
   }
   function rectOf(b, r) { return { x: b.x + b.w * r.x / 100, z: b.y + b.d * r.y / 100, w: b.w * r.w / 100, d: b.d * r.d / 100 }; }
+  // 건물 외곽선 = 벽 선분 목록(시작점 a, 끝점 b는 [x, z], 바깥 법선 n). 지금은 직사각형이라 4개이고, 곡선은 짧은 선분 여러 개로 늘리면 됩니다.
+  // side는 출입문 자료(n·s·e·w 벽)와 잇는 이름일 뿐, 벽을 만들고 숨기는 데에는 쓰지 않습니다.
+  function outline(b) {
+    const l = b.x, r = b.x + b.w, n = b.y, s = b.y + b.d;
+    return [{ side: 's', a: [l, s], b: [r, s], n: [0, 1] }, { side: 'e', a: [r, s], b: [r, n], n: [1, 0] }, { side: 'n', a: [r, n], b: [l, n], n: [0, -1] }, { side: 'w', a: [l, n], b: [l, s], n: [-1, 0] }];
+  }
+  const segLength = s => Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]);
+  // 단면에서는 카메라 쪽을 향한 벽을 숨깁니다.
+  const wallHidden = (n, yaw, cut) => cut && n[0] * Math.sin(yaw) + n[1] * Math.cos(yaw) > .12;
+  // 벽 선분의 개구부(u0~u1: 시작점에서의 거리, y0~y1: 층 바닥에서의 높이), u 순서. 출입문은 실 자료의 door 자리, 창은 지상층의 남은 자리에 냅니다.
+  const SILL = 1, HEAD = 2.65, DOOR_H = 2.4;
+  function openings(b, f, seg) {
+    const L = segLength(seg), tx = (seg.b[0] - seg.a[0]) / L, tz = (seg.b[1] - seg.a[1]) / L, doors = [], windows = [];
+    const spans = roomsFor(partId(b), f).filter(r => r.type === 'door').map(r => attachedDoor(r)).filter(r => r.wall === seg.side).map(r => {
+      const across = r.wall === 'n' || r.wall === 's';
+      const [p, q] = [-1, 1].map(k => { const v = (r.offset + k * r.span / 2) / 100; return across ? (b.x + b.w * v - seg.a[0]) * tx : (b.y + b.d * v - seg.a[1]) * tz; });
+      return [Math.max(WALL, Math.min(p, q)), Math.min(L - WALL, Math.max(p, q))];
+    }).filter(([p, q]) => q - p > .2).sort((p, q) => p[0] - q[0]);
+    for (const [u0, u1] of spans) { const last = doors[doors.length - 1]; if (last && u0 <= last.u1 + .1) last.u1 = Math.max(last.u1, u1); else doors.push({ door: true, u0, u1, y0: 0, y1: DOOR_H }); }
+    const n = Math.max(2, Math.round(L / 4.1)), s = L / n;
+    for (let i = 0; f > 0 && i < n; i++) { const u0 = s * (i + .18), u1 = s * (i + .82); if (!doors.some(d => u0 < d.u1 + .2 && u1 > d.u0 - .2)) windows.push({ u0, u1, y0: SILL, y1: HEAD }); }
+    return [...doors, ...windows].sort((p, q) => p.u0 - q.u0);
+  }
+  // 벽 하나: 개구부 사이의 기둥, 개구부 아래·위의 벽으로 나눠 만들고, 개구부 안쪽에 창틀·유리(불투명)나 문짝을 넣습니다.
+  function wallGeo(b, f, seg, conn) {
+    const g = new Geo(), L = segLength(seg), H = FH - .35, col = conn ? rgb('#d6e8f6') : C.wall, tex = conn ? NOTEX : PAINT;
+    // u: 벽을 따라, y: 높이, v: 바깥면(0)에서의 거리(안쪽이 음수)
+    const put = (u0, u1, y0, y1, v0, v1, c, t = NOTEX) => { if (u1 - u0 > 1e-6 && y1 - y0 > 1e-6) g.box((u0 + u1) / 2, y0, (v0 + v1) / 2, u1 - u0, y1 - y0, v1 - v0, c, t); };
+    const wall = (u0, u1, y0, y1) => put(u0, u1, y0, y1, -WALL, 0, col, tex);
+    let u = 0;
+    for (const o of openings(b, f, seg)) {
+      const { u0, u1, y0, y1 } = o, m = (u0 + u1) / 2, t = .08;
+      wall(u, u0, 0, H); wall(u0, u1, 0, y0); wall(u0, u1, y1, H); u = u1;
+      put(u0, u1, y0, y1, -.2, -.16, o.door ? rgb(ROOM_TYPES.door.color) : C.glass);
+      for (const [p, q] of [[u0, u0 + t], [m - t / 2, m + t / 2], [u1 - t, u1]]) put(p, q, y0, y1, -.16, -.1, C.frame);
+      put(u0, u1, y1 - t, y1, -.16, -.1, C.frame);
+      if (!o.door) { put(u0, u1, y0, y0 + t, -.16, -.1, C.frame); put(u0 - .06, u1 + .06, y0 - .08, y0, -.05, .08, C.frame); }
+    }
+    wall(u, L, 0, H);
+    return new Geo().along(g, seg, floorY(f));
+  }
+  // 한 층의 실: base는 늘 보이는 바닥·가구, full은 외관용 높은 칸막이, low는 단면용 낮은 칸막이(1.1m).
+  // 옥상(ROOF)의 실은 지붕 위에 놓고 full에서는 지붕을 덮은 옥탑으로, low에서는 낮은 칸막이로 그립니다.
+  const PARTITION = 2.9, LOW = 1.1, PENTHOUSE = 2.6;
   function floorGeo(b, f, conn) {
-    const g = new Geo(), y = floorY(f), cx = b.x + b.w / 2, cz = b.y + b.d / 2;
-    g.box(cx, y - .35, cz, b.w + .3, .35, b.d + .3, conn ? C.conn : C.slab);
+    const base = new Geo(), full = new Geo(), low = new Geo(), roof = f === ROOF, y = roof ? floorY(Math.max(...b.fs) + 1) + .21 : floorY(f), cx = b.x + b.w / 2, cz = b.y + b.d / 2;
+    if (!roof) base.box(cx, y - .35, cz, b.w + .3, .35, b.d + .3, conn ? C.conn : C.slab);
+    // 바깥벽에 닿는 칸막이·계단은 벽 안쪽에 머물게 해 창과 겹치지 않게 합니다.
+    const inset = roof ? 0 : WALL - .02;
+    const inner = q => { const x = Math.max(q.x, b.x + inset), z = Math.max(q.z, b.y + inset); return { x, z, w: Math.min(q.x + q.w, b.x + b.w - inset) - x, d: Math.min(q.z + q.d, b.y + b.d - inset) - z }; };
     for (const r of roomsFor(partId(b), f)) {
       const t = ROOM_TYPES[r.type] || ROOM_TYPES.other, q = rectOf(b, r);
-      if (r.type === 'door') { const th = Math.max(.4, Math.min(q.w, q.d)); g.box(q.x + q.w / 2, y, q.z + q.d / 2, q.w >= q.d ? q.w : th, 2.2, q.d > q.w ? q.d : th, rgb(t.color)); continue; }
-      const fl = FLOOR_TEX[r.type];
-      g.box(q.x + q.w / 2, y, q.z + q.d / 2, q.w, .05, q.d, rgb(t.color), fl ? { top: LAYER[fl[0]], k: fl[1] } : NOTEX);
-      if (r.type !== 'corridor') for (const [px, pz, pw, pd] of [[q.x + q.w / 2, q.z, q.w, .14], [q.x + q.w / 2, q.z + q.d, q.w, .14], [q.x, q.z + q.d / 2, .14, q.d], [q.x + q.w, q.z + q.d / 2, .14, q.d]]) g.box(px, y, pz, pw, 2.9, pd, C.wallIn, PAINT);
+      if (r.type === 'door') {
+        const th = Math.max(.4, Math.min(q.w, q.d)), w = q.w >= q.d ? q.w : th, d = q.d > q.w ? q.d : th, x = q.x + q.w / 2, z = q.z + q.d / 2;
+        // 층의 출입문은 벽의 개구부(wallGeo)로 그리고, 벽을 숨겨도 자리가 보이게 문턱만 남깁니다. 옥상에는 바깥벽이 없어 문을 세웁니다.
+        if (roof) { full.box(x, y, z, w, 2.2, d, rgb(t.color)); low.box(x, y, z, w, LOW, d, rgb(t.color)); } else base.box(x, y, z, w, .07, d, rgb(t.color));
+        continue;
+      }
+      const fl = FLOOR_TEX[r.type], m = inner(q);
+      base.box(q.x + q.w / 2, y, q.z + q.d / 2, q.w, .05, q.d, rgb(t.color), fl ? { top: LAYER[fl[0]], k: fl[1] } : NOTEX);
+      if (r.type !== 'corridor') {
+        // 층에서는 건물 바깥선에 있는 변을 바깥벽이 대신합니다.
+        const sides = [[roof || q.z > b.y + .25, q.x + q.w / 2, q.z, m.w, .14], [roof || q.z + q.d < b.y + b.d - .25, q.x + q.w / 2, q.z + q.d, m.w, .14], [roof || q.x > b.x + .25, q.x, q.z + q.d / 2, .14, m.d], [roof || q.x + q.w < b.x + b.w - .25, q.x + q.w, q.z + q.d / 2, .14, m.d]];
+        for (const [used, px, pz, pw, pd] of sides) {
+          if (!used) continue; const x = pw > pd ? m.x + m.w / 2 : px, z = pw > pd ? pz : m.z + m.d / 2;
+          full.box(x, y, z, pw, roof ? PENTHOUSE : PARTITION, pd, roof ? C.wall : C.wallIn, PAINT);
+          low.box(x, y, z, pw, LOW, pd, C.wallIn, PAINT);
+        }
+        if (roof) full.box(q.x + q.w / 2, y + PENTHOUSE, q.z + q.d / 2, q.w - .1, .15, q.d - .1, rgb(t.color));
+      }
       const placedFurniture = furnitureIn(b, f, r);
-      if (placedFurniture.length) { for (const it of placedFurniture) putFurniture(g, it, q, y + .05); }
-      else if (r.type === 'stairs') { const along = q.w >= q.d, n = 8; for (let i = 0; i < n; i++) { const h = .38 * (i + 1); along ? g.box(q.x + q.w * (i + .5) / n, y, q.z + q.d / 2, q.w / n, h, q.d * .8, C.slab) : g.box(q.x + q.w / 2, y, q.z + q.d * (i + .5) / n, q.w * .8, h, q.d / n, C.slab); } }
-      else furnish(g, r.type, q.x + .2, q.z + .2, q.w - .4, q.d - .4, y);
+      if (placedFurniture.length) { for (const it of placedFurniture) putFurniture(base, it, q, y + .05); }
+      else if (r.type === 'stairs') { const g = roof ? low : base, along = m.w >= m.d, n = 8; for (let i = 0; i < n; i++) { const h = .38 * (i + 1); along ? g.box(m.x + m.w * (i + .5) / n, y, m.z + m.d / 2, m.w / n, h, m.d * .8, C.slab) : g.box(m.x + m.w / 2, y, m.z + m.d * (i + .5) / n, m.w * .8, h, m.d / n, C.slab); } }
+      else furnish(base, r.type, q.x + .2, q.z + .2, q.w - .4, q.d - .4, y, full);
     }
-    return g;
-  }
-  function wallGeo(b, f, side, conn) {
-    const g = new Geo(), y = floorY(f), H = FH - .35, long = side === 'n' || side === 's', L = long ? b.w : b.d, sg = side === 's' || side === 'e' ? 1 : -1, cx = b.x + b.w / 2, cz = b.y + b.d / 2, off = (long ? b.d : b.w) / 2 - WALL / 2;
-    const put = (u, yy, w, h, t, c, x = NOTEX) => long ? g.box(cx + u, y + yy, cz + sg * off, w, h, t, c, x) : g.box(cx + sg * off, y + yy, cz + u, t, h, w, c, x);
-    put(0, 0, L, H, WALL, conn ? rgb('#d6e8f6') : C.wall, conn ? NOTEX : PAINT);
-    const n = Math.max(2, Math.round(L / 4.1)), s = L / n;
-    for (let i = 0; i < n; i++) { const u = -L / 2 + s * (i + .5); put(u, 1, s * .74, 1.65, WALL + .1, C.frame); for (const k of [-1, 1]) put(u + k * s * .18, 1.1, s * .32, 1.45, WALL + .16, C.glass); }
-    return g;
+    return { base, full, low };
   }
   function roofGeo(b, top) {
     const g = new Geo(), y = floorY(top + 1) - .35, cx = b.x + b.w / 2, cz = b.y + b.d / 2;
     g.box(cx, y, cz, b.w + .6, .5, b.d + .6, C.wall); g.box(cx, y + .5, cz, b.w, .06, b.d, C.roof);
     for (const [x, z, w, d] of [[cx, b.y - .25, b.w + .6, .3], [cx, b.y + b.d + .25, b.w + .6, .3], [b.x - .25, cz, .3, b.d + .6], [b.x + b.w + .25, cz, .3, b.d + .6]]) g.box(x, y + .5, z, w, .8, d, C.wall);
     return g;
+  }
+  // 건물·통로 하나의 모양 전부: 층마다 실과 벽 선분, 지붕과 그 위의 옥상 실.
+  function partGeo(b, conn) {
+    const fs = [...(conn ? [] : basementList(b)), ...[...b.fs].filter(f => f >= 1).sort((a, c) => a - c)], top = Math.max(...b.fs);
+    const floors = fs.map(f => ({ f, ...floorGeo(b, f, conn), walls: outline(b).map(s => ({ n: s.n, geo: wallGeo(b, f, s, conn) })) }));
+    return { top, floors, attic: floorGeo(b, ROOF, conn), roof: roofGeo(b, top) };
   }
   const rnd = (i => () => (i = (i * 16807) % 2147483647) / 2147483647)(11);
   function groundGeo() {
@@ -197,31 +268,34 @@ window.Map3D = (() => {
 
   // ---------------------------------------------------------------- 장면 만들기
   function build() {
-    for (const p of parts) { p.floors.forEach(f => { del(f.floor); Object.values(f.walls).forEach(del); }); del(p.roof); }
+    const delRooms = r => [r.base, r.full, r.low].forEach(del);
+    for (const p of parts) { p.floors.forEach(f => { delRooms(f); f.walls.forEach(w => del(w.mesh)); }); delRooms(p.attic); del(p.roof); del(p.pad); }
     del(ground); parts = [];
     ground = mesh(groundGeo());
     for (const [list, conn] of [[BLDGS, false], [CONNS, true]]) for (const b of list) {
       if (!live(b)) continue;
-      const fs = [...(conn ? [] : basementList(b)), ...[...b.fs].filter(f => f >= 1).sort((a, c) => a - c)], top = Math.max(...b.fs), floors = [];
-      for (const f of fs) floors.push({ f, floor: mesh(floorGeo(b, f, conn)), walls: Object.fromEntries('nsew'.split('').map(s => [s, mesh(wallGeo(b, f, s, conn))])) });
-      const base = b.fs[0] > 1 ? mesh(new Geo().box(b.x + b.w / 2, -.04, b.y + b.d / 2, b.w - .4, floorY(b.fs[0]) - .35 + .04, b.d - .4, C.base)) : null;
-      parts.push({ b, conn, floors, top, base, roof: mesh(roofGeo(b, top)) });
+      const g = partGeo(b, conn), rooms = r => ({ base: mesh(r.base), full: mesh(r.full), low: mesh(r.low) });
+      const floors = g.floors.map(f => ({ f: f.f, ...rooms(f), walls: f.walls.map(w => ({ n: w.n, mesh: mesh(w.geo) })) }));
+      const pad = b.fs[0] > 1 ? mesh(new Geo().box(b.x + b.w / 2, -.04, b.y + b.d / 2, b.w - .4, floorY(b.fs[0]) - .35 + .04, b.d - .4, C.base)) : null;
+      parts.push({ b, conn, floors, top: g.top, pad, attic: rooms(g.attic), roof: mesh(g.roof) });
     }
     dirty = true;
   }
-  const NORMAL = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] };
+  // 지붕은 맨 위층까지 보일 때 외관에서(또는 옥상 층을 골랐을 때) 덮고, 옥상 실은 층 제한이 없을 때 지붕과 함께 보입니다.
+  function roofShown(v, top, cut) { const slab = Math.min(limitOf(v), top) === top && (!cut || v === String(ROOF)); return { slab, attic: slab && limitOf(v) === 99 }; }
   const I4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   function items() {
-    const maxF = maxFloor(), out = maxF < 0 ? [] : [[ground, I4]], cx = Math.sin(view.yaw), cz = Math.cos(view.yaw);
+    const maxF = maxFloor(), out = maxF < 0 ? [] : [[ground, I4]], add = (...m) => m.forEach(x => out.push([x, I4]));
     for (const p of parts) {
       if (!shown(p.b)) continue;
-      const topShown = Math.min(maxF, p.top); if (p.base && maxF > 0) out.push([p.base, I4]);
+      const topShown = Math.min(maxF, p.top), roof = roofShown(floor, p.top, view.cut); if (p.pad && maxF > 0) add(p.pad);
       for (const f of p.floors) {
-        if (f.f > topShown || f.f < 0 && maxF > 0) continue; out.push([f.floor, I4]);
-        const open = view.cut;
-        for (const s of 'nsew') { const [u, v] = NORMAL[s]; if (open && u * cx + v * cz > .12) continue; out.push([f.walls[s], I4]); }
+        if (f.f > topShown || f.f < 0 && maxF > 0) continue;
+        add(f.base, view.cut ? f.low : f.full);
+        for (const w of f.walls) if (!wallHidden(w.n, view.yaw, view.cut)) add(w.mesh);
       }
-      if (!view.cut && topShown === p.top) out.push([p.roof, I4]);
+      if (roof.slab) add(p.roof);
+      if (roof.attic) add(p.attic.base, view.cut ? p.attic.low : p.attic.full);
     }
     return out;
   }
@@ -350,7 +424,7 @@ precision mediump float;void main(){}`;
     const list = window.CampusDeviceMap?.badgeGroups?.() || [], maxF = maxFloor(), out = [];
     for (const g of list) {
       if (g.f < 0 && maxFloor() > 0 || !belongsToBuilding(g.b || 'unknown', selectedBuilding())) continue;
-      if (g.f >= 1 && g.f <= 4 && g.f > maxF) continue;
+      if (g.f >= 1 && g.f > maxF) continue;   // 고른 층보다 위(옥상 포함)의 배지는 숨깁니다.
       const part = [...BLDGS, ...CONNS].find(b => b.id === g.b && live(b)), roof = part ? Math.max(...part.fs) : 4;
       const y = g.f === 0 ? 1.6 : g.f === ROOF ? floorY(roof + 1) + 1 : floorY(g.f) + 1.6;
       out.push({ ...g, p: [g.x, y, g.y] });
@@ -387,27 +461,29 @@ precision mediump float;void main(){}`;
     document.getElementById('reset3d').addEventListener('click', () => { fit(); dirty = true; });
     new ResizeObserver(() => { dirty = true; }).observe(cv);
   }
-  // 도구줄(.bar3d)이 캔버스 위쪽을 가린 만큼(비율)과 지하 깊이를 시점 계산에 넘깁니다.
+  // 도구줄은 캔버스 밖에 있어 가리는 높이가 없습니다. 지하 깊이와 가장 높은 건물의 거리만 시점 계산에 넘깁니다.
   function fit() {
-    const list = [...BLDGS, ...CONNS], bar = cv && cv.parentElement && cv.parentElement.querySelector('.bar3d');
-    const asp = cv && cv.clientHeight ? cv.clientWidth / cv.clientHeight : 1.6, top = bar && cv.clientHeight ? (bar.offsetTop + bar.offsetHeight) / cv.clientHeight : 0;
+    const list = [...BLDGS, ...CONNS], asp = cv && cv.clientHeight ? cv.clientWidth / cv.clientHeight : 1.6;
     const below = Math.max(0, ...list.filter(live).map(b => Number.isInteger(b.bf) ? b.bf : 0)) * FH, H = heightOf(list), cx = SITE.x + SITE.w / 2, cz = SITE.y + SITE.d / 2;
     // 가장 높은 건물(들)의 모서리가 부지 중심(시점 목표)에서 가장 멀리 떨어진 거리
     const reach = Math.max(0, ...list.filter(b => live(b) && (Math.max(...b.fs) + 1) * FH >= H).flatMap(b => [b.x, b.x + b.w].flatMap(x => [b.y, b.y + b.d].map(z => Math.hypot(x - cx, z - cz)))));
-    Object.assign(view, { yaw: -.5, pitch: PITCH, ...viewFor(SITE, H, asp, top, below, reach), tx: SITE.x + SITE.w / 2, tz: SITE.y + SITE.d / 2 });
+    Object.assign(view, { yaw: -.5, pitch: PITCH, ...viewFor(SITE, H, asp, 0, below, reach), tx: SITE.x + SITE.w / 2, tz: SITE.y + SITE.d / 2 });
   }
+  const bar = () => document.getElementById('bar3d');
 
   function open() {
     if (active) { sync(); return; } const root = ROOT(); if (ok === false) return;
-    root.hidden = false; root.parentElement.classList.add('is3d');
-    if (ok === null) { try { init(); ok = true; fit(); } catch (err) { ok = false; root.hidden = true; root.parentElement.classList.remove('is3d'); toast('이 PC에서는 입체 3D를 쓸 수 없습니다(WebGL2 필요). 2D·3D 구조도를 이용하세요.'); mode = 3; render(); return; } }
+    root.hidden = false; bar().hidden = false; root.parentElement.classList.add('is3d');
+    if (ok === null) { try { init(); ok = true; fit(); } catch (err) { ok = false; root.hidden = true; bar().hidden = true; root.parentElement.classList.remove('is3d'); toast('이 PC에서는 입체 3D를 쓸 수 없습니다(WebGL2 필요). 2D·3D 구조도를 이용하세요.'); mode = 3; render(); return; } }
     active = true; sig = ''; sync(); if (!raf) frame();
   }
-  function close() { if (!active && ok !== null) return; const root = ROOT(); root.hidden = true; root.parentElement.classList.remove('is3d'); active = false; }
+  function close() { if (!active && ok !== null) return; const root = ROOT(); root.hidden = true; bar().hidden = true; root.parentElement.classList.remove('is3d'); active = false; }
   function sync() {
     if (!active) return; const s = JSON.stringify([BLDGS, CONNS, SITE, FACILITIES, INTERIORS, window.CampusFurniture?.rooms || null]);
-    if (s !== sig) { sig = s; build(); } dirty = true;
+    if (s !== sig) { sig = s; build(); }
+    document.getElementById('cut3d').checked = followFloor(floor); dirty = true;
   }
   // furnitureGeo·textureLayers는 자동 시험(tests/test_map3d.py)이 가구 모양을 확인할 때 씁니다.
-  return { open, close, sync, get active() { return active; }, furnitureGeo: (kind, w, d) => furnitureGeo(kind, w, d).a, placeFurniture: (it, q) => { const g = new Geo(); putFurniture(g, it, q, 0); return g.a; }, textureLayers: LAYERS, stride: STRIDE, heightOf, shadowFor, viewFor, clipFor, maxDist, floorY, floorGeo: (b, f, c) => floorGeo(b, f, c).a, wallGeo: (b, f, side, c) => wallGeo(b, f, side, c).a };
+  return { open, close, sync, get active() { return active; }, furnitureGeo: (kind, w, d) => furnitureGeo(kind, w, d).a, placeFurniture: (it, q) => { const g = new Geo(); putFurniture(g, it, q, 0); return g.a; }, textureLayers: LAYERS, stride: STRIDE, heightOf, shadowFor, viewFor, clipFor, maxDist, floorY, floorGeo: (b, f, c) => { const g = floorGeo(b, f, c); return g.base.a.concat(g.full.a, g.low.a); }, wallGeo: (b, f, side, c) => wallGeo(b, f, typeof side === 'string' ? outline(b).find(s => s.side === side) : side, c).a,
+    outline, openings, wallHidden, roofShown, followFloor, setCut: v => { view.cut = v; }, partGeo, deviceGroups };
 })();
