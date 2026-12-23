@@ -172,7 +172,7 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden && info.signedIn) refresh(); });
   paint();
 
-  window.CampusReminders = { open, refresh, count: () => info.count };
+  window.CampusReminders = { open, refresh, count: () => info.count, forgetCode: () => { code = null; paint(); } };
 })();
 
 // ================================================================ 연수 이수증 취합

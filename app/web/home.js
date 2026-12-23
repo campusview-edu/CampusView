@@ -213,7 +213,7 @@
     const s = staffData, unplaced = camList().filter(c => !camPlaced(c)).length;
     return [
       { f: 'reminders', i: 'remindersNav', t: '기한 알림', d: '마감을 정하고 받을 선생님을 고르면 다가올 때 알려 줍니다.', go: () => el('remindersNav')?.click() },
-      ...(window.CampusTrayInfo?.available && window.CampusTrayInfo.windowsPc ? [{ f: 'reminders', i: 'remindersNav', t: '알림 프로그램 받기', d: '내 PC에 「CampusView 알림」을 받아 기한을 화면 구석에서 알림받습니다.', go: () => window.CampusTrayInfo.download() }] : []),
+      ...(window.CampusTrayInfo?.available && window.CampusTrayInfo.windowsPc ? [{ f: 'reminders', i: 'remindersNav', t: '알림 프로그램 받기', d: '내려받기부터 PC 연결까지 한 창에서 끝냅니다.', go: () => window.CampusTrayInfo.open() }] : []),
       { f: 'staff', i: 'staffNav', t: '학교 생활 안내', d: s ? `교직원 ${s.staff.filter(x => x.active !== false).length}명 · 업무 가이드 ${s.guides.length}개 · 첫 주 체크리스트` : '교직원 연락처·업무분장·업무 가이드', go: () => el('staffNav')?.click() },
       { f: 'timetable', i: 'timetableNav', t: '시간표', d: window.CampusSwaps?.count?.() ? `답하거나 승인할 교체 요청 ${window.CampusSwaps.count()}건이 있습니다.` : window.CampusAlerts?.count?.() ? `확인할 학사일정 알림 ${window.CampusAlerts.count()}건이 있습니다.` : '내 시간표와 학급·교사·교실 시간표, 날짜별 교체를 봅니다.',
         go: () => window.CampusTimetable?.open(window.CampusSwaps?.count?.() ? 'swap' : undefined) },

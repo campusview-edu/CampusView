@@ -193,6 +193,17 @@ class Tray(ReminderBase):
         db.close()
         self.assertNotIn(token, stored)
 
+    def test_setup_window_sees_the_new_pc_while_an_admin_is_signed_in(self):
+        """What the setup window (app/web/tray.js) does in a browser that holds both sign-ins."""
+        both = self.client()
+        both.cookies = {**self.teacher('T001').cookies, **self.admin().cookies}
+        before = self.me(both)
+        self.assertEqual((before['signedIn'], before['devices']), (True, []))
+        status, out = both.post('/api/reminders/code', {}, csrf=before['csrfToken'])      # the teacher's token, not the admin's
+        self.assertEqual((status, out['minutes']), (200, 10), out)
+        self.assertEqual(self.agent('POST', '/api/agent/connect', {'code': out['code'], 'name': '교무실 PC'})[0], 200)
+        self.assertEqual([d['name'] for d in self.me(both)['devices']], ['교무실 PC'])
+
     def test_disconnect_and_password_change_stop_the_tray(self):
         c = self.teacher('T005')
         first, second = self.connect(c, 'A'), self.connect(c, 'B')
