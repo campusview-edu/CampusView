@@ -45,3 +45,16 @@ body:not(.is-admin) [data-admin-only]{display:none!important}#adminDialog{width:
 .bar3d label{display:flex;gap:6px;align-items:center;white-space:nowrap}
 .help3d summary{cursor:pointer;color:var(--muted)}.help3d[open]{flex-basis:100%}.help3d p{margin:6px 0 0;line-height:1.6;color:#334155}
 .canvas-wrap.is3d :is(.hint,.zoom,.compass,.scene-caption){display:none}
+.g3d-name{font-size:13px;font-weight:600}
+body #labels3d .g3d-cam{height:24px;min-height:0;min-width:24px;margin:0;padding:0 5px;line-height:20px}
+#labels3d .g3d-room{position:absolute;transform:translate(-50%,-50%);height:21px;min-height:0;margin:0;padding:0 6px;border:1px solid #94a3b8;border-radius:6px;background:rgba(255,255,255,.94);color:#111827;font:13px/19px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;white-space:nowrap}
+#labels3d button.g3d-room{pointer-events:auto;cursor:pointer}
+#labels3d.picking :is(.g3d-cam,.g3d-dev){pointer-events:none}
+#solidPanel{padding:14px 18px;background:#edf5ff;border-block:1px solid #c5d9f0}#solidPanel[hidden]{display:none}
+#solidPanel p{font-size:12px;line-height:1.6;margin:4px 0;color:#4b6578}#solidError:not(:empty){color:#b91c1c;font-weight:600;font-size:13px}
+.solid-row{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:10px}.solid-row:empty{display:none}#solidLinkGuide{flex-basis:100%;min-height:40px;margin:0}#solidError{min-height:21px}
+.viewer.solid-editing .canvas-wrap{height:clamp(420px,60vh,720px)}
+#solidPanel button[aria-pressed=true]{background:#2563eb;border-color:#2563eb;color:#fff}
+.solid-step{display:inline-flex;align-items:center;gap:6px}.solid-step button{min-width:36px;min-height:36px;font-size:18px;line-height:1}.solid-step output{min-width:40px;text-align:center;font-size:16px;font-weight:650}
+.solid-warn,#solidLinks em{color:#b45309;font-style:normal}
+#solidLinks{list-style:none;margin:8px 0 0;padding:0;max-height:140px;overflow:auto;font-size:13px}#solidLinks li{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:4px 0;border-top:1px solid #d5e3f5}

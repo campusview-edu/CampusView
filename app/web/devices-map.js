@@ -182,6 +182,7 @@
   // ---------------------------------------------------------------- pick a point
   function pick(label, f) {
     if (picking) picking.resolve(null);
+    useSvgMap();   // 위치 클릭은 2D·3D 구조도에서 받습니다
     if (typeof f === 'number' && floor !== String(f) && !session()) selectFloor(String(f));
     document.querySelector('.viewer')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     el('dvPickText').textContent = `'${label || '기기'}' 위치를 지도에서 클릭하세요. 층은 왼쪽 층 버튼으로 바꿀 수 있습니다.`;
@@ -582,6 +583,7 @@
     if (!d || !placed(d)) return;
     if (session()) return note('현재 편집을 먼저 저장하거나 취소해 주세요.');
     if (!belongsToBuilding(d.b || 'unknown', selectedBuilding())) el('building').value = 'all';
+    useSvgMap();   // 위치 강조 표시는 2D·3D 구조도에 있습니다
     focusKey = groupKey(d); if (floor !== String(d.f)) selectFloor(String(d.f)); else redraw();
     document.querySelector('.viewer')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     clearTimeout(locate.t); locate.t = setTimeout(() => { focusKey = null; redraw(); }, 6000);
@@ -763,6 +765,6 @@
     return groups(items().filter(placed)).map(g => ({ key: g.key, x: g.x, y: g.y, b: g.b, f: g.f, storage: g.list.every(d => d.status === '보관'), title: where(g.list[0]),
       parts: summary(g.list).map(it => ({ badge: it.badge, href: it.badge ? badgeHref(it.badge) : null, icon: it.icon, title: it.title, n: it.n })) }));
   }
-  window.CampusDeviceMap = { pick, locate, reload: load, findStaffSeat, badgeGroups, openSpot, badgeOf };
+  window.CampusDeviceMap = { pick, locate, reload: load, findStaffSeat, badgeGroups, openSpot, openRoom, badgeOf };
   load().catch(e => console.warn('기기 정보를 불러오지 못했습니다:', e.message));
 })();
