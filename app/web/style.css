@@ -43,12 +43,14 @@ body:not(.is-admin) [data-admin-only]{display:none!important}#adminDialog{width:
 .g3d-dev{position:absolute;transform:translate(-50%,-100%);display:flex;gap:2px;align-items:center;height:24px;padding:0 6px;border-radius:7px;border:1.5px solid #0f766e;background:#fff;color:#1f2937;font-size:12px;cursor:pointer;pointer-events:auto;box-shadow:0 1px 4px rgba(0,0,0,.3)}.g3d-dev img{width:17px;height:17px}.g3d-dev i{font-style:normal}.g3d-dev b{font-weight:650;margin-right:4px}.g3d-dev b:last-child{margin-right:0}.g3d-dev.store{background:#fef3c7;border-color:#b45309}
 .bar3d{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:6px 20px;border-bottom:1px solid var(--line);background:#f8faff;font-size:12px}.bar3d[hidden]{display:none}
 .bar3d label{display:flex;gap:6px;align-items:center;white-space:nowrap}
+.bar3d .explode3d input{width:96px;accent-color:var(--primary,#2563eb);cursor:pointer}.bar3d .explode3d input:disabled{cursor:not-allowed;opacity:.5}.bar3d .explode3d output{min-width:34px;color:var(--muted,#64748b);font-variant-numeric:tabular-nums}
 .help3d summary{cursor:pointer;color:var(--muted)}.help3d[open]{flex-basis:100%}.help3d p{margin:6px 0 0;line-height:1.6;color:#334155}
 .canvas-wrap.is3d :is(.hint,.zoom,.compass,.scene-caption){display:none}
 .g3d-name{font-size:13px;font-weight:600}
 body #labels3d .g3d-cam{height:24px;min-height:0;min-width:24px;margin:0;padding:0 5px;line-height:20px}
 #labels3d .g3d-room{position:absolute;transform:translate(-50%,-50%);height:21px;min-height:0;margin:0;padding:0 6px;border:1px solid #94a3b8;border-radius:6px;background:rgba(255,255,255,.94);color:#111827;font:13px/19px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;white-space:nowrap}
 #labels3d button.g3d-room{pointer-events:auto;cursor:pointer}
+#labels3d .g3d-floor{position:absolute;transform:translate(-50%,-50%);height:20px;min-height:0;margin:0;padding:0 6px;border:1px solid #3b82f6;border-radius:10px;background:rgba(239,246,255,.95);color:#1e40af;font-size:12px;font-weight:700;line-height:18px;white-space:nowrap}
 #labels3d.picking :is(.g3d-cam,.g3d-dev){pointer-events:none}
 #solidPanel{padding:14px 18px;background:#edf5ff;border-block:1px solid #c5d9f0}#solidPanel[hidden]{display:none}
 #solidPanel p{font-size:12px;line-height:1.6;margin:4px 0;color:#4b6578}#solidError:not(:empty){color:#b91c1c;font-weight:600;font-size:13px}

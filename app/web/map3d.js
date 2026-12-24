@@ -13,7 +13,8 @@ window.Map3D = (() => {
   const ROOT = () => document.getElementById('stage3d');
   let picker = null, marks = null, needFit = false, auto = false, focus = null, seen = '', watcher = null;
   let gl, cv, labels, main, depth, shadowTex, shadowFb, texArr, ok = null, active = false, dirty = true, raf = 0, sig = '', parts = [], ground = null, VP = null, cones = null, markers = [], cutFloor = null;
-  const view = { cut: false, yaw: -0.5, pitch: 0.55, dist: 150, tx: 50, ty: 0, tz: 50 };
+  const view = { cut: false, explode: 0, yaw: -0.5, pitch: 0.55, dist: 150, tx: 50, ty: 0, tz: 50 };
+  const EXPLODE_MAX = 3, EXPLODE_STEP = 4;
   const SM = 2048;
 
   // 꼭짓점 하나 = 위치3·법선3·색3·무늬 좌표2·무늬 번호1(-1이면 무늬 없음, 100 이상이면 투명한 곳을 뚫는 바닥 그림).
@@ -133,7 +134,15 @@ window.Map3D = (() => {
   const live = b => !b.deleted && b.fs && b.fs.length;
   const partId = b => interiorPartId(b);
   const shown = b => belongsToBuilding(b.id, selectedBuilding());
-  const floorY = f => f < 0 ? f * FH : (f - 1) * FH;   // 지하 -1~-5는 땅 아래, 옥상(ROOF)은 따로 계산
+  const maxBasementCount = () => typeof BLDGS === 'undefined' ? 0 : Math.max(0, ...BLDGS.filter(live).map(b => Number.isInteger(b.bf) ? b.bf : 0));
+  const explodeGap = () => !picker && typeof floor !== 'undefined' && floor === 'all' && view.explode > 0 ? view.explode * EXPLODE_STEP : 0;
+  const exploding = () => explodeGap() > 0;
+  const floorY = f => {
+    const idx = f < 0 ? f : f - 1, g = explodeGap();
+    if (!g) return idx * FH;
+    const bf = maxBasementCount();
+    return (idx + bf) * (FH + g) + (bf > 0 ? .35 : 0);
+  };   // 지하 -1~-5는 땅 아래(층 벌리기 때는 지하 깊이만큼 위로 올려 드러냄), 옥상(ROOF)은 따로 계산
   // 고른 층까지만 그립니다. 지하 층을 고르면 그 층까지 땅 아래만 보입니다.
   // 99는 '층 제한 없음(옥상 포함 전부)'이라는 뜻의 예약값입니다. 서버 상한(지상 20)보다 커서 층 번호와 겹치지 않습니다.
   const limitOf = v => v === 'all' || ['0', 'unknown', String(ROOF)].includes(v) ? 99 : +v;
@@ -286,33 +295,33 @@ window.Map3D = (() => {
     }
     dirty = true;
   }
-  // 지붕은 맨 위층까지 보일 때 외관에서(또는 옥상 층을 골랐을 때) 덮고, 옥상 실은 층 제한이 없을 때 지붕과 함께 보입니다.
-  function roofShown(v, top, cut) { const slab = Math.min(limitOf(v), top) === top && (!cut || v === String(ROOF)); return { slab, attic: slab && limitOf(v) === 99 }; }
+  // 지붕은 맨 위층까지 보일 때 외관에서(또는 옥상 층을 골랐을 때, 층 벌리기 때는 맨 위에) 덮고, 옥상 실은 층 제한이 없을 때 지붕과 함께 보입니다.
+  function roofShown(v, top, cut, exp = false) { const slab = Math.min(limitOf(v), top) === top && (exp || !cut || v === String(ROOF)); return { slab, attic: slab && limitOf(v) === 99 }; }
   const I4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   function items() {
-    const maxF = maxFloor(), out = maxF < 0 ? [] : [[ground, I4]], add = (...m) => m.forEach(x => out.push([x, I4]));
+    const maxF = maxFloor(), exp = exploding(), cut = view.cut || exp, out = maxF < 0 ? [] : [[ground, I4]], add = (...m) => m.forEach(x => out.push([x, I4]));
     for (const p of parts) {
       if (!shown(p.b)) continue;
-      const topShown = Math.min(maxF, p.top), roof = roofShown(floor, p.top, view.cut); if (p.pad && maxF > 0) add(p.pad);
+      const topShown = Math.min(maxF, p.top), roof = roofShown(floor, p.top, view.cut, exp); if (p.pad && maxF > 0 && !exp) add(p.pad);
       for (const f of p.floors) {
-        if (f.f > topShown || f.f < 0 && maxF > 0) continue;
-        add(f.base, view.cut ? f.low : f.full);
-        for (const w of f.walls) if (!wallHidden(w.n, view.yaw, view.cut)) add(w.mesh);
+        if (f.f > topShown || f.f < 0 && maxF > 0 && !exp) continue;
+        add(f.base, cut ? f.low : f.full);
+        for (const w of f.walls) if (!wallHidden(w.n, view.yaw, cut)) add(w.mesh);
       }
       if (roof.slab) add(p.roof);
-      if (roof.attic) add(p.attic.base, view.cut ? p.attic.low : p.attic.full);
+      if (roof.attic) add(p.attic.base, cut ? p.attic.low : p.attic.full);
     }
     return out;
   }
   const colorOf = c => { try { return cameraColor(c, false); } catch { return '#dc2626'; } };
   function camPoint(c) {
     const b = BLDGS.find(b => b.id === c.b) || CONNS.find(b => b.id === c.b);
-    const y = c.f === 0 || c.f === null || c.f === undefined ? 3 : c.f === ROOF ? (b ? Math.max(...b.fs) : 4) * FH + 1 : floorY(c.f) + 2.6, ground = c.f === 0 || c.f === null || c.f === undefined ? .15 : c.f === ROOF ? y - 1 + .28 : floorY(c.f) + .2;   // 옥상 부채꼴은 지붕 윗면(+.21)과 옥상 실 바닥 위
+    const y = c.f === 0 || c.f === null || c.f === undefined ? 3 : c.f === ROOF ? floorY((b ? Math.max(...b.fs) : 4) + 1) + 1 : floorY(c.f) + 2.6, ground = c.f === 0 || c.f === null || c.f === undefined ? .15 : c.f === ROOF ? y - 1 + .28 : floorY(c.f) + .2;   // 옥상 부채꼴은 지붕 윗면(+.21)과 옥상 실 바닥 위
     return { x: c.x, y, z: c.y, ground };
   }
   function visibleCameras() {
     if (!document.getElementById('markers').checked) return [];
-    return filtered().filter(c => c.x !== null && c.y !== null && (!(c.f < 0) || maxFloor() < 0) && c.f !== undefined);
+    return filtered().filter(c => c.x !== null && c.y !== null && (!(c.f < 0) || maxFloor() < 0 || exploding()) && c.f !== undefined);
   }
   function cameraGeo(list) {
     const g = new Geo(), cg = new Geo(); markers = [];
@@ -347,8 +356,8 @@ precision mediump float;void main(){}`;
   const norm = v => { const l = Math.hypot(...v); return v.map(x => x / l); }, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   function look(e, t) { const z = norm([0, 1, 2].map(i => e[i] - t[i])), x = norm(cross([0, 1, 0], z)), y = cross(z, x); return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, e), -dot(y, e), -dot(z, e), 1]); }
   const SUN = norm([-.42, .78, .55]);
-  // 건물 높이(m): 가장 높은 층의 천장·옥상 난간까지(20층 ≈ 76m). 그림자 범위·시점·확대 한계가 이 높이를 따릅니다.
-  const heightOf = list => Math.max(0, ...list.filter(live).map(b => (Math.max(...b.fs) + 1) * FH));
+  // 건물 높이(m): 가장 높은 층의 천장·옥상 난간까지(20층 ≈ 76m, 층 벌리기 때는 벌어진 높이까지). 그림자 범위·시점·확대 한계가 이 높이를 따릅니다.
+  const heightOf = list => Math.max(0, ...list.filter(live).map(b => floorY(Math.max(...b.fs) + 1) + FH));
   // 그림자 지도: 해 방향 직교 투영. 낮은 건물은 거리 150·깊이 320·반경 site*.62 그대로, 높은 건물은 높이만큼 넓힙니다.
   const shadowFor = (site, H) => ({ dist: 150 + H, span: 320 + 2 * H, R: Math.hypot(site.w, site.d) * .62 + H * .65 });
   // 처음 시점. 세로 화각 FOV·기울기 PITCH는 fit()·frame()과 같은 값입니다.
@@ -497,9 +506,9 @@ precision mediump float;void main(){}`;
   function toScreen(p) { const v = [0, 1, 3].map(r => VP[r] * p[0] + VP[4 + r] * p[1] + VP[8 + r] * p[2] + VP[12 + r]); return v[2] <= 0 ? null : [(v[0] / v[2] * .5 + .5) * cv.clientWidth, (.5 - v[1] / v[2] * .5) * cv.clientHeight]; }
   // 장비 배지: devices-map.js가 묶어 준 기기 위치를 보이는 건물·층만 골라 그 층 눈높이에 띄웁니다.
   function deviceGroups() {
-    const list = window.CampusDeviceMap?.badgeGroups?.() || [], maxF = maxFloor(), out = [];
+    const list = window.CampusDeviceMap?.badgeGroups?.() || [], maxF = maxFloor(), exp = exploding(), out = [];
     for (const g of list) {
-      if (g.f < 0 && maxFloor() > 0 || !belongsToBuilding(g.b || 'unknown', selectedBuilding())) continue;
+      if (g.f < 0 && maxF > 0 && !exp || !belongsToBuilding(g.b || 'unknown', selectedBuilding())) continue;
       if (g.f >= 1 && g.f > maxF) continue;   // 고른 층보다 위(옥상 포함)의 배지는 숨깁니다.
       const part = [...BLDGS, ...CONNS].find(b => b.id === g.b && live(b)), roof = part ? Math.max(...part.fs) : 4;
       const y = g.f === 0 ? 1.6 : g.f === ROOF ? floorY(roof + 1) + 1 : floorY(g.f) + 1.6;
@@ -529,25 +538,45 @@ precision mediump float;void main(){}`;
     del(a); del(g);
   }
   const pass1 = m => { gl.bindVertexArray(m.vao); gl.drawArrays(gl.TRIANGLES, 0, m.n); };
-  // 한 층 단면의 실 이름(출입문 제외). 넓은 실부터, 복도·계단은 나중에 자리를 잡습니다.
+  const floorTag = f => f < 0 ? `B${-f}` : `${f}층`;
+  // 층 벌리기 때 벌어진 각 층 옆에 작은 층 번호(B1, 1층, 2층…)를 붙입니다.
+  function floorLabels() {
+    const out = [];
+    if (!exploding()) return out;
+    for (const p of parts) {
+      if (!shown(p.b) || p.conn) continue;
+      const b = p.b;
+      for (const fl of p.floors) {
+        const y = floorY(fl.f) + .6;
+        const pts = [b.x, b.x + b.w].flatMap(x => [b.y, b.y + b.d].map(z => toScreen([x, y, z]))).filter(Boolean);
+        if (!pts.length) continue;
+        const left = pts.reduce((a, c) => c[0] < a[0] ? c : a);
+        const name = floorTag(fl.f), w = textWidth(name, 12) + 12;
+        out.push({ name, f: fl.f, b: b.id, x: left[0] - w / 2 - 6, y: left[1], room: 0, w, h: 20 });
+      }
+    }
+    return out;
+  }
+  // 한 층 단면(또는 층 벌리기)의 실 이름(출입문 제외). 넓은 실부터, 복도·계단은 나중에 자리를 잡습니다.
   function roomLabels() {
-    const out = [], f = limitOf(floor);
-    if (!view.cut || f === 99 || !document.getElementById('labels').checked) return out;
+    const out = [], f = limitOf(floor), exp = exploding();
+    if (!document.getElementById('labels').checked || (!exp && (!view.cut || f === 99))) return out;
     const seats = document.getElementById('seatLayerToggle'), openable = !picker && !(typeof editBusy === 'function' && editBusy()) && !!window.CampusDeviceMap?.openRoom && !!seats?.checked;
     for (const p of parts) {
-      if (!shown(p.b) || !p.floors.some(x => x.f === f)) continue;
-      for (const r of roomsFor(partId(p.b), f)) {
+      if (!shown(p.b)) continue;
+      const fs = exp ? p.floors.map(x => x.f) : p.floors.some(x => x.f === f) ? [f] : [];
+      for (const fl of fs) for (const r of roomsFor(partId(p.b), fl)) {
         if (r.type === 'door') continue;
-        const q = rectOf(p.b, r), s = toScreen([q.x + q.w / 2, floorY(f) + 1.2, q.z + q.d / 2]); if (!s) continue;
-        const ys = [q.x, q.x + q.w].flatMap(x => [q.z, q.z + q.d].map(z => toScreen([x, floorY(f) + 1.2, z]))).filter(Boolean).map(c => c[1]);
-        out.push({ name: r.name, x: s[0], y: s[1], room: ys.length ? Math.max(...ys) - Math.min(...ys) : 0, w: textWidth(r.name, 13) + 14, h: 21, rank: (r.type === 'corridor' || r.type === 'stairs' ? 0 : 1e6) + q.w * q.d, key: openable ? `${partId(p.b)}|${f}|${r.id}` : null });
+        const q = rectOf(p.b, r), y = floorY(fl) + 1.2, s = toScreen([q.x + q.w / 2, y, q.z + q.d / 2]); if (!s) continue;
+        const ys = [q.x, q.x + q.w].flatMap(x => [q.z, q.z + q.d].map(z => toScreen([x, y, z]))).filter(Boolean).map(c => c[1]);
+        out.push({ name: r.name, f: fl, x: s[0], y: s[1], room: ys.length ? Math.max(...ys) - Math.min(...ys) : 0, w: textWidth(r.name, 13) + 14, h: 21, rank: (r.type === 'corridor' || r.type === 'stairs' ? 0 : 1e6) + q.w * q.d, key: openable ? `${partId(p.b)}|${fl}|${r.id}` : null });
       }
     }
     return out.sort((a, b) => b.rank - a.rank);
   }
   function drawLabels() {
     const html = [], taken = [], cams = [], groups = [];
-    // 누르는 표시(CCTV 번호·장비 배지)가 먼저 자리를 잡고, 건물 이름은 위로 비켜 서며, 실 이름은 남는 곳에만 보입니다.
+    // 누르는 표시(CCTV 번호·장비 배지)가 먼저 자리를 잡고, 건물 이름은 위로 비켜 서며, 층 번호와 실 이름은 남는 곳에만 보입니다.
     if (document.getElementById('numbers').checked) for (const { c, p } of markers) { const s = toScreen([p.x, p.y + .6, p.z]); if (s) { cams.push({ c, s }); taken.push(boxAt(s[0], s[1], Math.max(24, textWidth(c.number, 12) + 14), 24)); } }
     for (const g of deviceGroups()) { const s = toScreen(g.p); if (s) { groups.push({ g, s }); taken.push(boxAt(s[0], s[1] - 12, 14 + g.parts.slice(0, 3).length * 34, 24)); } }
     if (document.getElementById('labels').checked) for (const p of parts) {
@@ -559,6 +588,7 @@ precision mediump float;void main(){}`;
       taken.push(boxAt(s[0], y, w, 24));
       html.push(`<span class="g3d-name" style="left:${s[0]}px;top:${y}px">${esc(name)}</span>`);
     }
+    for (const l of placeLabels(floorLabels(), taken)) html.push(`<span class="g3d-floor" style="left:${l.x}px;top:${l.y}px">${esc(l.name)}</span>`);
     for (const l of placeLabels(roomLabels(), taken)) {
       const at = `style="left:${l.x}px;top:${l.y}px"`;
       html.push(l.key ? `<button type="button" class="g3d-room" data-room3d="${esc(l.key)}" ${at} title="${esc(l.name)} · 실 배치도 열기">${esc(l.name)}</button>` : `<span class="g3d-room" ${at}>${esc(l.name)}</span>`);
@@ -577,6 +607,24 @@ precision mediump float;void main(){}`;
   }
 
   // ---------------------------------------------------------------- 조작
+  function syncExplodeUI() {
+    if (typeof document === 'undefined') return;
+    const el = document.getElementById('explode3d'), out = document.getElementById('explode3dVal');
+    if (el) { el.value = String(view.explode); el.disabled = !!picker; }
+    if (out) out.textContent = !view.explode || picker ? '꺼짐' : typeof floor !== 'undefined' && floor !== 'all' ? '전체에서' : `${view.explode}단계`;
+  }
+  function setExplode(v) {
+    const next = picker ? 0 : Math.max(0, Math.min(EXPLODE_MAX, Math.round(Number(v) || 0)));
+    const prevGap = explodeGap();
+    view.explode = next;
+    syncExplodeUI();
+    const nextGap = explodeGap();
+    if (active && nextGap !== prevGap) {
+      sig = JSON.stringify([nextGap, BLDGS, CONNS, SITE, FACILITIES, INTERIORS, window.CampusFurniture?.rooms || null]);
+      seen = ''; build(); needFit = 'focus'; dirty = true;
+    }
+    return view.explode;
+  }
   function bindInput() {
     let drag = null;
     cv.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, moved: false, pan: e.shiftKey || e.button !== 0 }; cv.setPointerCapture(e.pointerId); });
@@ -598,6 +646,7 @@ precision mediump float;void main(){}`;
     cv.addEventListener('wheel', wheel, { passive: false }); labels.addEventListener('wheel', wheel, { passive: false });
     labels.addEventListener('click', e => { const room = e.target.closest('[data-room3d]'); if (room && !draft && !layoutSession && !interiorSession && !siteSession) return window.CampusDeviceMap?.openRoom(room.dataset.room3d); const dv = e.target.closest('[data-dev]'); if (dv && !draft && !layoutSession && !interiorSession && !siteSession) return window.CampusDeviceMap?.openSpot(dv.dataset.dev); const b = e.target.closest('[data-cam]'); if (b && typeof edit === 'function' && !draft && !layoutSession && !interiorSession && !siteSession) edit(b.dataset.cam); });
     document.getElementById('cut3d').addEventListener('change', e => { view.cut = e.target.checked; dirty = true; });
+    document.getElementById('explode3d')?.addEventListener('input', e => { setExplode(e.target.value); });
     document.getElementById('reset3d').addEventListener('click', () => { fit(); dirty = true; });
     document.getElementById('labels').addEventListener('change', () => { dirty = true; });
     for (const id of ['markers', 'coverage', 'numbers']) document.getElementById(id).addEventListener('change', () => { dirty = true; });
@@ -605,8 +654,12 @@ precision mediump float;void main(){}`;
   }
   // 지금 고른 층·건물에서 보이는 대상의 모서리. 지하 층은 그 층이 있는 건물의 그 층만 담습니다.
   function focusPoints() {
-    const f = maxFloor(), list = [...BLDGS, ...CONNS].filter(b => live(b) && shown(b));
+    const f = maxFloor(), exp = exploding(), list = [...BLDGS, ...CONNS].filter(b => live(b) && shown(b));
     if (f < 0) return list.filter(b => basementList(b).includes(f)).flatMap(b => boxCorners(b, floorY(f) - .35, floorY(f) + FH));   // 바깥벽은 단면에서도 한 층 높이
+    if (exp) return list.flatMap(b => {
+      const bf = BLDGS.includes(b) ? basementList(b) : [], loF = bf.length ? bf[0] : Math.min(...b.fs);
+      return boxCorners(b, floorY(loF) - .35, floorY(Math.max(...b.fs) + 1) + FH);
+    });
     return list.flatMap(b => boxCorners(b, f === 99 ? -(Number.isInteger(b.bf) ? b.bf : 0) * FH : 0, (Math.min(f, Math.max(...b.fs)) + 1) * FH));
   }
   // 시점은 부지가 아니라 보이는 대상에 맞춥니다. 전체를 볼 때 운동장·스탠드·정문은 35% 넘게 물러서지 않아도 다 들어오면 함께 담습니다.
@@ -648,18 +701,33 @@ precision mediump float;void main(){}`;
   function start() { if (typeof mode === 'undefined' || typeof document === 'undefined' || !supported()) return; auto = true; mode = 4; render(); }
   function close() { if (!active && ok !== null) return; const root = ROOT(); root.hidden = true; bar().hidden = true; root.parentElement.classList.remove('is3d'); active = false; }
   function sync() {
-    if (!active) return; const s = JSON.stringify([BLDGS, CONNS, SITE, FACILITIES, INTERIORS, window.CampusFurniture?.rooms || null]);
+    if (!active) return; const gap = explodeGap(), s = JSON.stringify([gap, BLDGS, CONNS, SITE, FACILITIES, INTERIORS, window.CampusFurniture?.rooms || null]);
     if (s !== sig) { sig = s; seen = ''; build(); }
     document.getElementById('cut3d').checked = followFloor(floor);
+    syncExplodeUI();
     // 층·건물 선택이 바뀐 때에만 시점을 다시 맞춥니다. 그 밖의 갱신은 사용자가 돌리고 확대한 화면을 그대로 둡니다.
     const key = floor + '|' + selectedBuilding(); if (focus !== null && key !== focus && !needFit) needFit = 'focus'; focus = key;
     // 3초마다 오는 갱신에서 보이는 내용이 같으면 다시 그리지 않습니다.
-    const next = JSON.stringify([key, view.cut, needFit, visibleCameras().map(c => [c.id, c.number, c.name, c.x, c.y, c.f, c.b, c.angle, c.fov, c.range, colorOf(c)]), deviceGroups(),
+    const next = JSON.stringify([key, view.cut, gap, needFit, visibleCameras().map(c => [c.id, c.number, c.name, c.x, c.y, c.f, c.b, c.angle, c.fov, c.range, colorOf(c)]), deviceGroups(),
       ['labels', 'numbers', 'coverage', 'markers', 'seatLayerToggle'].map(id => document.getElementById(id)?.checked), typeof NAMES === 'undefined' ? null : NAMES, typeof editBusy === 'function' && editBusy()]);
     if (next !== seen) { seen = next; dirty = true; }
   }
+  function setEditing(fn, m) {
+    labels?.classList.toggle('picking', !!fn);
+    const wasExploding = exploding();
+    const same = fn === picker && JSON.stringify(m) === JSON.stringify(marks);
+    picker = fn; marks = m;
+    if (fn && view.explode !== 0) view.explode = 0;
+    syncExplodeUI();
+    if (wasExploding && !exploding() && active) {
+      sig = JSON.stringify([0, BLDGS, CONNS, SITE, FACILITIES, INTERIORS, window.CampusFurniture?.rooms || null]);
+      seen = ''; build(); needFit = 'focus'; dirty = true;
+      return;
+    }
+    if (!same) dirty = true;
+  }
   // furnitureGeo·textureLayers는 자동 시험(tests/test_map3d.py)이 가구 모양을 확인할 때 씁니다.
-  return { open, close, sync, start, supported, picked: () => { auto = false; }, refit: () => { needFit = 'home'; dirty = true; }, setEditing: (fn, m) => { labels?.classList.toggle('picking', !!fn); if (fn === picker && JSON.stringify(m) === JSON.stringify(marks)) return; picker = fn; marks = m; dirty = true; }, focusPoints, frameView, hitPart, placeLabels, get active() { return active; }, furnitureGeo: (kind, w, d) => furnitureGeo(kind, w, d).a, placeFurniture: (it, q) => { const g = new Geo(); putFurniture(g, it, q, 0); return g.a; }, textureLayers: LAYERS, stride: STRIDE, heightOf, shadowFor, viewFor, clipFor, maxDist, floorY, floorGeo: (b, f, c) => { const g = floorGeo(b, f, c); return g.base.a.concat(g.full.a, g.low.a); }, wallGeo: (b, f, side, c) => wallGeo(b, f, typeof side === 'string' ? outline(b).find(s => s.side === side) : side, c).a,
-    outline, openings, wallHidden, roofShown, followFloor, setCut: v => { view.cut = v; }, partGeo, deviceGroups };
+  return { open, close, sync, start, supported, picked: () => { auto = false; }, refit: () => { needFit = 'home'; dirty = true; }, setEditing, focusPoints, frameView, hitPart, placeLabels, get active() { return active; }, furnitureGeo: (kind, w, d) => furnitureGeo(kind, w, d).a, placeFurniture: (it, q) => { const g = new Geo(); putFurniture(g, it, q, 0); return g.a; }, textureLayers: LAYERS, stride: STRIDE, heightOf, shadowFor, viewFor, clipFor, maxDist, floorY, floorGeo: (b, f, c) => { const g = floorGeo(b, f, c); return g.base.a.concat(g.full.a, g.low.a); }, wallGeo: (b, f, side, c) => wallGeo(b, f, typeof side === 'string' ? outline(b).find(s => s.side === side) : side, c).a,
+    outline, openings, wallHidden, roofShown, followFloor, setCut: v => { view.cut = v; }, setExplode, getExplode: () => view.explode, explodeGap, floorTag, floorLabels, roomLabels, camPoint, visibleCameras, partGeo, deviceGroups, getView: () => ({ ...view }) };
 })();
 window.Map3D.start();
