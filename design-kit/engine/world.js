@@ -2,7 +2,7 @@
 import * as T from 'three';
 import { FH, layoutSchool, countRooms, countInput, TYPE_COLOR, TYPE_NAME } from './layout.js';
 import { normalize } from './spec.js';
-import { buildBuilding, PLINTH } from './building.js';
+import { buildBuilding, roomFront, roomShell, PLINTH } from './building.js';
 import { buildSite } from './site.js';
 const clamp = x => Math.min(1, Math.max(0, x));
 // 실 이름표 자료. 실 찾기·누르기·이름표가 모두 이것을 씁니다.
@@ -19,6 +19,13 @@ export class World {
     this.blds = blds; this.links = links; this.labels = makeLabels(blds); this.top = Math.max(...blds.map(b => b.b.fs.length)); this.under = Math.max(...blds.map(b => b.b.bs.length));
     this.gap = Math.min(6.2, Math.max(2.4, 36 / (this.top + this.under))); // 높은 건물은 층 사이를 좁혀 한 화면에 담습니다
     for (const b of this.blds) { b.hide = 0; for (const F of b.floors) F.hide = F.open = 0; } for (const m of links) m.userData.hide = 0; this.floorList = [...new Set(this.blds.flatMap(b => b.floors.map(F => F.f)))].sort((a, b) => b - a);
+  }
+  // 정면으로 볼 실. 온전한 벽을 세우고, 카메라와 실 사이를 막는 다른 건물·통로·나무는 잠시 치웁니다. l이 null이면 되돌립니다.
+  lookInto(l, mats, dist = 0) {
+    if (this.inside) { this.inside.mesh.removeFromParent(); this.inside.mesh.geometry.dispose(); this.inside = null; } for (const b of this.blds) b.root.visible = true; for (const m of this.site.growers) m.visible = true; if (!l) return null;
+    const s = roomFront(l), { b } = l.b, x1 = b.x + l.r.x, x2 = x1 + l.r.w, z = s > 0 ? b.y + b.d : b.y, pad = dist * .6, inWay = q => q.x < x2 + pad && q.x + q.w > x1 - pad && (s > 0 ? q.y + q.d > z + .2 && q.y < z + dist + 4 : q.y < z - .2 && q.y + q.d > z - dist - 4);
+    for (const o of this.blds) if (o !== l.b && inWay(o.b)) o.root.visible = false;
+    this.inside = { l, mesh: roomShell(l, this.spec.design, mats), off: this.links.filter(m => m.userData.link.box && inWay(m.userData.link.box)), trees: l.F.f < 3 ? this.site.growers.filter(m => m.isInstancedMesh) : [] }; return s;
   }
   use() { this.site.use(); }
   // p: 0~1 건물 전체, 아래층부터 차례로
@@ -51,13 +58,13 @@ export class World {
       for (const F of b.floors) { if (F.f < 0) F.group.position.y = Math.max(F.group.position.y, F.y * (1 - F.open)); F.base.visible = true; // 지하층은 고르면 땅 위로 올립니다
         min(F.base, 1 - F.hide); min(F.shell, 1 - Math.max(F.hide, F.open)); if (F.furn && F.open > 0) { F.furn.userData.grow = Math.max(F.furn.userData.grow, F.open); F.furn.visible = true; } if (F.furn && F.hide > 0) min(F.furn, 1 - F.hide); }
     }
-    for (const m of this.links) { m.visible = true; min(m, 1 - m.userData.hide); } return this;
+    for (const m of this.links) { m.visible = true; min(m, 1 - m.userData.hide); } if (this.inside) for (const m of [...this.inside.off, ...this.inside.trees]) m.visible = false; return this;
   }
   // 광선이 처음 만나는 층. 열린 층이면 그 자리의 실까지(l), 닫힌 층이면 층만 알려 줍니다. 보이는 상태(벌림 e, 층 보기)를 따릅니다.
   pick(o, d, e = 0) {
     let best = null;
     for (const b of this.blds) for (const F of b.floors) {
-      if (F.hide > .5 || !F.group.visible) continue; const y = PLINTH + F.group.position.y, { x, y: z, w, d: dp } = b.b, open = e > .5 || F.open > .5; let t;
+      if (F.hide > .5 || !F.group.visible || !b.root.visible) continue; const y = PLINTH + F.group.position.y, { x, y: z, w, d: dp } = b.b, open = e > .5 || F.open > .5; let t;
       if (open) { t = (y + .06 - o.y) / d.y; const px = o.x + d.x * t, pz = o.z + d.z * t; if (!(t > 0) || px < x || px > x + w || pz < z || pz > z + dp) continue; }
       else { let a = 0, c = Infinity; for (const [p, v, lo, hi] of [[o.x, d.x, x, x + w], [o.y, d.y, y, y + F.fh], [o.z, d.z, z, z + dp]]) { const m = (lo - p) / v, n = (hi - p) / v; if (v === 0) { if (p < lo || p > hi) c = -1; continue; } a = Math.max(a, Math.min(m, n)); c = Math.min(c, Math.max(m, n)); } if (c < a) continue; t = a; }
       if (best && t >= best.t) continue; const lx = o.x + d.x * t - x, lz = o.z + d.z * t - z;

@@ -2,6 +2,7 @@
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -42,6 +43,15 @@ class DesignKitTest(unittest.TestCase):
         out = self.run_tool(KIT / 'tools/check.mjs', KIT / 'PROMPT.md')
         self.assertIn('입력 14 · 도면 14 · 3D 14실', out)
         self.assertNotIn('보정', out)
+
+    def test_school_data_is_found_inside_a_web_page(self):
+        # some AIs answer with a whole renderer page instead of JSON; only the data is used, no code runs
+        example = re.search(r'```json\n(.*?)```', (KIT / 'PROMPT.md').read_text(encoding='utf-8'), re.S)[1]
+        page = '<html><style>a{b:c}</style><script>const P = {a: {b: 1}};\nconst DATA = ' + example + ';\nfunction f() { return `${1}`; }</script></html>'
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'answer.html'
+            path.write_text(page, encoding='utf-8')
+            self.assertIn('입력 14 · 도면 14 · 3D 14실', self.run_tool(KIT / 'tools/check.mjs', path))
 
     def test_broken_input_survives(self):
         self.run_tool(KIT / 'tools/check.mjs', '--fuzz', 60)

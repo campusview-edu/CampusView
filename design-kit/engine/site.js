@@ -115,7 +115,7 @@ export function buildSite(L, mats, U, blds) {
     const q = new Batch(), y = .45 + (f - 1) * 3.6, cx = c.x + c.w / 2, cz = c.y + c.d / 2, x = c.dir === 'x'; q.when(.9); q.box(cx, y - .34, cz, c.w + .1, .36, c.d, pal.band, M.paint, .05).box(cx, y + 2.9, cz, c.w + .1, .34, c.d + .5, pal.a[1], M.satin, .1);
     for (const k of [-1, 1]) { x ? q.box(cx, y, c.y + c.d / 2 + k * (c.d / 2 - .1), c.w, 2.9, .06, '#ffffff', M.glass, .01) : q.box(c.x + c.w / 2 + k * (c.w / 2 - .1), y, cz, .06, 2.9, c.d, '#ffffff', M.glass, .01); const len = x ? c.w : c.d, n = Math.max(1, Math.round(len / 1.4)); for (let i = 0; i <= n; i++) { const o = -len / 2 + len * i / n; x ? q.box(cx + o, y, cz + k * (c.d / 2 - .06), .09, 2.9, .14, '#ffffff', M.satin, .02) : q.box(cx + k * (c.w / 2 - .06), y, cz + o, .14, 2.9, .09, '#ffffff', M.satin, .02); } x ? q.box(cx, y + 1, cz + k * (c.d / 2 - .04), c.w, .1, .14, pal.a[0], M.satin, .03) : q.box(cx + k * (c.w / 2 - .04), y + 1, cz, .14, .1, c.d, pal.a[0], M.satin, .03); }
     if (f > 1 && (x ? c.w : c.d) > 5) for (const k of [-1, 1]) q.cyl(cx + (x ? 0 : k * 1.2), 0, cz + (x ? k * 1.2 : 0), .22, y - .3, '#fffaf0', M.satin, 16);
-    const m = bind(new T.Mesh(q.geometry(), mats.main)); m.userData.link = { f, from: c.from, to: c.to }; links.push(m); root.add(m);
+    const m = bind(new T.Mesh(q.geometry(), mats.main)); m.userData.link = { f, from: c.from, to: c.to, box: c }; links.push(m); root.add(m);
   }
 
   // 나무 자리: 담장 안쪽 줄 + 건물 앞 + 바깥 동네

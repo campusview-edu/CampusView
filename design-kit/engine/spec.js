@@ -24,9 +24,20 @@ const pick = (v, list, d) => list.includes(v) ? v : d;
 const num = (v, d) => Number.isFinite(+v) && v !== null && v !== '' ? +v : d;
 
 // AI 답변을 통째로 붙여 넣어도 읽습니다: 앞뒤 설명, ```json 울타리, 주석, 꼬리 쉼표, 둥근 따옴표.
+function enclosing(src, at) {
+  let i = at; for (let d = 0; i >= 0 && !(src[i] === '{' && d-- === 0); i--) if (src[i] === '}') d++;
+  if (i < 0) return null;
+  for (let j = i, d = 0, str = false; j < src.length; j++) {
+    const c = src[j]; if (str) { if (c === '\\') j++; else if (c === '"') str = false; continue; }
+    if (c === '"') str = true; else if (c === '{') d++; else if (c === '}' && --d === 0) { try { return JSON.parse(src.slice(i, j + 1)); } catch { return null; } }
+  }
+  return null;
+}
 export function parseLoose(text) {
   const src = String(text);
   try { return JSON.parse(src); } catch { /* 아래에서 다듬어 다시 읽습니다 */ }
+  // AI가 웹 페이지나 코드로 답해도, 그 안에 든 학교 자료("buildings"가 있는 묶음)만 찾아 씁니다. 코드는 실행하지 않습니다.
+  for (const m of src.matchAll(/"buildings"\s*:\s*\[/g)) { const o = enclosing(src, m.index); if (o) return o; }
   const fence = src.match(/```(?:json5?|javascript|js)?\s*([\s\S]*?)```/i);
   let s = fence ? fence[1] : src;
   const i = s.indexOf('{'), j = s.lastIndexOf('}');

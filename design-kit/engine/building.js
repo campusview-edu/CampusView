@@ -9,6 +9,18 @@ import { bind } from './shaders.js';
 export const PLINTH = .45, SILL = .95, HEAD = 2.95;
 const matOf = { brick: M.brick, panel: M.panel, plaster: M.paint };
 
+// 고른 실의 온전한 벽 세 면(가까운 쪽은 비움)과 문. 정면에서 방 안을 볼 때만 만들어 붙입니다. 문은 배치에 있는 자리 그대로입니다.
+// 창가 쪽에서 복도 쪽을 봅니다. 그쪽이 건물 바깥이라 다른 실이 앞을 가리지 않습니다.
+export const roomFront = l => l.r.door === 's' || l.r.door !== 'n' && l.r.z < 1 ? -1 : 1;
+export function roomShell(l, design, mats) {
+  const { r, F } = l, pal = PALETTES[design.palette], q = new Batch(), front = roomFront(l), h = Math.min(F.fh - .5, r.type === 'gym' ? 5 : 3), t = .2, c = mix(pal.wall2, '#ffffff', .45), rail = mix(TYPE_COLOR[r.type], '#6b4a2f', .45), z = front > 0 ? r.z : r.z + r.d, door = r.door === 's' || r.door === 'n', dw = Math.min(1.1, r.w * .3), dx = r.x + r.w - .3 - dw / 2, dh = 2.15;
+  const back = (x0, x1, y, k) => { if (x1 - x0 > .02) q.box((x0 + x1) / 2, y, z, x1 - x0, k, t, c, M.paint, .02); }, a = r.x - t / 2, b = r.x + r.w + t / 2;
+  q.when(0); if (door) { back(a, dx - dw / 2, .02, h); back(dx + dw / 2, b, .02, h); back(dx - dw / 2, dx + dw / 2, dh, h - dh + .02); q.box(dx, .04, z, dw - .06, dh - .06, .1, mix(TYPE_COLOR[r.type], '#8a4b22', .35), M.satin, .03).box(dx - dw * .32, 1, z + front * .08, .05, .2, .06, '#e8e2d4', M.metal, .01); } else back(a, b, .02, h);
+  for (const x of [r.x, r.x + r.w]) q.box(x, .02, r.z + r.d / 2, t, h, r.d, c, M.paint, .02);
+  const f = z + front * (t / 2 + .015), end = door ? dx - dw / 2 - .05 : r.x + r.w - t / 2; q.box((r.x + end) / 2, .06, f, end - r.x, .14, .03, rail, M.satin, .005); // 걸레받이
+  if (r.type === 'class' && end - r.x > 4) q.box((r.x + end) / 2, 1.15, f, Math.min(3.6, (end - r.x) * .5), 1.1, .04, '#b98a55', M.wood, .01).box((r.x + end) / 2, 1.22, f + front * .02, Math.min(3.6, (end - r.x) * .5) - .14, .96, .03, '#4e7a5e', M.paint, .005);
+  const m = bind(new T.Mesh(q.geometry(), mats.main)); m.userData.kind = 'room'; m.userData.grow = 0; F.group.add(m); return m;
+}
 export function buildBuilding(b, spec, mats) {
   const pal = PALETTES[spec.design.palette], R = rng(spec.name + b.id), gym = b.kind === 'gym', fh = gym && b.fs.length === 1 ? 8.6 : FH;
   const root = new T.Group(); root.position.set(b.x, PLINTH, b.y);
@@ -85,7 +97,7 @@ export function buildBuilding(b, spec, mats) {
       if (!long && L > 9) { shell.when(.8); pal.a.forEach((c, k) => { const v = L * (.10 + k * .055); hi.put(s === 'w' ? L - v : v, 0, .06, L * .038, fh - (f === top ? 1.2 + k * .5 : .02), .1, c, M.satin, .04); }); }
     }
     if (!gym || low) for (const c of fl.cores) stairsAndCo(base.when(.4), c, low ? FH : fh, f < top);
-    for (const r of fl.rooms) if (!/주차|기계실|전기실|보일러|발전기|창고|문서고/.test(r.name)) furnish(furn, r, rng(b.id + f + r.name + r.x), pal);
+    for (const r of fl.rooms) if (!/주차|기계실|전기실|보일러|발전기|창고|문서고|로비|무대|탈의|준비|기구|확인 필요/.test(r.name)) furnish(furn, r, rng(b.id + f + r.name + r.x), pal);
     const F = { f, group: g, base: mesh(base, g, 'base'), shell: mesh(shell, g, 'shell'), furn: mesh(furn, g, 'furn'), y: y0, fh: low ? FH : fh, layout: fl };
     if (F.furn) F.furn.userData.grow = 0;
     out.floors.push(F);

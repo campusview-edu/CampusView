@@ -204,6 +204,73 @@ class StaticExplodeUI(unittest.TestCase):
         self.assertIn('.explode3d', css)
 
 
+ROOM_NODE = EXPLODE_NODE[:EXPLODE_NODE.index('// 1. 초기 상태')].replace("&& state.screen) draws.push(", "&& false) draws.push(") + r"""
+globalThis.selectFloor = v => { floor = v; M.sync(); };
+let now = 0; const run = ms => { for (const end = now + ms; now < end;) tick(now += 30); };
+const near = (a, b) => Math.abs(a - b) < .02;
+M.open(); run(50);
+out.outside = M.roomAt(M.getView(), 0, 0, 10 / 7);               // 외관에서는 실이 골라지지 않는다
+M.setExplode(2); run(50);
+const before = M.getView();
+out.entered = M.enterRoom('main|1|r2'); run(1200);
+const v = M.getView(), q = { x: 25, z: 20, w: 15, d: 12 };
+out.state = { floor, key: M.getRoom(), front: [near(Math.sin(v.yaw), 0) || near(Math.cos(v.yaw), 0), near(v.tx, q.x + q.w / 2), near(v.tz, q.z + q.d / 2)], closer: v.dist < before.dist / 2, card: [els.room3d.hidden, els.room3dName.textContent, els.room3dInfo.textContent] };
+out.centre = M.roomAt(v, 0, 0, 10 / 7);
+out.cams = M.visibleCameras().length; out.labels = M.roomLabels().length;
+M.stepRoom(1); run(1200); out.next = M.getRoom();
+M.sync(); run(50); out.kept = M.getRoom();
+M.leaveRoom(); run(1200); const back = M.getView();
+out.left = [M.getRoom(), els.room3d.hidden, near(back.yaw, before.yaw), near(back.pitch, before.pitch)];
+M.enterRoom('main|1|r1'); run(1200); floor = '2'; M.sync(); out.floorChanged = M.getRoom();
+M.enterRoom('main|2|r3'); run(1200); M.setEditing(() => {}, { select: 'main' }); out.editing = [M.getRoom(), M.enterRoom('main|2|r3')]; M.setEditing(null, null);
+out.missing = M.enterRoom('main|2|none');
+M.enterRoom('main|2|r3'); ROOMS['main:2'] = []; M.sync(); out.deleted = M.getRoom();
+// 어느 쪽에서 보든 앞쪽만 지우고, 고른 실의 바닥·안쪽은 남긴다.
+const o = { b: B1, f: 1, r: ROOMS['main:1'][1], q }; out.cut = [0, Math.PI / 2, Math.PI, -Math.PI / 2].map(y => { const { Q } = M.roomCut(o, y, 1), gone = (x, z) => Q[0] * x > Q[1] || Q[2] * z > Q[3]; return [gone(32.5, 26), gone(32.5 + 9 * Math.sin(y), 26 + 9 * Math.cos(y)), gone(32.5 - 9 * Math.sin(y), 26 - 9 * Math.cos(y))]; });
+const board = (x, y) => { window.CampusFurniture = { rooms: { 'main|1|r2': [{ kind: 'blackboard', x, y, w: 10, d: 10 }] } }; return Math.round(M.roomYaw(o, 0) * 100) / 100; };
+out.board = [board(45, 0), board(45, 90), board(0, 45), board(90, 45)];
+console.log(JSON.stringify(out)); process.exit(0);
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 실 내부 보기 시험을 건너뜁니다.')
+class RoomFrontView(unittest.TestCase):
+    """실을 누르면 정면에서 내부를 크게 보고, 닫으면 보던 방향으로 돌아온다."""
+
+    @classmethod
+    def setUpClass(cls):
+        res = subprocess.run(['node', '-e', ROOM_NODE, str(WEB / 'map3d.js')], capture_output=True, text=True, encoding='utf-8', timeout=60)
+        if res.returncode:
+            raise AssertionError(res.stderr)
+        cls.out = json.loads(res.stdout)
+
+    def test_room_opens_from_the_front(self):
+        o = self.out
+        self.assertIsNone(o['outside'])
+        self.assertTrue(o['entered'])
+        self.assertEqual((o['state']['floor'], o['state']['key']), ('1', 'main|1|r2'))
+        self.assertEqual(o['state']['front'], [True, True, True])
+        self.assertTrue(o['state']['closer'])
+        self.assertEqual(o['state']['card'], [False, '교무실', '본관 1층 · 가구: 기본 모습(예시)'])
+        self.assertEqual((o['centre'], o['cams'], o['labels']), ('main|1|r2', 0, 0))
+
+    def test_step_stay_and_return(self):
+        self.assertEqual((self.out['next'], self.out['kept']), ('main|1|r1', 'main|1|r1'))
+        self.assertEqual(self.out['left'], [None, True, True, True])
+
+    def test_closes_when_it_no_longer_applies(self):
+        self.assertIsNone(self.out['floorChanged'])
+        self.assertEqual(self.out['editing'], [None, False])
+        self.assertFalse(self.out['missing'])
+        self.assertIsNone(self.out['deleted'])
+
+    def test_only_the_near_side_is_removed(self):
+        self.assertEqual(self.out['cut'], [[False, True, False]] * 4)
+
+    def test_front_faces_the_blackboard(self):
+        self.assertEqual(self.out['board'], [0, 3.14, 1.57, -1.57])
+
+
 @unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 층 벌리기 시험을 건너뜁니다.')
 class ExplodedFloorView(unittest.TestCase):
     @classmethod

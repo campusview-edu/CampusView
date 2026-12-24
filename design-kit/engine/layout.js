@@ -4,7 +4,7 @@ export const FH = 3.6;
 const TYPES = [
   ['science', /과학|실험|생물|화학|물리/], ['computer', /컴퓨터|정보|전산|방송|서버/], ['music', /음악|밴드|합주/], ['art', /미술|가사|기술|목공|메이커|요리/],
   ['library', /도서|독서|열람/], ['health', /보건|상담|위클래스|Wee|휴게/i], ['meal', /급식|식당|조리|카페|매점/], ['gym', /강당|체육|무용|탁구|대피/],
-  ['office', /교무|행정|교장|교감|숙직|당직|회의|연구|협의|인쇄|문서|학생회|자치/], ['class', /반$|교실|학년|돌봄|학습|다목적/],
+  ['office', /교무|행정|교장|교감|숙직|당직|회의|연구|협의|인쇄|문서|학생회|자치/], ['class', /^\d+\s*-\s*[0-9A-Z가-힣]{1,3}$|반$|교실|학년|돌봄|학습|다목적/],
 ];
 export const TYPE_COLOR = { class: '#ffd35c', office: '#4fc7a4', science: '#6cc4f2', computer: '#8b9cf5', music: '#ff9ec4', art: '#ff9a63', library: '#d99a5b', health: '#ff8f8f', meal: '#ffb84d', gym: '#f0b26a', other: '#c3b2f2' };
 export const TYPE_NAME = { class: '교실·학습', office: '교무·행정', science: '과학', computer: '컴퓨터·방송', music: '음악', art: '미술·만들기', library: '도서관', health: '보건·상담', meal: '급식', gym: '체육', other: '기타' };
