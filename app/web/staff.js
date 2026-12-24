@@ -129,6 +129,9 @@
   loginBtn.id = 'staffLoginButton'; loginBtn.textContent = '교직원 로그인';
   el('adminMenu').before(loginBtn);
 
+  // 관리자로 로그인했고 교직원 로그인이 없으면 교직원 로그인 권유와 선생님 개인 기능을 보이지 않습니다.
+  document.head.insertAdjacentHTML('beforeend', `<style>body.is-admin:not(.has-staff) :is(#staffLoginButton,[data-hm-login],[data-tt-login],#remindersNav,#hmDeadlines){display:none!important}</style>`);
+
   document.body.insertAdjacentHTML('beforeend', `
   <dialog id="staffDialog"><div class="modal-title"><h2>학교 생활 안내</h2><button class="close" aria-label="닫기">✕</button></div>
    <p class="st-muted" id="stWho"></p>
@@ -167,6 +170,7 @@
   async function loadSession() {
     try { me = await api('/session'); } catch { me = { tier: 'public', staff: null, done: [] }; }
     me.done = me.done || [];
+    document.body.classList.toggle('has-staff', !!me.staff);   // 관리자만 로그인한 화면에서 교직원 안내를 숨기는 기준
     loginBtn.textContent = me.staff ? `${me.staff.name} 선생님` : '교직원 로그인';
     window.dispatchEvent(new CustomEvent('campus-staff-session', { detail: { staff: me.staff ? { id: me.staff.id, name: me.staff.name } : null } }));
   }
@@ -186,7 +190,7 @@
     ['accounts', '공용 계정'], ['school', '학교 정보·교실'], ['calendar', '학사일정'], ['admin', '관리']];
   function renderTabs() {
     el('staffDialog').querySelector('.st-tabs').innerHTML = TABS.filter(([k]) => k !== 'admin' || isAdmin()).map(([k, t]) =>
-      `<button role="tab" data-tab="${k}" class="${k === tab ? 'on' : ''}">${t}${k === 'accounts' || k === 'roster' ? '<span class="st-lock">로그인</span>' : ''}</button>`).join('');
+      `<button role="tab" data-tab="${k}" class="${k === tab ? 'on' : ''}">${t}${(k === 'accounts' || k === 'roster') && !isAdmin() ? '<span class="st-lock">로그인</span>' : ''}</button>`).join('');
     el('stWho').textContent = isAdmin() ? `관리자(${authState.username})로 보고 있습니다. 항목마다 [수정]으로 고칠 수 있습니다.`
       : me.staff ? `${me.staff.name} 선생님으로 로그인했습니다. 비상연락망·공용 계정까지 볼 수 있습니다.`
         : '로그인하지 않아도 학교 정보·업무분장·업무 가이드를 볼 수 있습니다. 비상연락망과 공용 계정은 교직원 로그인 후에 보입니다.';
@@ -212,7 +216,7 @@
   const delBtn = id => isAdmin() ? `<button class="ui-danger" data-del="${h(id)}">삭제</button>` : '';
   function removeStaff(id) {
     const s = staffById(id);
-    if (!s || !confirm(`「${s.name}」${s.dept ? `(${s.dept})` : ''} 선생님을 삭제할까요?\n\n퇴직·전출한 분은 삭제하지 말고 [수정]에서 「재직 중」을 끄는 것이 낫습니다.\n삭제하면 로그인, 연결한 알림 프로그램, 연락처 등 개인정보가 없어지며 되돌릴 수 없습니다. 업무분장·담당 교실의 담당자는 비게 됩니다.`)) return;
+    if (!s || !confirm(`「${s.name}」${s.dept ? `(${s.dept})` : ''} 선생님을 삭제할까요?\n\n퇴직·전출한 분은 삭제하지 말고 [수정]에서 「재직 중」을 끄는 것이 낫습니다.\n삭제하면 로그인, 연결한 알림 프로그램, 연락처 등 개인정보가 없어지며 되돌릴 수 없습니다. 시간표 담당·알림 받기 지정이 풀리고, 업무분장·담당 교실의 담당자는 비며, 진행 중인 교체 요청은 취소됩니다.`)) return;
     return act(async () => afterSave(await adminApi('/delete', { kind: 'staff', id }), `${s.name} 선생님을 삭제했습니다.`));
   }
 
@@ -235,11 +239,11 @@
     const items = data.onboarding, done = new Set(me.done), n = items.filter(i => done.has(i.id)).length;
     el('stBody').innerHTML = `
       <p>학교에 처음 오셨다면 위에서부터 차례로 확인하세요. 항목의 [바로 가기]를 누르면 해당 화면이 열립니다.
-       ${me.staff ? '확인한 항목은 체크해 두면 다음에도 남아 있습니다.' : '교직원 로그인을 하면 확인한 항목을 체크해 둘 수 있습니다.'}</p>
+       ${me.staff ? '확인한 항목은 체크해 두면 다음에도 남아 있습니다.' : isAdmin() ? '' : '교직원 로그인을 하면 확인한 항목을 체크해 둘 수 있습니다.'}</p>
       ${me.staff ? `<div class="st-muted">${n} / ${items.length} 확인</div><div class="st-progress"><i style="width:${items.length ? n / items.length * 100 : 0}%"></i></div>` : ''}
       <div class="st-bar">${addBtn('onboarding', '항목 추가')}</div>
       ${items.map((i, k) => `<div class="st-check ${done.has(i.id) ? 'done' : ''}">
-        <input type="checkbox" data-done="${h(i.id)}" ${done.has(i.id) ? 'checked' : ''} ${me.staff ? '' : 'disabled'} aria-label="${h(i.title)} 확인">
+        ${!me.staff && isAdmin() ? '<span></span>' : `<input type="checkbox" data-done="${h(i.id)}" ${done.has(i.id) ? 'checked' : ''} ${me.staff ? '' : 'disabled'} aria-label="${h(i.title)} 확인">`}
         <div><b>${k + 1}. ${h(i.title)}</b><div class="st-muted">${h(i.detail)}</div></div>
         <div>${i.target ? `<button data-go="${h(i.target)}">바로 가기</button>` : ''} ${editBtn('onboarding', i.id)}</div></div>`).join('') || '<p class="st-muted">체크리스트 항목이 없습니다.</p>'}`;
   }
@@ -274,9 +278,9 @@
     }
     const focus = document.activeElement?.id === 'stSearch';
     el('stBody').innerHTML = `<div class="st-bar">
-       ${VIEWS.map(([k, t, lock]) => `<button class="st-chip ${k === view ? 'on' : ''}" data-view="${k}">${t}${lock ? '<span class="st-lock">로그인</span>' : ''}</button>`).join('')}</div>
+       ${VIEWS.map(([k, t, lock]) => `<button class="st-chip ${k === view ? 'on' : ''}" data-view="${k}">${t}${lock && !isAdmin() ? '<span class="st-lock">로그인</span>' : ''}</button>`).join('')}</div>
       <div class="st-bar"><input id="stSearch" type="search" placeholder="이름·부서·과목·내선 검색" value="${h(q)}">
-       <label class="st-muted">정렬 <select id="stSort"><option value="name">가나다순</option><option value="dept">부서순</option><option value="age">연령순(로그인)</option></select></label>
+       <label class="st-muted">정렬 <select id="stSort"><option value="name">가나다순</option><option value="dept">부서순</option><option value="age">연령순${isAdmin() ? '' : '(로그인)'}</option></select></label>
        <span class="st-muted">${list.length}명 · 줄을 누르면 업무분장·담당 교실이 함께 보입니다.</span><span style="flex:1"></span>${addBtn('staff', '교직원 추가')}</div>
       <div id="stCardBox"></div><div class="st-scroll">${table}</div>`;
     el('stSort').value = sort;

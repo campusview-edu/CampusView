@@ -298,12 +298,13 @@
     const mine = myTeacher();
     if (!mine || !mine.t) {
       el('ttBody').innerHTML = mine ? '<p>확정된 시간표에 선생님 수업이 없습니다. 이름이 교직원 명렬과 다르게 적혀 있으면 시간표 담당 선생님께 알려 주세요.</p>'
+        : isAdmin() ? '<p class="tt-note">선생님 시간표는 「교사」 탭에서 이름을 골라 봅니다.</p>'
         : `<p>교직원 로그인을 하면 내 시간표가 바로 보이고, 이 PC에서는 다음에도 선생님 시간표로 열립니다.</p><p>${loginLink('교직원 로그인')} <span class="tt-note">로그인하지 않고 보려면 「교사」 탭에서 이름을 고르세요.</span></p>`;
       return;
     }
     const t = mine.t;
     el('ttBody').innerHTML = `<div class="tt-bar"><b>${h(t.name)} 선생님</b><span class="tt-note">${h(t.subjects.join(', '))} · 주 ${hoursOf(ofTeacher(t))}시간</span>${tools()}</div>
-      ${mine.live ? '' : `<p class="tt-note">이 PC에서 마지막으로 로그인한 선생님의 시간표입니다. 다른 선생님이면 ${loginLink('교직원 로그인')} 해 주세요.</p>`}${teacherGrid(t)}`;
+      ${mine.live || isAdmin() ? '' : `<p class="tt-note">이 PC에서 마지막으로 로그인한 선생님의 시간표입니다. 다른 선생님이면 ${loginLink('교직원 로그인')} 해 주세요.</p>`}${teacherGrid(t)}`;
   }
   const picker = (id, items, value, placeholder) =>
     `<select id="${id}"><option value="">${placeholder}</option>${items.map(([v, t]) => `<option value="${h(v)}" ${v === value ? 'selected' : ''}>${h(t)}</option>`).join('')}</select>`;

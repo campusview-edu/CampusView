@@ -874,19 +874,33 @@ namespace CampusTray
             address.Text = m.Groups[1].Value;
         }
 
+        /// http(s)://이름[:포트]. 한글 이름은 브라우저처럼 xn-- 표기로 바꿉니다(HTTP 머리글에는 영문만 실립니다). 만들 수 없으면 null.
         public static string Origin(string text)
         {
             text = text.Trim();
             if (text == "") return null;
             Uri u;
             if (!Regex.IsMatch(text, "^https?://", RegexOptions.IgnoreCase)) text = "http://" + text;
-            return Uri.TryCreate(text, UriKind.Absolute, out u) && u.Host != "" ? u.GetLeftPart(UriPartial.Authority) : null;
+            try
+            {
+                if (!Uri.TryCreate(text, UriKind.Absolute, out u) || u.Host == "") return null;
+                string host = u.Host;                                   // an IPv6 address keeps its brackets
+                if (u.HostNameType != UriHostNameType.IPv6)
+                {
+                    host = new System.Globalization.IdnMapping().GetAscii(host.TrimEnd('.')).ToLowerInvariant();
+                    if (!Regex.IsMatch(host, @"^[a-z0-9_.\-]+$")) return null;
+                }
+                return u.Scheme + "://" + host + (u.IsDefaultPort ? "" : ":" + u.Port);
+            }
+            catch (ArgumentException) { return null; }
+            catch (UriFormatException) { return null; }
         }
 
         async void Connect(object sender, EventArgs e)
         {
             string server = Origin(address.Text), number = code.Text.Trim();
-            if (server == null || number == "") { Ui.Error(this, "주소와 연결 번호를 모두 넣어 주세요."); return; }
+            if (address.Text.Trim() == "" || number == "") { Ui.Error(this, "주소와 연결 번호를 모두 넣어 주세요."); return; }
+            if (server == null) { Ui.Error(this, "주소를 알아볼 수 없습니다.\nCampusView에서 [복사]한 글자를 그대로 붙여 넣거나, http://192.168.0.10:8766 처럼 적어 주세요."); return; }
             Enabled = false;
             try
             {
