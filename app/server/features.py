@@ -1,20 +1,20 @@
 """Which parts of CampusView a school uses ("사용할 기능").
 
 Every school installs the same package, so the administrator turns features on or off for their own
-school. The setting only decides what the screens show (menus, home tiles, search, map layers):
-turning a feature off never deletes its data, and it is not an access control. Data that must stay
-private is protected by the server elsewhere (IP/serial hidden from viewers, staff login, vault).
+school. The setting decides what the screens show (menus, home tiles, search, map layers): turning a
+feature off never deletes its data. CCTV is the exception that is also an access control: the server
+leaves the cameras out of what it sends to anyone may_see_cameras() refuses.
 """
 import json
 
 KEY = 'features'
-# feature -> allowed values. The first value is the default, which keeps today's behaviour.
+# feature -> allowed values. The first value is the default.
 CHOICES = {
     'seats': ('on', 'off'),          # 실 배치도·선생님 자리
     'staff': ('on', 'off'),          # 학교 생활 안내
     'printers': ('on', 'off'),       # 프린터
     'assets': ('on', 'off'),         # 정보화기기·보관
-    'cctv': ('all', 'admin', 'off'), # CCTV: 모두에게 / 관리자 화면에서만 / 사용 안 함
+    'cctv': ('staff', 'all', 'admin', 'off'),  # CCTV: 로그인한 교직원만 / 누구나 / 관리자만 / 사용 안 함
     'timetable': ('on', 'off'),      # 시간표
     'reminders': ('on', 'off'),      # 기한 알림
 }
@@ -36,6 +36,12 @@ def load(db):
     if isinstance(saved, dict):
         out.update({k: v for k, v in saved.items() if k in CHOICES and v in CHOICES[k]})
     return out
+
+
+def may_see_cameras(db, tier):
+    """tier: 'admin' | 'staff' | 'public'. An administrator always gets them: saving sends the whole map back."""
+    choice = load(db)['cctv']
+    return tier == 'admin' or choice == 'all' or (choice == 'staff' and tier == 'staff')
 
 
 def validate(data):

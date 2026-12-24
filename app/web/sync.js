@@ -10,7 +10,8 @@ window.CampusAPI={
   }catch(error){if(error.name==='AbortError')throw new Error('서버 응답이 지연되었습니다. 편집본을 보존했습니다.');throw error}finally{clearTimeout(timer)}
  },
  session(){return this.request('/api/session').then(s=>{if(typeof applyFloorLimits==='function')applyFloorLimits(s?.floorLimits);return s})},
- state(revision){return this.request('/api/state'+(revision===undefined?'':'?since='+revision))},
+ // camerasHidden: 이 창이 CCTV를 받지 못한 상태인지. 로그인하면 같은 버전이라도 서버가 다시 보내 줍니다.
+ state(revision,camerasHidden){return this.request('/api/state'+(revision===undefined?'':'?since='+revision+(camerasHidden?'&cameras=hidden':'')))},
  auth(path,data,csrf){return this.request('/api/'+path,{method:'POST',headers:csrf?{'X-CSRF-Token':csrf}:{},body:JSON.stringify(data)})},
- save(state,revision,csrf){return this.request('/api/state',{method:'PUT',headers:{'If-Match':String(revision),'X-CSRF-Token':csrf},body:JSON.stringify({schema:'campusview-v3',...state})})}
+ save(state,revision,csrf,camerasHidden){return this.request('/api/state',{method:'PUT',headers:{'If-Match':String(revision),'X-CSRF-Token':csrf,'X-Campus-Cameras':camerasHidden?'hidden':'full'},body:JSON.stringify({schema:'campusview-v3',...state})})}
 };

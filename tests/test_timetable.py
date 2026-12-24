@@ -45,6 +45,15 @@ class TimetableBase(Base):
         stage_with_timetable(cls.tmp)
         cls.start()
 
+    @classmethod
+    def start(cls):
+        """These tests look at the contents as a visitor, so the sample school is opened to everyone (the default is staff only)."""
+        super().start()
+        with cls.httpd.store.connect() as db:
+            wanted = {**cls.server_mod.timetable.settings(db), 'visibility': 'all'}
+            db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)', (cls.server_mod.timetable.KEY, json.dumps(wanted, ensure_ascii=False)))
+            db.commit()
+
     def manage(self, c=None):
         c = c or self.admin()
         status, out = c.get('/api/timetable/manage')
@@ -392,6 +401,7 @@ class Permissions(TimetableBase):
         a.post('/api/timetable/settings', {'settings': {'managers': [], 'length': 50}})
 
     def test_visibility_staff_only(self):
+        self.assertEqual(self.server_mod.timetable.default_settings()['visibility'], 'staff', 'a new school shows timetables to staff only')
         a = self.admin()
         self.assertEqual(a.post('/api/timetable/settings', {'settings': {'visibility': 'staff'}})[0], 200)
         try:

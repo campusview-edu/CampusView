@@ -1,6 +1,6 @@
 'use strict';
 // LEGACY_KEY·LEGACY_SCHEMA: 예전 브라우저 저장·백업 파일을 알아보기 위한 값입니다. 지명이 아니며, 바꾸면 옛 백업을 못 읽으므로 값을 고치지 마세요.
-const $=id=>document.getElementById(id), LEGACY_KEY='geoje-jungang-cctv-v2', ROOF=99, SCHEMA='campusview-v3', LEGACY_SCHEMA='geoje-jungang-v2', SEED=(window.CAMPUS_SEED||[]).map(c=>c&&c.f===5?{...c,f:99}:c), SCHOOL=Object.assign({name:'학교',shortName:'학교',sourceDate:'',floorCheck:[]},window.CAMPUS_SCHOOL||{});
+const $=id=>document.getElementById(id), LEGACY_KEY='geoje-jungang-cctv-v2', ROOF=99, SCHEMA='campusview-v3', LEGACY_SCHEMA='geoje-jungang-v2', readSeed=()=>(window.CAMPUS_SEED||[]).map(c=>c&&c.f===5?{...c,f:99}:c), SEED=readSeed(), SCHOOL=Object.assign({name:'학교',shortName:'학교',sourceDate:'',floorCheck:[]},window.CAMPUS_SCHOOL||{});
 function makeId(){const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;return Array.from(b,v=>v.toString(16).padStart(2,'0')).join('')}
 // 학교마다 다른 건물·통로 구조는 설정 데이터입니다. 서버가 학교 시드(schools/<학교>/seed.json)의 structure를 GET /api/state의
 // defaultStructure로 내려 주고, 받기 전이거나 시드가 비어 있으면 최소 기본(건물 1개, 통로 0개)으로 동작합니다. 실제 구조는 서버 상태의 structure입니다.
@@ -143,7 +143,7 @@ function validPhoto(photo){return photo===undefined||photo===''||typeof photo===
 // st(구조)를 주면 그 구조의 건물·통로 id로, 없으면 지금 화면의 구조(NAMES)로 CCTV의 b를 확인합니다. 서버 validate_state와 같은 규칙.
 function partIdSet(st){return new Set([...st.buildings.map(b=>b.id),...st.connections.map(c=>c.id),'outside','unknown'])}
 function valid(arr,st){const known=st?partIdSet(st):null;return Array.isArray(arr)&&arr.length<=2000&&arr.reduce((n,c)=>n+(typeof c?.photo==='string'?c.photo.length:0),0)<=24*1024*1024&&new Set(arr.map(c=>c?.id)).size===arr.length&&new Set(arr.map(c=>c?.number)).size===arr.length&&arr.every(c=>c&&validPhoto(c.photo)&&(c.installationType===undefined||['installed','planned'].includes(c.installationType))&&(c.mount===undefined||['ceiling','wall','corner','pole'].includes(c.mount))&&typeof c.id==='string'&&c.id.length<100&&Number.isInteger(c.number)&&c.number>0&&typeof c.name==='string'&&c.name.length>0&&c.name.length<=140&&(typeof c.b==='string'&&(known?known.has(c.b):Object.hasOwn(NAMES,c.b)))&&(c.f===null||validFloor(c.f))&&[c.x,c.y].every(n=>n===null||Number.isFinite(n)&&n>=-100&&n<=200)&&(c.angle===null||Number.isFinite(c.angle)&&c.angle>=0&&c.angle<360)&&(c.fov===undefined||Number.isFinite(c.fov)&&c.fov>=10&&c.fov<=170)&&(c.range===undefined||Number.isFinite(c.range)&&c.range>=1&&c.range<=25)&&['추정','미배치','사용자 확인'].includes(c.positionStatus)&&['미확인','정상','점검 필요','미작동'].includes(c.status)&&typeof c.monitor==='string'&&c.monitor.length<=40&&(c.channel===null||Number.isInteger(c.channel)&&c.channel>0&&c.channel<=999)&&typeof c.note==='string'&&c.note.length<=1000&&typeof c.checkedAt==='string'&&(!c.checkedAt||/^\d{4}-\d{2}-\d{2}$/.test(c.checkedAt))&&(c.positionStatus==='미배치'?(c.x===null&&c.y===null):(c.x!==null&&c.y!==null&&c.f!==null&&c.b!=='unknown')))}
-let authState={authenticated:false,needsSetup:false,canSetup:false},serverRevision=0,serverReady=false,saving=false,syncBusy=false,pendingSave=null,connectionMessage='공동 저장 서버에 연결 중…';
+let authState={authenticated:false,needsSetup:false,canSetup:false},serverRevision=0,camerasHidden=false,serverReady=false,saving=false,syncBusy=false,pendingSave=null,connectionMessage='공동 저장 서버에 연결 중…';
 let cameras=clone(SEED),history=[],floor='all',mode=3,angle=-Math.PI/4,zoom=1,selected=null,draft=null,editKind='move',drag=null,clickBlocked=false,storageError=false;
 function toast(text){$('toast').textContent=text;$('toast').style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('toast').style.display='none',4200)}
 function selectedBuilding(){return $('building').value}
@@ -499,8 +499,11 @@ function syncAccessUI(){
  $('view2').textContent='▦ 2D 평면도';
 }
 function validServerState(s){return s&&Number.isInteger(s.revision)&&validStructure(s.structure)&&valid(s.cameras,s.structure)&&validInteriors(s.interiors,s.structure)}
-function acceptServerState(s){if(!validServerState(s))throw new Error('서버 데이터 형식을 확인할 수 없습니다.');const firstLoad=serverRevision===0;if(s.defaultStructure&&validStructure(s.defaultStructure))DEFAULT_STRUCTURE=clone(s.defaultStructure);restoreSnapshot(s);if(firstLoad&&!editBusy()){fitDefaultView();window.Map3D?.refit()}serverRevision=s.revision;serverReady=true;connectionMessage='';render()}
-async function persist(next,revision){return window.CampusAPI.save(next,revision,authState.csrfToken)}
+function acceptServerState(s){if(!validServerState(s))throw new Error('서버 데이터 형식을 확인할 수 없습니다.');const firstLoad=serverRevision===0;if(s.defaultStructure&&validStructure(s.defaultStructure))DEFAULT_STRUCTURE=clone(s.defaultStructure);restoreSnapshot(s);if(firstLoad&&!editBusy()){fitDefaultView();window.Map3D?.refit()}serverRevision=s.revision;camerasHidden=!!s.camerasHidden;if(!camerasHidden)loadSeed();serverReady=true;connectionMessage='';render()}
+// 로그인 전에는 서버가 처음 자료(원본 CCTV 목록)를 비워 보냅니다. 볼 수 있게 되면 다시 받아 「원본」 설명에 씁니다.
+let seedAsked=SEED.length>0;
+function loadSeed(){if(seedAsked)return;seedAsked=true;const s=document.createElement('script');s.src='data.js?again';s.onload=()=>{if(!SEED.length)SEED.push(...readSeed())};document.head.append(s)}
+async function persist(next,revision){return window.CampusAPI.save(next,revision,authState.csrfToken,camerasHidden)}
 async function sendPending(){
  if(!pendingSave||saving)return false;
  if(!authState.authenticated){toast('다시 로그인한 후 저장을 재시도하세요.');return false}
@@ -520,6 +523,7 @@ async function sendPending(){
 }
 async function commit(next,message,nextStructure=structure(),nextInteriors=INTERIORS,options={}){
  if(!requireEditor())return false;
+ if(camerasHidden){await pollShared(true);toast('CCTV 자료를 받는 중이었습니다. 다시 편집해 주세요.');return false}
  if(!validStructure(nextStructure)||!valid(next,nextStructure)||!validInteriors(nextInteriors,nextStructure))throw new Error('잘못된 기록 형식');
  pendingSave={state:clone({cameras:next,structure:nextStructure,interiors:nextInteriors}),before:snapshot(),revision:serverRevision,message,undo:!!options.undo};
  return sendPending();
@@ -529,13 +533,13 @@ async function pollShared(force=false){
  if(syncBusy||saving)return;syncBusy=true;const startedRevision=serverRevision,startedAuth=authState;
  try{
   const session=await window.CampusAPI.session();
-  const s=await window.CampusAPI.state(force?undefined:startedRevision);
+  const s=await window.CampusAPI.state(force?undefined:startedRevision,camerasHidden);
   if(saving||serverRevision!==startedRevision||authState!==startedAuth)return;
   authState=session;serverReady=true;
   if(s){
    if(!validServerState(s))throw new Error('서버 데이터 형식이 올바르지 않습니다.');
    if(editBusy()||pendingSave){if(s.revision!==serverRevision)connectionMessage='새 서버 버전이 있습니다. 현재 편집은 유지되며, 저장 시 버전 충돌을 확인합니다.';}
-   else {if(s.revision!==serverRevision)history=[];acceptServerState(s);}
+   else {if(s.revision!==serverRevision||!!s.camerasHidden!==camerasHidden)history=[];acceptServerState(s);}
   }else if(!pendingSave){connectionMessage='';}
  }catch{if(saving||serverRevision!==startedRevision||authState!==startedAuth)return;serverReady=false;connectionMessage=serverRevision?'서버 연결이 끊겼습니다. 마지막으로 받은 자료를 표시합니다.':'공동 저장 서버에 연결할 수 없습니다. 현재 화면은 초기 참고 자료입니다.';}
  finally{syncBusy=false;render()}

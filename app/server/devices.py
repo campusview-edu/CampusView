@@ -755,7 +755,10 @@ def get(handler, db, path):
     if path == '/api/devices/seats':
         return handler.reply(200, {'rooms': seat_rooms(db)})
     if path == '/api/devices/furniture':
-        return handler.reply(200, {'rooms': furniture_rooms(db), 'kinds': {k: {'name': v[0], 'w': v[1], 'd': v[2]} for k, v in FURNITURE.items()}})
+        shown = furniture_rooms(db)
+        if not handler.sees_cameras(db):      # a camera drawn on a room plan is a camera position too
+            shown = {room: [i for i in items if i.get('kind') != 'cctv'] for room, items in shown.items()}
+        return handler.reply(200, {'rooms': shown, 'kinds': {k: {'name': v[0], 'w': v[1], 'd': v[2]} for k, v in FURNITURE.items()}})
     if path == '/api/devices/collect.cmd':
         return send_file(handler, collect_script(), '프린터정보수집.cmd')
     m = re.fullmatch(r'/api/devices/printers/([0-9a-f]{16})/connect\.cmd', path)

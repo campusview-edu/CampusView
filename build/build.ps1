@@ -109,7 +109,8 @@ if ($Test) {
       try {
         $state = Invoke-RestMethod "http://127.0.0.1:$port/api/state" -UseBasicParsing
         $page = Invoke-WebRequest "http://127.0.0.1:$port/" -UseBasicParsing -Headers @{ Cookie = 'campusview_guest=1' }   # past the first-screen login window
-        $ok = (@($state.cameras).Count -eq $info.cameraCount) -and ($page.Content -match 'school\.js')
+        # A visitor who is not signed in must not receive the cameras (default setting).
+        $ok = $state.camerasHidden -and (@($state.cameras).Count -eq 0) -and (@($state.structure.buildings).Count -gt 0) -and ($page.Content -match 'school\.js')
         $brand = Invoke-RestMethod "http://127.0.0.1:$port/api/plans/branding" -UseBasicParsing
         if ($null -eq $brand.logo) { $ok = $false }
         $staffData = Invoke-RestMethod "http://127.0.0.1:$port/api/staff/data" -UseBasicParsing

@@ -13,7 +13,7 @@
   const camList = () => (typeof cameras !== 'undefined' && Array.isArray(cameras) ? cameras : []);
   const redraw = () => { try { if (typeof draw === 'function') draw(); } catch { /* 지도 다시 그리기 실패는 무시합니다 */ } };
 
-  let features = { reminders: 'on', seats: 'on', staff: 'on', printers: 'on', assets: 'on', cctv: 'all' };
+  let features = { reminders: 'on', seats: 'on', staff: 'on', printers: 'on', assets: 'on', cctv: 'staff' };
   let staffData = null, printers = [], assets = [], seatRooms = {};
   let view = 'home', today = null;
 
@@ -140,7 +140,7 @@
     mark();
     if (v === 'map') redraw();
     if (v === 'home') { renderHome(); refreshData(); }
-    if (v === 'admin') { renderAdmin(); refreshData(); }
+    if (v === 'admin') { renderAdmin(); refreshData(); if (Date.now() - (loadBackup.at || 0) > 60000) { loadBackup.at = Date.now(); loadBackup(); } }
   }
   const mark = () => document.querySelectorAll('.sidebar .nav').forEach(b => b.classList.toggle('active', b.id === VIEWS[view]));
   // 기능 화면(시간표·기한 알림 등)이 열려 있으면 그대로 두고, 아니면 지금 화면을 다시 그립니다.
@@ -174,7 +174,7 @@
     body.classList.toggle('no-assets', f.assets === 'off');
     body.classList.toggle('no-seats', f.seats === 'off');
     body.classList.toggle('no-devlayer', f.printers === 'off' && f.assets === 'off');
-    const hideCctv = f.cctv === 'off' || (f.cctv === 'admin' && !isAdmin());
+    const hideCctv = !on('cctv');
     if (hideCctv !== body.classList.contains('no-cctv')) {
       body.classList.toggle('no-cctv', hideCctv);
       ['markers', 'coverage', 'numbers'].forEach(id => { if (el(id)) el(id).checked = !hideCctv; });
@@ -187,7 +187,8 @@
       else if (!off && !box.checked) { box.checked = true; box.dispatchEvent(new Event('change')); }
     });
   }
-  const on = k => features[k] !== 'off' && !(k === 'cctv' && features.cctv === 'admin' && !isAdmin());
+  // CCTV는 서버도 같은 기준으로 자료를 보냅니다(features.py may_see_cameras).
+  const on = k => features[k] !== 'off' && !(k === 'cctv' && !isAdmin() && (features.cctv === 'admin' || (features.cctv === 'staff' && !body.classList.contains('has-staff'))));
   async function loadFeatures() {
     try { features = (await window.CampusAPI.request('/api/features')).features; } catch { /* 기본값(모두 사용)으로 둡니다 */ }
     applyFeatures(); refreshView();
@@ -345,6 +346,10 @@
   }
   function todos() {
     const out = [], cams = camList();
+    if (backupInfo && !backupInfo.running && (backupInfo.last?.ok === false || backupInfo.last?.missingCount)) out.push({ t: backupInfo.last.ok === false ? '서버 백업이 실패했습니다' : `백업에 담지 못한 이수증 ${backupInfo.last.missingCount}개`,
+      d: backupInfo.last.ok === false ? backupInfo.last.error : '저장 폴더에서 파일을 찾지 못했습니다. 폴더를 옮기거나 지웠는지 확인해 주세요.', go: () => openSettings('backup') });
+    if (features.cctv === 'all') out.push({ t: 'CCTV 위치가 로그인 없이 보입니다', d: '학교 네트워크에 연결된 누구나 볼 수 있습니다. 교직원만 보게 바꿀 수 있습니다.', go: () => openSettings('features') });
+    if (window.CampusTimetable?.isPublic?.()) out.push({ t: '선생님별 시간표가 로그인 없이 보입니다', d: '학교 설정의 「시간표」에서 교직원만 보게 바꿀 수 있습니다.', go: () => { openSettings(); el('setMenu').querySelector('[data-sec="timetable"]')?.click(); } });
     if (features.cctv !== 'off') {
       const un = cams.filter(c => !camPlaced(c)).length;
       if (un) out.push({ t: `위치를 정하지 않은 CCTV ${un}대`, d: '지도에 놓아야 위치가 보입니다.', go: () => cameraFilter('positionFilter', '미배치') });
@@ -411,8 +416,8 @@
      <section data-sec="features"><h3>사용할 기능</h3>
       <p class="hm-lead">우리 학교에서 쓰는 기능만 켜 두세요. 끈 기능은 메뉴와 홈 화면에서 빠지고, 저장된 자료는 지워지지 않아 다시 켜면 그대로 보입니다.</p>
       ${FEAT.map(([k, t, d]) => `<label class="hm-feat"><span><b>${t}</b><small>${d}</small></span><input type="checkbox" id="feat-${k}"></label>`).join('')}
-      <label class="hm-feat"><span><b>CCTV</b><small>「관리자만」은 일반 화면에서 CCTV 메뉴·목록·지도 표시를 숨깁니다. 화면에서만 숨기며 접근을 막는 기능은 아닙니다.</small></span>
-       <select id="feat-cctv"><option value="all">모두에게 보이기</option><option value="admin">관리자만 보기</option><option value="off">쓰지 않음</option></select></label>
+      <label class="hm-feat"><span><b>CCTV</b><small>볼 수 없는 사람에게는 서버가 CCTV 위치 자료를 보내지 않습니다. 「모두에게」로 두면 학교 네트워크에 연결된 누구나 로그인 없이 봅니다.</small></span>
+       <select id="feat-cctv"><option value="staff">교직원 로그인한 사람만</option><option value="all">모두에게 보이기</option><option value="admin">관리자만 보기</option><option value="off">쓰지 않음</option></select></label>
       <button class="primary" id="featSave" type="button">사용할 기능 저장</button><p id="featMsg" role="status"></p></section>
      <section data-sec="brand" hidden><h3>학교 이름·교표</h3><p class="hm-lead">화면 왼쪽 위와 지도 아래에 보이는 학교 이름과 교표입니다.</p></section>
      <section data-sec="lock" hidden><h3>조회 비밀번호·첫 화면 로그인 창</h3></section>
@@ -429,7 +434,11 @@
        <li>알림 프로그램(1.2.10부터)은 CampusView 화면에서 [복사]한 연결 글자를 그대로 붙여 넣는 것이 가장 쉽습니다. 주소 칸에 한글 이름을 직접 적어도 되지만 <b>:포트 번호</b>까지 적어야 합니다.</li>
        <li>교내(사설) 주소를 쓰는 PC만 이름으로 접속됩니다. 최초 관리자 등록은 계속 서버 컴퓨터의 localhost에서만 합니다.</li>
       </ul></section>
-     <section data-sec="backup" hidden><h3>백업·복원</h3><p class="hm-lead">편집한 학교 자료를 파일로 내려받거나 다시 불러옵니다.</p></section>
+     <section data-sec="backup" hidden><h3>백업·복원</h3><div id="bkBox"><h4>서버 전체 백업</h4>
+      <p class="hm-lead">교직원·시간표·기기·연수 이수증 PDF까지 모두 담습니다. 서버가 켜져 있으면 하루에 한 번 저절로 만듭니다.</p>
+      <p id="bkLast" role="status">확인하는 중…</p><button type="button" id="bkNow">지금 백업하기</button>
+      <p class="hm-lead">서버 컴퓨터의 <code id="bkFolder"></code> 폴더에 있습니다. 이 컴퓨터가 고장 나도 쓸 수 있도록 폴더 전체를 가끔 USB나 다른 PC에 복사해 두세요. 되돌릴 때는 서버를 끄고 <b>05-Restore.cmd</b>를 실행합니다.</p></div>
+      <h4>지도 편집 자료</h4><p class="hm-lead">건물·실내·CCTV만 파일로 내려받거나 다시 불러옵니다.</p></section>
      <section data-sec="password" hidden><h3>관리자 비밀번호</h3></section>
     </div></div><p id="setStatus" role="status"></p></dialog>`);
   const sec = name => el('settingsDialog').querySelector(`section[data-sec="${name}"]`);
@@ -467,6 +476,30 @@
     el('settingsDialog').querySelectorAll('.hm-set-body section').forEach(s => { s.hidden = s.dataset.sec !== name; });
     el('setStatus').textContent = '';
   }
+  // ---------------------------------------------------------------- 서버 전체 백업
+  let backupInfo = null;
+  const when = iso => { const d = new Date(iso); return `${d.getMonth() + 1}월 ${d.getDate()}일 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  function paintBackup() {
+    const b = backupInfo; if (!b) return;
+    const last = b.last || {}, newest = b.backups[0];
+    el('bkFolder').textContent = b.folder;
+    el('bkNow').disabled = b.running;
+    el('bkLast').textContent = b.running ? '백업하는 중…'
+      : last.ok === false ? `마지막 백업이 실패했습니다: ${last.error}`
+      : !newest ? '아직 백업이 없습니다.'
+      : `마지막 백업 ${when(newest.at)} · 보관 중 ${b.count}개${last.pdfs ? ` · 이수증 PDF ${last.pdfs}개` : ''}${last.missingCount ? ` · 저장 폴더에서 찾지 못한 이수증 ${last.missingCount}개(${last.missing.slice(0, 3).join(', ')}${last.missingCount > 3 ? ' 등' : ''})` : ''}`;
+  }
+  async function loadBackup() {
+    if (!isAdmin()) return;
+    try { backupInfo = await window.CampusAPI.request('/api/server-backup'); paintBackup(); } catch (e) { el('bkLast').textContent = e.message; }
+    if (backupInfo?.running) setTimeout(loadBackup, 1000); else if (view === 'admin') renderAdmin();
+  }
+  el('bkNow').onclick = async () => {
+    el('bkNow').disabled = true; el('bkLast').textContent = '백업하는 중…';
+    try { await window.CampusAPI.request('/api/server-backup', { method: 'POST', headers: { 'X-CSRF-Token': authState.csrfToken }, body: '{}' }); setTimeout(loadBackup, 400); }
+    catch (e) { el('bkLast').textContent = e.message; el('bkNow').disabled = false; }
+  };
+
   // ---------------------------------------------------------------- 접속 주소(서버 이름)
   let names = null;
   const address = (name, info) => `${info.https ? 'https' : 'http'}://${name}${info.port === (info.https ? 443 : 80) ? '' : ':' + info.port}`;
@@ -507,7 +540,7 @@
   }
   async function openSettings(name) {
     if (!isAdmin()) return say('관리자로 로그인하면 학교 설정을 바꿀 수 있습니다.');
-    fillFeatures(); openSection(name || 'features');
+    fillFeatures(); openSection(name || 'features'); loadBackup();
     el('settingsDialog').showModal();
     changeNames();
     try { if (typeof loadServerBackups === 'function') loadServerBackups(); } catch { /* 저장 이력은 백업 칸에서 다시 불러옵니다 */ }
@@ -529,8 +562,10 @@
   };
 
   // ---------------------------------------------------------------- 로그인 상태가 바뀌면 다시 맞춥니다
-  let wasAdmin = isAdmin();
+  let wasAdmin = isAdmin(), wasStaff = body.classList.contains('has-staff');
   new MutationObserver(() => {
+    const signed = body.classList.contains('has-staff');
+    if (signed !== wasStaff) { wasStaff = signed; applyFeatures(); if (isAdmin() === wasAdmin) refreshView(); }
     const now = isAdmin(); if (now === wasAdmin) return; wasAdmin = now;
     if (!now) { setEdit(false); if (el('settingsDialog').open) el('settingsDialog').close(); }
     if (view === 'admin' && !now) window.history.replaceState(null, '', '#home');

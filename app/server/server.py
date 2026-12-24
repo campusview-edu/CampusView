@@ -72,6 +72,7 @@ maker = _module('maker')
 maker.bind(timetable, staff)
 training = _module('training')
 training.bind(staff, reminders)
+backups = _module('backups')
 roster = _module('roster')
 roster.bind(staff, timetable)
 SCHEMA = 'campusview-v3'
@@ -640,6 +641,23 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Type', (mimetypes.guess_type(file.name)[0] or 'application/octet-stream') + ('; charset=utf-8' if file.suffix in ('.html', '.js', '.css') else ''))
         self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
 
+    def send_bytes(self, body, kind):
+        self.send_response(200); self.headers_common()
+        self.send_header('Content-Type', kind); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+
+    def backup_folder(self):
+        return backups.folder_for(self.store.path, ROOT)
+
+    @staticmethod
+    def back_up_now(db_path, folder):
+        try:
+            backups.make(db_path, folder)
+        except backups.BackupError:
+            pass            # written to status.json, which the screen reads
+
+    def sees_cameras(self, db):
+        return features.may_see_cameras(db, staff.viewer_tier(self, db)[0])
+
     def require_admin(self, db, mutation=False):
         session = self.session(db)
         if not session:
@@ -694,6 +712,10 @@ class Handler(BaseHTTPRequestHandler):
                     if not self.require_admin(db):
                         return
                     return self.reply(200, self.setup_steps(db))
+                if path == '/api/server-backup':
+                    if not self.require_admin(db):
+                        return
+                    return self.reply(200, backups.status(self.backup_folder()))
                 if path == '/api/server-names':
                     if not self.require_admin(db):
                         return
@@ -711,9 +733,14 @@ class Handler(BaseHTTPRequestHandler):
                                             'loginScreen': self.login_screen(db)})
                 if path == '/api/state':
                     row = db.execute('SELECT * FROM state WHERE id=1').fetchone()
-                    if parse_qs(urlsplit(self.path).query).get('since') == [str(row['revision'])]:
+                    query, hidden = parse_qs(urlsplit(self.path).query), not self.sees_cameras(db)
+                    # The window says whether it holds the cameras: after a login or logout the same revision is sent again.
+                    if query.get('since') == [str(row['revision'])] and (query.get('cameras') == ['hidden']) == hidden:
                         return self.reply(204)
-                    return self.reply(200, {**json.loads(row['payload']), 'revision': row['revision'], 'updatedAt': row['updated_at'], 'updatedBy': row['updated_by'],
+                    payload = json.loads(row['payload'])
+                    if hidden:
+                        payload['cameras'] = []
+                    return self.reply(200, {**payload, 'camerasHidden': hidden, 'revision': row['revision'], 'updatedAt': row['updated_at'], 'updatedBy': row['updated_by'],
                                             'defaultStructure': default_structure()})
                 if path == '/api/backups' or re.fullmatch(r'/api/backups/\d+', path):
                     if not self.require_admin(db):
@@ -739,6 +766,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_static('lock.html')
             if login_window:
                 return self.send_static('lock.html')
+            if path == '/data.js':        # the starting data is camera positions too
+                with self.store.connect() as db:
+                    if not self.sees_cameras(db):
+                        return self.send_bytes(b'window.CAMPUS_SEED = [];\n', 'text/javascript; charset=utf-8')
         return self.send_static(allowed[path])
 
     def do_POST(self):
@@ -869,6 +900,10 @@ class Handler(BaseHTTPRequestHandler):
             session = self.require_admin(db, mutation=True)
             if not session:
                 return
+            if path == '/api/server-backup' and self.command == 'POST':
+                # Copying many PDFs takes longer than a browser waits: the screen asks for the status until it is done.
+                threading.Thread(target=self.back_up_now, args=(self.store.path, self.backup_folder()), daemon=True).start()
+                return self.reply(202, {'started': True})
             if path == '/api/server-names' and self.command == 'POST':
                 return server_names.mutate(self, db, data)
             if path == '/api/features' and self.command == 'POST':
@@ -948,6 +983,11 @@ class Handler(BaseHTTPRequestHandler):
                 row = db.execute('SELECT * FROM state WHERE id=1').fetchone()
                 if self.headers.get('If-Match') != str(row['revision']):
                     return self.reply(409, {'error': '다른 창에서 데이터가 변경되었습니다. 편집본을 백업하고 최신 자료를 불러오세요.', 'revision': row['revision']})
+                # A window that never received the cameras must not save an empty list over them. Windows opened before
+                # this version do not say; they are refused when every stored camera would disappear.
+                held, stored = self.headers.get('X-Campus-Cameras'), {c['id'] for c in json.loads(row['payload'])['cameras']}
+                if held == 'hidden' or held is None and stored and not stored & {c['id'] for c in data['cameras']}:
+                    return self.fail(412, '이 창은 CCTV 자료를 받지 않은 상태입니다. 저장하면 CCTV가 모두 지워지므로 막았습니다. 화면을 새로고침한 뒤 다시 편집해 주세요.')
                 db.execute('INSERT INTO history VALUES(?,?,?,?)', (row['revision'], row['updated_at'], row['updated_by'], row['payload']))
                 db.execute('DELETE FROM history WHERE revision NOT IN (SELECT revision FROM history ORDER BY revision DESC LIMIT 20)')
                 updated, revision = now(), row['revision'] + 1
@@ -1032,6 +1072,7 @@ def main():
         server.socket = context.wrap_socket(server.socket, server_side=True); server.tls = True
     print(f'CampusView {version}: {"https" if server.tls else "http"}://localhost:{server.server_port} (bind={args.host})', flush=True)
     print('First administrator: open the administrator menu on this server via localhost.', flush=True)
+    threading.Thread(target=backups.run_daily, args=(server.store.path, backups.folder_for(server.store.path, ROOT)), daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

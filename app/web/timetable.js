@@ -580,8 +580,8 @@
   // 홈 화면의 「오늘 내 수업」: 오늘 날짜에 승인된 교체까지 반영합니다.
   async function today(force) {
     await load(force);
-    if (!data.version) return { state: 'none' };
     if (data.hidden) return { state: 'hidden' };
+    if (!data.version) return { state: 'none' };
     const mine = myTeacher();
     if (!mine?.t) return { state: mine ? 'nolessons' : 'signin' };
     const d = (new Date().getDay() + 6) % 7;
@@ -596,5 +596,5 @@
       gone: o.gone.filter(g => g.key === mine.t.key && g.d === d) };
   }
 
-  window.CampusTimetable = { today, open, openWeek, reload: () => load(true), searchItems, call, data: () => data, weekSlots, mondayOf, addDays, refreshTabs: () => { if (data && el('ttDialog').open) renderTabs(); } };
+  window.CampusTimetable = { isPublic: () => !!data?.version && S()?.visibility === 'all', today, open, openWeek, reload: () => load(true), searchItems, call, data: () => data, weekSlots, mondayOf, addDays, refreshTabs: () => { if (data && el('ttDialog').open) renderTabs(); } };
 })();

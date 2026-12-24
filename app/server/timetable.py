@@ -156,7 +156,7 @@ def describe(row):
 # ------------------------------------------------------------------ settings
 def default_settings():
     return {'days': 5, 'defaultPeriods': 7, 'periods': {}, 'times': [], 'length': 50,
-            'subjectRooms': [], 'visibility': 'all', 'managers': []}
+            'subjectRooms': [], 'visibility': 'staff', 'managers': []}
 
 
 def settings(db):
