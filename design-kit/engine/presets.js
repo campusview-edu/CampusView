@@ -3,9 +3,8 @@ export default {
  "showcase": {
   "name": "새봄학교",
   "design": {
-   "palette": "brick",
-   "trees": "cherry",
-   "slogan": "우리 학교가, 한눈에."
+   "palette": "heritage",
+   "trees": "autumn"
   },
   "site": {
    "x": 0,
@@ -184,8 +183,8 @@ export default {
  "a": {
   "name": "샘플고등학교",
   "design": {
-   "palette": "sky",
-   "trees": "green"
+   "palette": "heritage",
+   "trees": "autumn"
   },
   "site": {
    "x": 0,
@@ -271,8 +270,8 @@ export default {
  "b": {
   "name": "샘플중학교",
   "design": {
-   "palette": "coral",
-   "trees": "ginkgo"
+   "palette": "heritage",
+   "trees": "autumn"
   },
   "site": {
    "x": 0,
@@ -385,8 +384,8 @@ export default {
  "c": {
   "name": "샘플초등학교",
   "design": {
-   "palette": "forest",
-   "trees": "mixed"
+   "palette": "heritage",
+   "trees": "autumn"
   },
   "site": {
    "x": 0,

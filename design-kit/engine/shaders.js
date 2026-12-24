@@ -48,7 +48,7 @@ void main(){
 const FRAG = /* glsl */`
 precision highp float; precision highp int;
 varying vec3 vW,vN,vL,vC,vP; varying vec4 vM; varying float vR;
-uniform highp sampler2D uShadow; uniform mat4 uShadowMat; uniform vec4 uShadowInfo; uniform float uFog,uJit,uGlow,uReveal,uReal,uMist; uniform vec3 uFogCol,uRevealC,uTint; uniform sampler2D uGroundMap,uPlanMap,uSignMap; uniform vec4 uGroundRect; uniform float uIsGround,uPlanDraw;
+uniform highp sampler2D uShadow; uniform mat4 uShadowMat; uniform vec4 uShadowInfo; uniform float uFog,uJit,uGlow,uReal,uMist; uniform vec3 uFogCol,uTint; uniform sampler2D uGroundMap,uSignMap; uniform vec4 uGroundRect; uniform float uIsGround;
 layout(location=0) out vec4 oCol;
 ${COMMON}
 float ign(vec2 p){return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715))));}
@@ -60,23 +60,20 @@ float shadow(vec3 w,vec3 n,float nl){
  for(int i=0;i<14;i++){float r=sqrt((float(i)+.5)/14.),t=a+float(i)*2.39996;lit+=step(z,texture(uShadow,q.xy+vec2(cos(t),sin(t))*r*pen).r);}
  return lit/14.;}
 vec3 bump(vec3 n,float h,float k){vec3 dx=dFdx(vW),dy=dFdy(vW);float hx=dFdx(h),hy=dFdy(h);vec3 r1=cross(dy,n),r2=cross(n,dx);float det=dot(dx,r1);vec3 g=sign(det)*(hx*r1+hy*r2);return normalize(abs(det)*n-g*k);}
-float gridLine(vec2 u,vec2 w){vec2 f=abs(fract(u-.5)-.5),d=fwidth(u);vec2 e=smoothstep(w+d,w-d*.2,f)*clamp(1.6-d*2.6,0.,1.);return max(e.x,e.y);}
+// d는 엇갈림을 더하기 전 좌표의 변화량. 줄마다 어긋나는 곳에서 점이 튀지 않게 합니다.
+float gridLine(vec2 u,vec2 w,vec2 d){vec2 f=abs(fract(u-.5)-.5);vec2 e=smoothstep(w+d,w-d*.2,f)*clamp(1.25-d*2.8,0.,1.);return max(e.x,e.y);}
+float gridLine(vec2 u,vec2 w){return gridLine(u,w,fwidth(u));}
 void main(){
  vec3 n=normalize(vN),V=normalize(cameraPosition-vW),base=vC;if(dot(n,V)<0.&&(vM.z<4.5||vM.z>9.5))n=-n;
  float rough=vM.x,metal=vM.y,emi=0.,sss=0.;int k=int(vM.z+.5);vec3 emc=vec3(0.),an=abs(n);
- vec2 uv=an.y>.6?vL.xz:an.x>an.z?vL.zy:vL.xy;float dist=length(cameraPosition-vW),paper=0.,gr0=0.;
+ vec2 uv=an.y>.6?vL.xz:an.x>an.z?vL.zy:vL.xy;float dist=length(cameraPosition-vW),gr0=0.;
  if(uIsGround>.5){
   vec2 g=(vW.xz-uGroundRect.xy)/uGroundRect.zw;vec4 t=texture(uGroundMap,g);base=t.rgb*uTint;float gr=step(t.r*1.12,t.g)*step(t.b*1.3,t.g);
   gr0=gr;float nz=fbm(vW.xz*.35),fine=noise(vW.xz*9.);base*=mix(1.,.8+.4*nz,.55+gr*.35)*mix(1.,.86+.28*fine,clamp(1.4-dist*.02,0.,1.)*(.35+gr*.65));rough=mix(.86,.95,gr);
-  float rd=length(vW.xz-uRevealC.xz)+(fbm(vW.xz*.22)-.5)*9.;paper=smoothstep(uReveal-.6,uReveal+.6,rd);
-  if(paper>0.){vec4 pl=texture(uPlanMap,g);vec3 pc=vec3(.93,.885,.80);float d=length(vW.xz-uRevealC.xz);float on=smoothstep(uPlanDraw+6.,uPlanDraw-2.,d);
-   pc=mix(pc,vec3(.52,.68,.80),gridLine(vW.xz/2.,vec2(.012))*.34);pc=mix(pc,vec3(.40,.58,.74),gridLine(vW.xz/10.,vec2(.005))*.5);pc=mix(pc,pl.rgb,pl.a*on);
-   base=mix(base,pc*(.97+.05*noise(vW.xz*3.)),paper);rough=mix(rough,.9,paper);emc+=vec3(.25,.72,1.)*pl.a*paper*1.3*exp(-abs(d-uPlanDraw)*.5);
-   emc+=vec3(1.,.72,.3)*(1.-abs(paper*2.-1.))*step(.02,paper)*step(paper,.98)*1.2;}
  }
- else if(k==1){vec2 b=uv/vec2(.44,.15);b.x+=.5*mod(floor(b.y),2.);float e=gridLine(b,vec2(.035,.09));float r=hash(floor(b)+3.),f=clamp(1.5-fwidth(b.y)*1.8,0.,1.);base*=mix(1.,.78+.42*r,f*.8);base*=.93+.14*fbm(uv*.5);base=mix(base,vec3(.80,.70,.60),e*.75);n=bump(n,-e,.012);}
+ else if(k==1){vec2 b=uv/vec2(.44,.15),fw=fwidth(b);b.x+=.5*mod(floor(b.y),2.);float e=gridLine(b,vec2(.035,.09),fw);float r=hash(floor(b)+3.),f=clamp(1.2-fw.y*2.4,0.,1.);base*=mix(1.,.78+.42*r,f*.8);base*=.93+.14*fbm(uv*.5);base=mix(base,vec3(.80,.70,.60),e*.75);n=bump(n,-e,.012);}
  else if(k==2){float e=gridLine(uv/.6,vec2(.014));base*=mix(1.,.95+.1*hash(floor(uv/.6)),.8);base=mix(base,base*.72,e);n=bump(n,-e,.006);}
- else if(k==3){vec2 b=uv/vec2(1.6,.16);b.x+=hash(vec2(floor(b.y),2.));float e=gridLine(b,vec2(.004,.03));base*=.86+.26*hash(floor(b))+.1*noise(uv*vec2(3.,40.))-.05;base=mix(base,base*.6,e);}
+ else if(k==3){vec2 b=uv/vec2(1.6,.16),fw=fwidth(b);b.x+=hash(vec2(floor(b.y),2.));float e=gridLine(b,vec2(.004,.03),fw);base*=mix(.99,.86+.26*hash(floor(b)),clamp(1.2-fw.y*2.4,0.,1.))+.1*noise(uv*vec2(3.,40.))-.05;base=mix(base,base*.6,e);}
  else if(k==4){
   float lit=step(.26,vR)*smoothstep(vR*.75,vR*.75+.12,uNight);float cur=smoothstep(.06,.0,abs(vP.x+vP.z)-.05-vR*.25);
   vec3 room=mix(vec3(.035,.075,.10),vec3(.10,.16,.19),smoothstep(0.,1.8,vP.y));room=mix(room,vec3(.62,.60,.53)*.5,step(.62,vR)*smoothstep(1.,1.06,vP.y)*.8);
@@ -111,23 +108,23 @@ void main(){
  c+=mix(uHorizon,uSunCol,.35)*base*pow(1.-nv,3.2)*(k==4?0.:.5)*smoothstep(-.35,.6,n.y+.25);
  c+=emc*(k==4||k==12?min(uTint.x*uTint.x*1.4,1.):1.)+base*uGlow;
  if(k==14){oCol=vec4(emc,vM.w*(.35+.65*pow(1.-nv,1.5)));return;}
- float fg=1.-exp(-pow(max(dist-30.,0.)*uFog,1.35));if(k==9)fg*=.35;if(uMist>0.){float hh=max(cameraPosition.y,.0),y1=vW.y,avg=abs(hh-y1)<.05?exp(-hh*.22):(exp(-min(hh,y1)*.22)-exp(-max(hh,y1)*.22))/(.22*abs(hh-y1));float drift=.65+.7*fbm(vW.xz*.045+vec2(uTime*.05,0.));fg=1.-(1.-fg)*exp(-avg*dist*uMist*drift);}vec3 fc=mix(uFogCol*1.12,uFogCol*1.12+uSunCol*.10,pow(max(dot(-V,uSunDir),0.),6.));c=mix(c,fc,fg*(1.-paper*.5));
+ float fg=1.-exp(-pow(max(dist-30.,0.)*uFog,1.35));if(k==9)fg*=.35;if(uMist>0.){float hh=max(cameraPosition.y,.0),y1=vW.y,avg=abs(hh-y1)<.05?exp(-hh*.22):(exp(-min(hh,y1)*.22)-exp(-max(hh,y1)*.22))/(.22*abs(hh-y1));float drift=.65+.7*fbm(vW.xz*.045+vec2(uTime*.05,0.));fg=1.-(1.-fg)*exp(-avg*dist*uMist*drift);}vec3 fc=mix(uFogCol*1.12,uFogCol*1.12+uSunCol*.10,pow(max(dot(-V,uSunDir),0.),6.));c=mix(c,fc,fg);
  oCol=vec4(c,1.);}
 `;
 const SKYF = /* glsl */`
-precision highp float; varying vec3 vW; layout(location=0) out vec4 oCol; uniform vec3 uFogCol; uniform float uPaper;
+precision highp float; varying vec3 vW; layout(location=0) out vec4 oCol; uniform vec3 uFogCol;
 ${COMMON}
 void main(){vec3 d=normalize(vW);vec3 c=sky(d,0.)*1.28;
  vec2 q=d.xz/(max(d.y,0.)+.18);float cl=smoothstep(.52,.85,fbm(q*.9+vec2(uTime*.004,3.)))*smoothstep(.02,.35,d.y);c=mix(c,mix(uHorizon,vec3(1.)*length(uHorizon)*.62,.5)+uSunCol*.03,cl*.4);
  float st=step(.9975,hash(floor(d.xz/(abs(d.y)+.3)*190.)))*smoothstep(.1,.5,d.y);c+=st*smoothstep(.75,1.,uNight)*.7;
- c=mix(c,uFogCol*1.12,smoothstep(.12,-.01,d.y));c=mix(c,vec3(1.72,1.52,1.22),uPaper);oCol=vec4(c,1.);}
+ c=mix(c,uFogCol*1.12,smoothstep(.12,-.01,d.y));oCol=vec4(c,1.);}
 `;
 export function makeUniforms() {
   const v = () => ({ value: new T.Vector3() }), f = x => ({ value: x });
   return {
     uSunDir: v(), uSunCol: v(), uZenith: v(), uHorizon: v(), uGround: v(), uShade: v(), uFogCol: v(), uNight: f(0), uTime: f(0), uFog: f(.004), uJit: f(0), uLens: { value: new T.Vector4() },
-    uShadow: f(null), uShadowMat: { value: new T.Matrix4() }, uShadowInfo: { value: new T.Vector4() }, uPaper: f(0),
-    uGroundMap: f(null), uSignMap: f(null), uPlanMap: f(null), uGroundRect: { value: new T.Vector4(0, 0, 100, 100) }, uReveal: f(1e4), uRevealC: v(), uPlanDraw: f(1e4), uReal: f(0), uMist: f(0),
+    uShadow: f(null), uShadowMat: { value: new T.Matrix4() }, uShadowInfo: { value: new T.Vector4() },
+    uGroundMap: f(null), uSignMap: f(null), uGroundRect: { value: new T.Vector4(0, 0, 100, 100) }, uReal: f(0), uMist: f(0),
   };
 }
 export function makeMaterials(U) {

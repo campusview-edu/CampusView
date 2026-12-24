@@ -1,6 +1,6 @@
 # 구조도 설계 키트
 
-학교 JSON 하나로 2D 도면, 3D 학교, 카메라 연출을 만듭니다. AI(GPT·Gemini·Claude)는 짧은 JSON만 쓰고 색·비례·빛·카메라는 엔진이 정하므로, 어떤 모델을 써도 같은 화질이 나옵니다. 이미지·3D 파일·녹음은 쓰지 않습니다.
+학교 JSON 하나로 2D 도면과 돌려 볼 수 있는 3D 학교를 만듭니다. AI(GPT·Gemini·Claude)는 짧은 JSON만 쓰고 색·비례·빛은 엔진이 정하므로, 어떤 모델을 써도 같은 화질이 나옵니다. 이미지·3D 파일은 쓰지 않습니다.
 
 **CampusView 본체와는 별개입니다.** 본체 화면은 `app/web/map3d.js`가 그리며, 이 폴더는 설치 파일에 들어가지 않습니다.
 
@@ -18,21 +18,18 @@ python -m http.server 8000
 
 실제 학교의 실 배치는 공개 저장소에 올리지 마세요.
 
-## 카메라 연출 원칙 (`engine/saga.js`)
-| 컷 | 의도 | 움직임 |
-|---|---|---|
-| 1 | 숨겼다가 드러내기 | 교문 기둥 뒤에서 올라오는 크레인 |
-| 2 | 함께 걷기 | 0.5초 늦게 따라가며 오른쪽 어깨에서 왼쪽 어깨로 |
-| 3 | 건물의 무게 | 물러나며 당겨 찍기. 인물 크기는 그대로, 배경만 다가옴 |
-| 4 | 지도 읽기 | 위층에서 아래층으로, 층마다 잠깐 멈추는 승강기 시점 |
-| 5 | 안을 걷기 | 복도 눈높이 원테이크, 시선이 양옆 실을 번갈아 봄 |
-| 6 | 전체를 돌려주기 | 옥상 시계에서 전경까지 한 번에 물러남 |
+## 조작
+| 하고 싶은 것 | 마우스 | 터치 | 키보드 |
+|---|---|---|---|
+| 돌리기 | 끌기 | 한 손가락 | 방향키 |
+| 다가가기 | 휠 | 두 손가락 벌리기 | + − |
+| 옮기기 | 오른쪽 버튼으로 끌기 | 두 손가락으로 밀기 | Shift + 방향키 |
 
-한 컷에 의도는 하나, 출발과 도착은 느리게, 끝은 거의 멈춘 화면으로 둡니다. 위치는 건물·교문·현관 좌표에서 계산하므로 학교를 바꿔도 따라옵니다.
+「층 벌리기」를 올리면 주변이 어두워지고 층별 실과 이름이 보입니다. 이름표가 겹치면 가까운 것만 보이니 다가가면 됩니다.
 
 ## 파일
-- `engine/spec.js` 읽기·보정, `layout.js` 실 배치(2D·3D 공통), `building.js` `site.js` `furniture.js` `people.js` 모양, `shaders.js` `pipeline.js` `light.js` 빛, `saga.js` RPG 오프닝, `film.js` 밝은 애니메이션, `score.js` 음악
-- `schools/` 가상 학교, `schema/` JSON 규격, `vendor/` three.js 0.180(MIT)·Jua·고운바탕(OFL)
+- `engine/spec.js` 읽기·보정, `layout.js` 실 배치(2D·3D 공통), `building.js` `site.js` `furniture.js` 모양, `shaders.js` `pipeline.js` `light.js` 빛, `labels.js` 실 이름표
+- `schools/` 가상 학교, `schema/` JSON 규격, `vendor/` three.js 0.180(MIT)·고운바탕(OFL)
 - 샘플 A·B·C의 원본은 `schools/sample/presets`입니다. 바뀌면 `node tools/sync-presets.mjs`
 
 ## 하지 않는 것

@@ -1,6 +1,6 @@
 {
   "name": "새봄학교",
-  "design": { "palette": "brick", "trees": "cherry", "slogan": "우리 학교가, 한눈에." },
+  "design": { "palette": "heritage", "trees": "autumn" },
   "site": { "x": 0, "y": 0, "w": 132, "d": 112 },
   "buildings": [
     { "id": "main", "name": "본관", "kind": "class", "x": 22, "y": 18, "w": 64, "d": 17, "fs": [1, 2, 3, 4], "facade": "brick", "roof": "solar", "corridor": "center", "entrance": 50, "clock": true },

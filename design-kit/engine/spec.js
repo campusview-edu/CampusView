@@ -50,7 +50,7 @@ export function normalize(input) {
   if (raw.structure) raw = { ...raw, ...raw.structure };
   const design = raw.design && typeof raw.design === 'object' ? raw.design : {};
   const site = { x: num(raw.site?.x, 0), y: num(raw.site?.y, 0), w: clamp(num(raw.site?.w, 100), 40, 400), d: clamp(num(raw.site?.d, 100), 40, 400) };
-  const palette = pick(design.palette, Object.keys(PALETTES), 'brick');
+  const palette = pick(design.palette, Object.keys(PALETTES), 'heritage');
   if (design.palette && palette !== design.palette) say('fix', `색 묶음 "${design.palette}"은 없어서 "${palette}"으로 바꿨습니다.`);
 
   const buildings = [], used = new Set(), idMap = {};
@@ -129,7 +129,7 @@ export function normalize(input) {
 
   const spec = {
     name: String(raw.name ?? '우리 학교'), site, buildings, connections, facilities, interiors: raw.interiors && typeof raw.interiors === 'object' ? raw.interiors : {},
-    design: { palette, trees: pick(design.trees, TREES, 'cherry'), slogan: String(design.slogan ?? '') },
+    design: { palette, trees: pick(design.trees, TREES, 'autumn') },
   };
   return { spec, notes };
 }

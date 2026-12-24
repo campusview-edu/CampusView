@@ -5,7 +5,7 @@
   "required": ["name", "buildings", "rooms"],
   "properties": {
     "name": { "type": "string" },
-    "design": { "type": "object", "properties": { "palette": { "enum": ["brick", "cream", "sky", "coral", "forest", "heritage"] }, "trees": { "enum": ["cherry", "green", "ginkgo", "autumn", "mixed"] }, "slogan": { "type": "string" } } },
+    "design": { "type": "object", "properties": { "palette": { "enum": ["brick", "cream", "sky", "coral", "forest", "heritage"] }, "trees": { "enum": ["cherry", "green", "ginkgo", "autumn", "mixed"] } } },
     "site": { "$ref": "#/$defs/rect" },
     "buildings": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["id", "name", "x", "y", "w", "d", "fs"], "properties": {
       "id": { "type": "string" }, "name": { "type": "string" }, "x": { "type": "number" }, "y": { "type": "number" }, "w": { "type": "number", "minimum": 8, "maximum": 160 }, "d": { "type": "number", "minimum": 7, "maximum": 60 },

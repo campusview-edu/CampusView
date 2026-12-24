@@ -32,5 +32,5 @@ export class World {
     return this;
   }
   labelPoint(l, v) { return v.set(l.b.b.x + l.lx, PLINTH + l.F.group.position.y + 1.7, l.b.b.y + l.lz); }
-  dispose() { this.group.traverse(o => o.geometry?.dispose()); this.site.ground.dispose(); this.site.plan.dispose(); }
+  dispose() { this.group.traverse(o => o.geometry?.dispose()); this.site.ground.dispose(); }
 }

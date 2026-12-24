@@ -1,7 +1,6 @@
 // 부지: 바닥 그림(운동장·길·도로)과 나무·교문·깃대·동네. 모두 설정 자료의 위치에서 계산합니다.
 import * as T from 'three';
 import { Batch, M, mix, rng } from './batch.js';
-import { TYPE_COLOR, wrapName } from './layout.js';
 import { PALETTES } from './spec.js';
 import { bind } from './shaders.js';
 import { planter } from './building.js';
@@ -39,28 +38,10 @@ export function paintGround(L, entrances) {
   const t = new T.CanvasTexture(cv); t.colorSpace = T.SRGBColorSpace; t.flipY = false; t.anisotropy = 8; t.generateMipmaps = true; t.minFilter = T.LinearMipmapLinearFilter; t.userData = { at: sampler(c, gx, gy, S, cv) }; return t;
 }
 function sampler(c, gx, gy, S, cv) { const d = c.getImageData(0, 0, cv.width, cv.height).data; return (x, z) => { const i = Math.floor((x - gx) * S), j = Math.floor((z - gy) * S); if (i < 0 || j < 0 || i >= cv.width || j >= cv.height) return null; const k = (j * cv.width + i) * 4; return [d[k], d[k + 1], d[k + 2]]; }; }
-// 땅바닥에 펼친 1층 도면. 3D와 같은 배치 결과를 그립니다.
-export function paintPlan(L) {
-  const s = L.site, [gx, gy, gw, gd] = groundRect(s), S = Math.min(24, 4096 / Math.max(gw, gd)), cv = document.createElement('canvas'); cv.width = gw * S; cv.height = gd * S; const c = cv.getContext('2d'); c.scale(S, S); c.translate(-gx, -gy);
-  const ink = '#1f5f96'; c.strokeStyle = ink; c.lineJoin = 'round'; const box = (x, y, w, d, lw, r = 0) => { c.lineWidth = lw; c.beginPath(); c.roundRect(x, y, w, d, r); c.stroke(); };
-  box(s.x, s.y, s.w, s.d, .22, 3); c.setLineDash([1, .7]); for (const f of L.facilities) box(f.x, f.y, f.w, f.d, .16, f.type === 'field' ? Math.min(f.w, f.d) / 2 : .5); c.setLineDash([]);
-  for (const f of L.facilities) if (f.w > 6) { c.fillStyle = ink; c.font = `${Math.min(3, f.w / 7)}px Jua`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(f.name, f.x + f.w / 2, f.y + f.d / 2); }
-  for (const b of L.buildings) {
-    for (const r of [...b.floors[0].halls, ...b.floors[0].cores, ...b.floors[0].rooms]) {
-      const x = b.x + r.x, y = b.y + r.z; if (r.type !== 'corridor' && TYPE_COLOR[r.type]) { c.globalAlpha = .62; c.fillStyle = TYPE_COLOR[r.type]; c.fillRect(x, y, r.w, r.d); c.globalAlpha = 1; } box(x, y, r.w, r.d, .16);
-      if (r.type === 'stairs') for (let k = 1; k < 9; k++) { c.lineWidth = .08; c.beginPath(); c.moveTo(x, y + r.d * k / 9); c.lineTo(x + r.w, y + r.d * k / 9); c.stroke(); }
-      else { const fs = Math.min(1.35, r.w / 4.2, r.d / 3), ls = wrapName(r.name, Math.max(2, Math.floor(r.w / fs * .95))); c.fillStyle = '#123e66'; c.font = `${fs}px Jua`; c.textAlign = 'center'; c.textBaseline = 'middle'; ls.forEach((t, i) => c.fillText(t, x + r.w / 2, y + r.d / 2 + (i - (ls.length - 1) / 2) * fs * 1.15)); }
-    }
-    box(b.x, b.y, b.w, b.d, .42); c.fillStyle = ink; c.font = '2px Jua'; c.textAlign = 'left'; c.textBaseline = 'alphabetic'; c.fillText(b.name, b.x, b.y - 1); c.lineWidth = .1; c.beginPath(); c.moveTo(b.x, b.y + b.d + 1.6); c.lineTo(b.x + b.w, b.y + b.d + 1.6); c.stroke(); c.font = '1.4px Jua'; c.textAlign = 'center'; c.fillText(`${Math.round(b.w * 1000).toLocaleString('en')}`, b.x + b.w / 2, b.y + b.d + 3.2);
-  }
-  for (const k of L.connections) box(k.x, k.y, k.w, k.d, .22);
-  const t = new T.CanvasTexture(cv); t.colorSpace = T.SRGBColorSpace; t.flipY = false; t.anisotropy = 8; t.premultiplyAlpha = false; return t;
-}
-
 // 간판 글자 한 장. 위 절반은 현관, 아래 절반은 교문에 씁니다.
-function paintSign(name, pal, serif) {
+function paintSign(name) {
   const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 256; const c = cv.getContext('2d'); c.textAlign = 'center'; c.textBaseline = 'middle';
-  for (const [y, fill, edge] of [[64, '#ffffff', '#5a2a24'], [192, '#fffaf0', '#6d3a2c']]) { let s = 112; do { c.font = serif ? `700 ${s}px Batang5, serif` : `${s}px Jua`; s -= 4; } while (c.measureText(name).width > 980 && s > 24); c.lineJoin = 'round'; c.lineWidth = serif ? 5 : 20; c.strokeStyle = serif ? '#2a1c12' : edge; c.strokeText(name, 512, y + 6); c.fillStyle = serif ? '#d8b878' : fill; c.fillText(name, 512, y + 4); }
+  for (const y of [64, 192]) { let s = 112; do { c.font = `700 ${s}px Batang5, serif`; s -= 4; } while (c.measureText(name).width > 980 && s > 24); c.lineJoin = 'round'; c.lineWidth = 5; c.strokeStyle = '#2a1c12'; c.strokeText(name, 512, y + 6); c.fillStyle = '#d8b878'; c.fillText(name, 512, y + 4); }
   const t = new T.CanvasTexture(cv); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8; return t;
 }
 const LEAF = { autumn: ['#a8763a', '#c79a4e', '#6f4a2a'], cherry: ['#ffb3cc', '#ffd6e2', '#ff8fb4'], green: ['#6fb53f', '#a2d657', '#4d9440'], ginkgo: ['#ffc93c', '#ffe070', '#f2a62a'] };
@@ -101,7 +82,7 @@ function flagArt(kind, nx, ny, pal) {
 export function buildSite(L, mats, U, blds) {
   const s = L.site, R = rng(L.name + 'site'), pal = PALETTES[L.design.palette], root = new T.Group(), gate = L.facilities.find(f => f.type === 'gate'), gx = gate.x + gate.w / 2, gz = s.y + s.d - .6, C = [s.x + s.w / 2, s.y + s.d / 2], far = Math.hypot(s.w, s.d) / 2 + 8;
   const when = (x, z) => Math.min(.98, .02 + .9 * Math.hypot(x - C[0], z - C[1]) / far);
-  const ground = paintGround(L, blds.map(b => b.entrance)), plan = paintPlan(L), rect = groundRect(s);
+  const ground = paintGround(L, blds.map(b => b.entrance)), rect = groundRect(s);
   const pg = new Batch(); const E = 420; pg.quad([C[0] - E, 0, C[1] + E], [C[0] + E, 0, C[1] + E], [C[0] + E, 0, C[1] - E], [C[0] - E, 0, C[1] - E], '#6fae45'); const gm = new T.Mesh(pg.geometry(), mats.main); gm.userData.ground = true; bind(gm); gm.userData.noShadow = true; root.add(gm);
   const q = new Batch(), at = (x, z) => q.when(when(x, z));
   const clear = (x, z, m) => !L.buildings.some(b => x > b.x - m && x < b.x + b.w + m && z > b.y - m && z < b.y + b.d + m + 1) && !L.facilities.some(f => f.type !== 'walk' && x > f.x - m * .5 && x < f.x + f.w + m * .5 && z > f.y - m * .5 && z < f.y + f.d + m * .5) && !L.connections.some(c => x > c.x - m && x < c.x + c.w + m && z > c.y - m && z < c.y + c.d + m);
@@ -115,7 +96,7 @@ export function buildSite(L, mats, U, blds) {
   // 간판: 현관 지붕 위와 교문 기둥 사이
   const sg = new Batch(), sign = (x, y, z, w, v) => { const h = w / 8, o = sg.p.length / 3; [[0, 0], [1, 0], [1, 1], [0, 1]].forEach(([a, b]) => sg._v(x + (a - .5) * w, y + b * h, z, 0, 0, 1, [a, v + b * .5, 0], M.sign, [x, y, z])); sg.i.push(o, o + 1, o + 2, o, o + 2, o + 3); };
   blds.forEach((b, i) => { if (i === 0 && b.b.kind !== 'gym') sg.when(.97), sign(b.entrance[0], 3.95, b.entrance[1] + 4.28, 10.5, .5); }); sg.when(when(gx, gz)); sign(gx, 3.35, gz + .4, 7.2, 0);
-  const signs = bind(new T.Mesh(sg.geometry(), mats.main)); signs.frustumCulled = false; signs.userData.noShadow = true; root.add(signs); const signMap = paintSign(L.name, pal, L.design.palette === 'heritage');
+  const signs = bind(new T.Mesh(sg.geometry(), mats.main)); signs.frustumCulled = false; signs.userData.noShadow = true; root.add(signs); const signMap = paintSign(L.name);
   // 깃대
   const fx = L.buildings[0].x + L.buildings[0].w * L.buildings[0].entrance / 100, e0 = blds[0].entrance, px = e0[0] + (e0[0] + 14 < L.buildings[0].x + L.buildings[0].w ? 9 : -14), pz = e0[1] + 4.2;
   at(px, pz); q.box(px + 1.6, 0, pz, 6.4, .35, 1.4, '#e9dfce', M.stone, .06); [['kr', 9.6, 0], ['school', 8.8, 3.2]].forEach(([k, h, o]) => { at(px, pz); q.cyl(px + o, .3, pz, .07, h, '#f4f6f8', M.metal, 12, .05).ball(px + o, h + .4, pz, .15, '#e8c25a', M.metal); q.when(Math.min(.98, when(px, pz) + .1)); flag(q, px + o + .06, h + .2, pz, k, pal); });
@@ -165,5 +146,5 @@ export function buildSite(L, mats, U, blds) {
   }
   const clouds = bind(new T.Mesh(cb.geometry(), mats.main)); clouds.frustumCulled = false; clouds.userData.noShadow = true; root.add(clouds);
   const growers = [props, town, signs, ...root.children.filter(o => o.isInstancedMesh)];
-  return { root, ground, plan, rect, center: C, far, growers, gate: [gx, gz], clouds, hills, spots, flagpole: [px, pz], use() { U.uSignMap.value = signMap; U.uGroundMap.value = ground; U.uPlanMap.value = plan; U.uGroundRect.value.set(...rect); U.uRevealC.value.set(C[0], 0, C[1]); } };
+  return { root, ground, rect, center: C, far, growers, gate: [gx, gz], clouds, hills, spots, flagpole: [px, pz], use() { U.uSignMap.value = signMap; U.uGroundMap.value = ground; U.uGroundRect.value.set(...rect); } };
 }

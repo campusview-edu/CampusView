@@ -13,7 +13,8 @@
 
 ## 고를 수 있는 값(다른 값 금지)
 - design.palette: brick, cream, sky, coral, forest, heritage
-- design.trees: cherry, green, ginkgo, autumn, mixed
+  (따로 말이 없으면 heritage)
+- design.trees: cherry, green, ginkgo, autumn, mixed (따로 말이 없으면 autumn)
 - 건물 kind: class, gym / facade: brick, panel, plaster / roof: flat, solar, garden
 - corridor: south, north(한쪽 복도), center(가운데 복도, 실이 양쪽)
 - 시설 type: field, stands, gate, green, walk, road, schoolpath, stairs
@@ -34,7 +35,7 @@
 ```json
 {
   "name": "새봄학교",
-  "design": { "palette": "brick", "trees": "cherry", "slogan": "우리 학교가, 한눈에." },
+  "design": { "palette": "heritage", "trees": "autumn" },
   "site": { "x": 0, "y": 0, "w": 120, "d": 105 },
   "buildings": [
     { "id": "main", "name": "본관", "kind": "class", "x": 16, "y": 16, "w": 44, "d": 17, "fs": [1, 2], "facade": "brick", "roof": "solar", "corridor": "center", "entrance": 50, "stairs": 2, "elevator": true },
