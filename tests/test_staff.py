@@ -4,6 +4,7 @@ They run the real server on a temporary copy of the app with the fictional sampl
 Standard library only:  python -m unittest discover -s tests -v
 """
 import base64
+import contextlib
 import http.client
 import importlib.util
 import json
@@ -322,6 +323,53 @@ class AdminEdits(Base):
         contacts = admin.get('/api/staff/private?part=contacts')[1]['contacts']
         self.assertEqual(contacts['T001']['mobile'], '010-0000-1234')
         self.assertEqual(contacts['T001']['birthDate'], '1975-03-14')   # untouched columns are kept
+
+class RosterTemplate(Base):
+    def upload(self, admin, blob, apply=False):
+        return admin.post('/api/staff/admin/import', {'file': base64.b64encode(blob).decode(), 'apply': apply})
+
+    def test_template_needs_admin(self):
+        self.assertEqual(self.client().get('/api/staff/admin/template.xlsx')[0], 401)
+
+    def test_empty_template_adds_nobody_and_filled_one_uploads(self):
+        admin = self.admin()
+        status, blob = admin.get('/api/staff/admin/template.xlsx')
+        self.assertEqual(status, 200)
+        read, write = self.server_mod.devices.read_xlsx, self.server_mod.devices.write_xlsx
+        rows = read(blob)
+        self.assertEqual(rows, [[label for _, label in self.server_mod.staff.COLUMNS]])
+        before = len(admin.get('/api/staff/data')[1]['staff'])
+        self.assertEqual(self.upload(admin, blob)[1]['preview'], [])
+        status, out = self.upload(admin, blob, apply=True)
+        self.assertEqual((status, out['applied'], len(out['staff'])), (200, 0, before))
+        # fill the first sheet the way a person would, keeping the header the template gave
+        person = {'이름': '홍가상', '부서': '가상연구부', '휴대전화': '010-0000-5555', '생년월일': '1990-03-02', '명렬순서': '3'}
+        filled = write([{'name': '명렬', 'rows': [rows[0], [person.get(c, '') for c in rows[0]]]}])
+        status, out = self.upload(admin, filled, apply=True)
+        self.assertEqual((status, out['applied'], len(out['staff'])), (200, 1, before + 1), out)
+        sid = next(p['id'] for p in out['staff'] if p['name'] == '홍가상')
+        self.assertEqual(admin.get('/api/staff/private?part=contacts')[1]['contacts'][sid]['mobile'], '010-0000-5555')
+
+
+class DeleteStaff(Base):
+    def test_delete_removes_tray_connections_and_needs_csrf(self):
+        self.set_initial()
+        teacher, status, _ = self.staff_login('T001', INITIAL, 'my-own-password-1')
+        self.assertEqual(status, 200)
+        code = teacher.post('/api/reminders/code', {})[1]['code']
+        status, out = self.client().post('/api/agent/connect', {'code': code, 'name': '교무실 PC'}, csrf='')
+        self.assertEqual(status, 200, out)
+        teacher.post('/api/reminders/code', {})            # one unused code stays behind
+        admin = self.admin()
+        body = {'kind': 'staff', 'id': 'T001'}
+        self.assertEqual(admin.post('/api/staff/admin/delete', body, csrf='wrong')[0], 403)
+        status, out = admin.post('/api/staff/admin/delete', body)
+        self.assertEqual(status, 200, out)
+        self.assertNotIn('T001', [p['id'] for p in out['staff']])
+        with contextlib.closing(sqlite3.connect(self.db_path)) as db:
+            for table in ('rm_devices', 'rm_codes', 'staff_sessions'):
+                self.assertEqual(db.execute(f"SELECT COUNT(*) FROM {table} WHERE staff_id='T001'").fetchone()[0], 0, table)
+
 
 class ClearSample(Base):
     def test_clear_sample_keeps_checklist(self):

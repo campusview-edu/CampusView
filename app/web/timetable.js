@@ -249,7 +249,7 @@
     el('ttWho').innerHTML = v ? `<b>${h(v.label)}</b> · 기준일 ${h(v.baseDate || '-')} · 확정 ${h((v.confirmedAt || '').slice(0, 10))}${data.changed?.previous ? ` · <span class="tt-legend"></span>노란 칸은 바로 전 시간표와 달라진 칸입니다.` : ''}` : '';
   }
   el('ttDialog').querySelector('.tt-tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) { tab = b.dataset.tab; render(); } };
-  const tools = () => data.version ? `<span style="flex:1"></span><button type="button" data-dl="/api/timetable/export.xlsx">엑셀로 내려받기</button><button type="button" data-print>인쇄</button>` : '';
+  const tools = () => data.version ? `<span style="flex:1"></span><button type="button" data-dl="/api/timetable/export.xlsx">엑셀로 내려받기</button><button type="button" data-dl="/api/timetable/export.xlsx?sheet=class">학급별만 받기</button><button type="button" data-dl="/api/timetable/export.xlsx?sheet=teacher">교사별만 받기</button><button type="button" data-print>인쇄</button>` : '';
 
   async function open(target) {
     try { await load(true); } catch { data = null; }

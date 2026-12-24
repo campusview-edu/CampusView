@@ -433,6 +433,9 @@ def get(handler, db, path):
             return handler.reply(200, {
                 'access': [dict(r) for r in db.execute('SELECT at, who, action, detail, ip FROM staff_access_log ORDER BY seq DESC LIMIT 300')],
                 'changes': [{**dict(r), 'changes': json.loads(r['changes'])} for r in db.execute('SELECT at, by, kind, item_id, action, changes FROM staff_change_log ORDER BY seq DESC LIMIT 300')]})
+        if path == '/api/staff/admin/template.xlsx':
+            return handler.devices.send_file(handler, template_xlsx(handler.devices), '교직원명렬_양식.xlsx',
+                                             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
         if path == '/api/staff/admin/export.xlsx':
             if not box:
                 return handler.fail(503, '암호화 키를 열 수 없어 개인정보를 포함한 명렬을 만들 수 없습니다.')
@@ -478,6 +481,31 @@ def export_xlsx(db, box, devices):
         {'name': '가나다순', 'rows': [header] + [row(p) for p in by_name], 'widths': widths},
         {'name': '연령순', 'rows': [header] + [row(p) for p in by_age], 'widths': widths},
         {'name': '연수등록부', 'rows': training, 'widths': [12, 14, 8, 40, 8, 20]},
+    ])
+
+
+# 빈 올리기 양식. 첫 시트는 올릴 때 읽으므로 열 이름 줄만 두고, 안내와 가상 예시는 둘째 시트에 둡니다(올릴 때는 첫 시트만 읽음).
+TEMPLATE_GUIDE = {
+    '교직원코드': ('비워 두면 자동. 고칠 사람은 [명렬 내려받기]에 나온 코드를 그대로', ''),
+    '이름': ('필수. 이름이 빈 줄은 읽지 않습니다', '홍가상'),
+    '부서': ('', '가상연구부'), '직위': ('', '교사'), '담당과목': ('', '국어'), '담임': ('학급', '1-1'),
+    '내선': ('', '000'), '신발장': ('', '12'), '근무장소': ('', '2층 교무실'),
+    '휴대전화': ('암호화해 저장', '010-0000-0000'), '생년월일': ('1990-03-02처럼 적기. 암호화해 저장', '1990-03-02'),
+    '비상연락메모': ('암호화해 저장', '가족 010-0000-0001'), '명렬순서': ('0~9999. 작은 번호가 위', '10'),
+}
+
+
+def template_xlsx(devices):
+    header = [label for _, label in COLUMNS]
+    guide = [['작성 방법'],
+             ['첫 번째 「명렬」 시트의 둘째 줄부터 한 사람에 한 줄씩 적어 저장한 뒤 그대로 올립니다. 첫 줄(열 이름)은 바꾸지 마세요.'],
+             ['필요 없는 칸은 비워 둡니다. 이미 있는 사람은 빈칸인 항목이 지워지지 않고 그대로 남습니다.'],
+             ['이 시트는 올릴 때 읽지 않습니다. 아래 예시는 실제 사람이 아닙니다.'],
+             [],
+             ['열 이름', '작성 방법', '가상 예시']] + [[c, *TEMPLATE_GUIDE[c]] for c in header]
+    return devices.write_xlsx([
+        {'name': '명렬', 'rows': [header], 'widths': [14, 12, 16, 10, 12, 8, 8, 8, 16, 16, 14, 24, 10]},
+        {'name': '작성 방법', 'rows': guide, 'widths': [16, 66, 22], 'header': False},
     ])
 
 
@@ -685,6 +713,7 @@ def mutate(handler, db, path, data):
             sample = json.loads(row['value']) if row else {}
             for sid in sample.get('staff', []):
                 forget_person(handler, db, by, sid)
+                _disconnect_tray(db, sid)
                 db.execute('DELETE FROM staff WHERE id=?', (sid,))
                 db.execute('DELETE FROM staff_sessions WHERE staff_id=?', (sid,))
                 db.execute('DELETE FROM staff_onboarding_done WHERE staff_id=?', (sid,))
@@ -727,6 +756,12 @@ def mutate(handler, db, path, data):
 
 def forget_person(handler, db, by, sid):
     """Replaced by training.bind(): what another module keeps for a 교직원코드 must not pass to its next holder."""
+
+
+def _disconnect_tray(db, sid):
+    """A deleted person's tray computers and unused connect codes (reminders.py) go too, so a reused 교직원코드 does not list them."""
+    db.execute('DELETE FROM rm_devices WHERE staff_id=?', (sid,))
+    db.execute('DELETE FROM rm_codes WHERE staff_id=?', (sid,))
 
 
 def _store_staff(handler, db, box, by, item, sid=None):
@@ -803,6 +838,7 @@ def _delete(handler, db, by, data):
         if not old:
             return handler.fail(404, '교직원이 없습니다.')
         forget_person(handler, db, by, rid)
+        _disconnect_tray(db, rid)
         db.execute('DELETE FROM staff WHERE id=?', (rid,))
         db.execute('DELETE FROM staff_sessions WHERE staff_id=?', (rid,))
         db.execute('DELETE FROM staff_onboarding_done WHERE staff_id=?', (rid,))

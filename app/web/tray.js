@@ -1,7 +1,7 @@
 'use strict';
 // 「CampusView 알림」(트레이 프로그램) 설치 안내: 내려받기 → 연결 글자 복사 → 연결 확인을 한 창에서 끝냅니다.
 // 교직원이 로그인하면 Windows PC에서만 띄우고, 이미 연결된 PC가 있거나 「다시 묻지 않기」를 골랐으면 띄우지 않습니다.
-// 홈 화면의 「알림 프로그램 받기」 타일로는 언제든 같은 창을 엽니다.
+// 홈 화면의 「알림 프로그램 받기」 타일과 「내 계정」 창의 「알림 프로그램 설치·연결」로는 언제든 같은 창을 엽니다.
 (function () {
   const el = id => document.getElementById(id);
   const KEY = 'campusview-tray', JUST = 'campusview-just-signed-in';
