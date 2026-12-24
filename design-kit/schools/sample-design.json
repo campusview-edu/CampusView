@@ -1,0 +1,5 @@
+{
+  "a": { "design": { "palette": "sky", "trees": "green" }, "buildings": { "main": { "corridor": "center", "facade": "plaster", "roof": "solar" } } },
+  "b": { "design": { "palette": "coral", "trees": "ginkgo" }, "buildings": { "main": { "facade": "brick", "roof": "garden" }, "annex": { "facade": "panel", "roof": "solar", "stairs": 1 } } },
+  "c": { "design": { "palette": "forest", "trees": "mixed" }, "buildings": { "main": { "facade": "brick", "roof": "garden", "stairs": 0, "elevator": false } } }
+}

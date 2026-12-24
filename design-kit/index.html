@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>학교 구조도 오프닝</title>
+<meta name="claude:search" content="학교 구조도 데이터를 실시간 3D로 그린 콘솔 RPG 풍 오프닝 화면. 재생·장면 이동·소리를 조절하고, 자유 시점으로 돌려 보거나 층을 벌려 실 배치를 보고, 학교 JSON을 붙여 넣어 다른 학교로 바꾼다. 어두운 새벽 색조의 시네마틱 3D.">
+<style>
+@font-face{font-family:Batang5;src:url(vendor/batang-latin.woff2);font-weight:700;unicode-range:U+0-24F}
+@font-face{font-family:Batang5;src:url(vendor/batang-ko.woff2);font-weight:700;unicode-range:U+1100-11FF,U+2000-206F,U+3000-303F,U+AC00-D7AF}
+@font-face{font-family:Jua;src:url(vendor/jua-latin.woff2);unicode-range:U+0-24F}
+@font-face{font-family:Jua;src:url(vendor/jua-ko.woff2);unicode-range:U+1100-11FF,U+2000-206F,U+3000-303F,U+AC00-D7AF}
+:root{color-scheme:dark;--ink:#f1ead9;--dim:#b9ad94;--gold:#d9b56c;--bg:#06080b}
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--bg);color:var(--ink);font:700 16px/1.5 Batang5,"Batang",serif;overflow:hidden}
+#stage,#stage canvas{position:absolute;inset:0;width:100%;height:100%}#ov{pointer-events:none}
+button,select,input,textarea{font:inherit;color:inherit}button,select{min-height:44px;padding:0 16px;background:none;border:1px solid transparent;cursor:pointer;color:var(--ink)}
+button:hover,button[aria-pressed=true]{color:var(--gold)}:focus-visible{outline:2px solid var(--gold);outline-offset:2px}select{background:#11161c;border-color:#3a3f45}[hidden]{display:none!important}
+#title{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:6px;text-align:center;background:radial-gradient(ellipse at 50% 120%,#2b2a2c,#06080b 65%);padding:20px}
+#title h1{font-size:clamp(32px,6vw,60px);line-height:1.1;margin:0 0 6px;text-wrap:balance}#title p{margin:0 0 26px;color:var(--dim);max-width:34em}#title button{min-width:240px;font-size:19px;border-block:1px solid transparent}#title button:hover,#title button:focus-visible{border-image:linear-gradient(90deg,transparent,var(--gold),transparent) 1}
+#bar{position:absolute;inset:auto 0 0;display:flex;flex-wrap:wrap;align-items:center;gap:0 4px;padding:6px max(12px,2vw) 8px;background:linear-gradient(transparent,#030405e6 45%);transition:opacity .5s}#bar.idle{opacity:0}
+#seek{flex:1 1 180px;min-width:120px;height:44px;accent-color:var(--gold)}#bar label{display:flex;align-items:center;gap:10px;padding:0 8px;color:var(--dim)}
+#note{position:absolute;top:0;left:0;right:0;margin:0;padding:8px 14px;font-size:13px;color:var(--dim);text-align:right;pointer-events:none;text-shadow:0 0 5px #000,0 1px 3px #000}
+dialog{width:min(680px,92vw);background:#0d1116;color:var(--ink);border:1px solid #4a4334;padding:22px}dialog::backdrop{background:#000a}dialog h2{margin:0 0 6px;font-size:22px}dialog p{margin:0 0 12px;color:var(--dim)}textarea{width:100%;height:38vh;background:#06080b;border:1px solid #3a3f45;padding:12px;font:16px/1.45 ui-monospace,Consolas,monospace}#msg{white-space:pre-line;min-height:1.5em;margin:8px 0}
+</style></head><body>
+<div id="stage"><canvas id="gl"></canvas><canvas id="ov"></canvas></div><p id="note" hidden>가상의 학교입니다. CampusView 제품의 실제 화면이 아닙니다.</p>
+<main id="title"><h1>새봄학교, 동틀 무렵</h1><p id="load">학교를 짓는 중입니다.</p><button id="go" hidden>시작</button><button id="mute" hidden>소리 없이 시작</button><button id="roam" hidden>자유 시점</button></main>
+<nav id="bar" hidden><button id="play">멈춤</button><input id="seek" type="range" min="0" step="0.01" aria-label="장면 이동"><button id="prev">이전 컷</button><button id="next">다음 컷</button><label id="exl" hidden>층 벌리기<input id="ex" type="range" min="0" max="1" step="0.01" value="0"></label><select id="mode" aria-label="보기"><option value="saga">RPG 오프닝</option><option value="film">밝은 애니메이션</option><option value="free">자유 시점</option></select><button id="snd" aria-pressed="true">소리</button><button id="edit">학교 바꾸기</button></nav>
+<dialog id="dlg"><h2>학교 바꾸기</h2><p>JSON이나 AI 답변 전체를 붙여 넣으세요. 샘플을 골라 고쳐도 됩니다.</p><select id="sample" aria-label="샘플"><option value="showcase">새봄학교 40실</option><option value="a">샘플 A 24실</option><option value="b">샘플 B 16실</option><option value="c">샘플 C 7실</option></select><textarea id="json" spellcheck="false" aria-label="학교 JSON"></textarea><div id="msg" role="status"></div><button id="apply">이 학교로 보기</button><button id="copy">AI 프롬프트 복사</button><button id="close">닫기</button></dialog>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script><script type="module" src="./app.js"></script>
+</body></html>
