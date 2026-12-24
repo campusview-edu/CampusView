@@ -138,11 +138,12 @@ def rows(db, table='printers'):
 # ------------------------------------------------- other IT devices / storage
 ASSET_KINDS = ('데스크톱', '노트북', '태블릿·단말기', '모니터', '전자칠판·TV', '프로젝터', '네트워크 장비', '충전 보관함', '기타')
 ASSET_FIELDS = {'name': 60, 'kind': 20, 'model': 120, 'serial': 300, 'owner': 60, 'b': 20, 'room': 60,
-                'roomId': 100, 'note': 300, 'status': 20, 'mgmtNo': 60, 'acquired': 10, 'ip': 45, 'spec': 120, 'category': 20}
+                'roomId': 100, 'note': 300, 'status': 20, 'mgmtNo': 60, 'acquired': 10, 'ip': 45, 'spec': 120, 'category': 20,
+                'host': 60, 'os': 60}      # PC 이름, 윈도우 버전: filled in by the tray program (pcs.py)
 ASSET_KEYS = (*ASSET_FIELDS, 'qty', 'f', 'x', 'y')
 # Fields only an administrator receives (network/inventory details).
-PRIVATE = {'printers': ('ip', 'mac', 'serial', 'driverInf'), 'assets': ('ip', 'serial')}
-HISTORY_FIELDS = ('kind', 'name', 'qty', 'status', 'owner', 'mgmtNo', 'acquired', 'model', 'spec', 'serial', 'ip',
+PRIVATE = {'printers': ('ip', 'mac', 'serial', 'driverInf'), 'assets': ('ip', 'serial', 'host', 'os')}
+HISTORY_FIELDS = ('kind', 'name', 'qty', 'status', 'owner', 'mgmtNo', 'acquired', 'model', 'spec', 'serial', 'ip', 'host', 'os',
                   'b', 'f', 'room', 'category', 'note')
 _CTRL_TEXT = re.compile(r'[\x00-\x1f\x7f]')
 

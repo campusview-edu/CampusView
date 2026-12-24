@@ -9,6 +9,7 @@ import io
 import json
 import re
 import shutil
+import sqlite3
 import unittest
 import zipfile
 
@@ -298,6 +299,11 @@ class ImportFlow(TimetableBase):
         vid = draft['version']['id']
         status, out = a.post('/api/timetable/confirm', {'versionId': vid, 'baseDate': '2027-03-09', 'label': '3월 2주 시간표'})
         self.assertEqual(status, 200, out)
+        db = sqlite3.connect(self.db_path)
+        told = db.execute("SELECT staff_id, title, note FROM rm_news WHERE tag='timetable'").fetchall()
+        db.close()
+        self.assertEqual([(who, title) for who, title, _ in told], [('T001', '내 시간표가 바뀌었습니다')], 'only the teacher whose lessons changed')
+        self.assertIn('3월 9일부터', told[0][2])
         data = self.client().get('/api/timetable/data')[1]
         self.assertEqual(data['version']['id'], vid)
         self.assertEqual(len(data['changed']['class']), 2)

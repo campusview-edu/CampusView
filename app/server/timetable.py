@@ -37,6 +37,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import quote, urlsplit, parse_qs
 
+reminders = None
 staff = None      # app/server/staff.py, set by bind()
 
 KEY = 'timetable'
@@ -847,6 +848,18 @@ def changed_keys(db, row):
             'previous': prev['id']}
 
 
+def tell_teachers(db, row, base_date):
+    """After a timetable is confirmed: everyone whose own lessons differ from the one before (everyone in it, the first time)."""
+    if not reminders:
+        return
+    changed = changed_keys(db, row)
+    who = ({k.split('|')[0] for k in changed['teacher']} if 'previous' in changed else {x['teacherId'] for x in slots_of(db, row['id'])})
+    d = date.fromisoformat(base_date)
+    note = f'{d.month}월 {d.day}일부터 쓰는 「{row["label"]}」입니다.' + (' 바뀐 칸은 시간표에 노란색으로 보입니다.' if 'previous' in changed else '')
+    for uid in sorted(who & {p['id'] for p in _staff_list(db)}):
+        reminders.notify(db, uid, 'timetable', '내 시간표가 바뀌었습니다' if 'previous' in changed else '새 시간표가 나왔습니다', note)
+
+
 def _apply_names(db, vid, names):
     slots = slots_of(db, vid)
     unknown, ambiguous = match_teachers(db, slots, names)
@@ -1084,6 +1097,7 @@ def mutate(handler, db, path, data):
             for old in db.execute("SELECT id FROM tt_versions WHERE status='past' ORDER BY id DESC LIMIT -1 OFFSET ?", (KEEP_PAST,)).fetchall():
                 db.execute('DELETE FROM tt_slots WHERE version_id=?', (old['id'],))
                 db.execute('DELETE FROM tt_versions WHERE id=?', (old['id'],))
+            tell_teachers(db, version(db, row['id']), base_date)
             changed = p['diff']['count'] if p['diff'] else p['slotCount']
             log(db, by, '확정', f'{label} · 기준일 {base_date} · 바뀐 칸 {changed}개')
             db.commit()

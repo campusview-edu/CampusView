@@ -213,3 +213,14 @@ body .tray-steps p{margin:var(--spacing-2) 0 0}
 body .tray-guide a.ui-button.primary{background:var(--color-accent);border-color:var(--color-accent);color:#fff}
 body .tray-guide .ui-code{min-width:0}
 body .tray-ok{font-size:var(--font-size-lg);padding:var(--spacing-3) var(--spacing-4);border-radius:var(--radius-element);background:var(--color-success-muted);color:var(--color-text-success)}
+
+/* 화면 길라잡이(guide.js): 짚은 곳만 밝게 두고 나머지를 어둡게 */
+#guideLayer{position:fixed;inset:0;z-index:60}
+#guideHole{position:absolute;border:2px solid var(--color-accent);border-radius:var(--radius-element);box-shadow:0 0 0 200vmax #0a131799;transition:left .2s,top .2s,width .2s,height .2s}
+.guide-card{position:fixed;z-index:61;width:min(360px,calc(100vw - 24px));box-sizing:border-box;padding:var(--spacing-5);background:var(--color-background-surface);border-radius:var(--radius-container);box-shadow:var(--shadow-high)}
+.guide-card :is(h2,p){margin:0 0 var(--spacing-2)}
+.guide-card .ui-bar{margin:var(--spacing-3) 0 0}
+.guide-card .guide-step{font-size:var(--font-size-sm)}
+.guide-gap{flex:1}
+#guideOffer{right:var(--spacing-5);bottom:var(--spacing-5);z-index:40}
+@media (prefers-reduced-motion:reduce){#guideHole{transition:none}}

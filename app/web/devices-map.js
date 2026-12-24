@@ -212,6 +212,7 @@
 
   // ---------------------------------------------------------------- markup
   const css = `
+  #asWaiting th,#asWaiting td:first-child,#asWaiting td:last-child{white-space:nowrap} #asWaiting select{min-width:112px} #asWaiting input{width:150px}
   #assetDialog,#roomPlanDialog{width:min(1100px,96vw);max-width:none;max-height:94vh}
   #dvSpot{width:min(560px,94vw)}
   .dvx .dv-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
@@ -254,6 +255,7 @@
   <dialog id="assetDialog" class="dvx" aria-labelledby="assetTitle">
    <div class="modal-title"><h2 id="assetTitle">정보화기기·보관 현황</h2><button class="close" aria-label="닫기">✕</button></div>
    <p class="dv-muted">컴퓨터·노트북·태블릿 같은 기기를 위치와 함께 기록합니다. 창고·보관함에 여러 대를 모아 두었다면 한 줄에 <b>수량</b>을 적고 상태를 <b>보관</b>으로 두세요. 지도에 📦로 표시됩니다.</p>
+   <fieldset id="asWaiting" hidden></fieldset>
    <div class="dv-chips" id="asChips"></div>
    <div class="dv-bar">
     <input id="asSearch" placeholder="이름·모델·사용자·위치 검색" size="22">
@@ -282,6 +284,8 @@
     <label>도입일자<input id="asAcquired" maxlength="10" placeholder="2023-03-08 또는 2023" style="width:150px"></label>
     <label>분류<input id="asCategory" maxlength="20" style="width:80px"></label><br>
     <label>모델<input id="asModel" maxlength="120"></label>
+    <label>PC 이름<input id="asHost" maxlength="60"></label>
+    <label>윈도우<input id="asOs" maxlength="60"></label>
     <label>규격<input id="asSpec" maxlength="120" placeholder="예: i5/8GB/256GB"></label>
     <label>IP 주소<input id="asIp" maxlength="45" placeholder="10.1.2.30" style="width:140px"></label>
     <label>시리얼<input id="asSerial" maxlength="300" placeholder="여러 개면 쉼표로"></label><br>
@@ -344,7 +348,7 @@
   function drawAssets() {
     const q = el('asSearch').value.trim().toLowerCase(), k = el('asKindFilter').value, s = el('asStatusFilter').value, b = el('asBuildingFilter').value;
     const list = assets.filter(a => (!k || a.kind === k) && (!s || a.status === s) && (!b || a.b === b)
-      && (!q || [a.name, a.model, a.owner, a.serial, a.mgmtNo, a.ip, a.spec, where(a), a.note].join(' ').toLowerCase().includes(q)))
+      && (!q || [a.name, a.model, a.owner, a.serial, a.mgmtNo, a.ip, a.spec, a.host, a.os, where(a), a.note].join(' ').toLowerCase().includes(q)))
       .sort((x, y) => x.kind.localeCompare(y.kind, 'ko') || where(x).localeCompare(where(y), 'ko') || x.name.localeCompare(y.name, 'ko'));
     const total = list.reduce((n, a) => n + a.qty, 0);
     el('asCount').textContent = `${list.length}줄 · ${total}대`;
@@ -365,12 +369,48 @@
   };
   for (const id of ['asSearch', 'asKindFilter', 'asStatusFilter', 'asBuildingFilter']) el(id).oninput = drawAssets;
 
+  // ---------------------------------------------------------------- 선생님이 트레이 앱에서 등록한 PC(pcs.py): 관리대장에서 못 찾은 것만 여기서 확인합니다
+  let waiting = [];
+  function drawWaiting() {
+    const box = el('asWaiting'), show = admin() && waiting.length > 0;
+    box.hidden = !show; if (!show) { box.innerHTML = ''; return; }
+    box.innerHTML = `<legend>확인할 PC 등록 ${waiting.length}대</legend>
+      <p class="dv-muted">선생님이 알림 프로그램에서 등록했지만 관리대장과 바로 맞지 않은 PC입니다. [등록]하면 PC 정보가 관리대장에 들어갑니다.</p>
+      <div class="dv-scroll"><table><thead><tr><th>선생님</th><th>PC</th><th>있는 곳</th><th>확인할 이유</th><th>관리번호</th><th>종류</th><th></th></tr></thead><tbody>${waiting.map(w => {
+        const i = w.info, laptop = /book|laptop|gram|노트북|그램|^\d\dZ/i.test(i.model);
+        return `<tr data-pc="${h(w.id)}"><td>${h(w.by || '(명렬에 없음)')}</td><td><b>${h(i.name)}</b><br><span class="dv-muted">${h([`${i.maker} ${i.model}`.trim(), i.serial, i.os, i.ip].filter(Boolean).join(' · '))}</span></td>
+          <td>${h([w.place.b && bname(w.place.b), w.place.f === null ? '' : fname(w.place.f), w.place.room].filter(Boolean).join(' '))}</td><td>${h(w.reason)}</td>
+          <td><input aria-label="관리번호" maxlength="60" value="${h(w.mgmtNo)}"></td>
+          <td><select aria-label="종류"><option>데스크톱</option><option ${laptop ? 'selected' : ''}>노트북</option></select></td>
+          <td><button data-pc-do="accept" class="primary">등록</button> <button data-pc-do="drop">지우기</button></td></tr>`;
+      }).join('')}</tbody></table></div>`;
+  }
+  async function loadWaiting() {
+    waiting = admin() ? (await api('/pcs')).waiting : [];
+    drawWaiting();
+  }
+  el('asWaiting').onclick = e => {
+    const b = e.target.closest('[data-pc-do]'); if (!b) return;
+    const row = b.closest('[data-pc]'), w = waiting.find(x => x.id === row.dataset.pc), dlg = el('assetDialog');
+    act(dlg, async () => {
+      if (b.dataset.pcDo === 'drop') {
+        if (!confirm(`${w.by || '이름 모를'} 선생님이 등록한 「${w.info.name}」을(를) 지울까요?\n관리대장은 바뀌지 않고, 선생님은 다시 등록할 수 있습니다.`)) return;
+        waiting = (await api('/pcs/drop', { id: w.id })).waiting; drawWaiting(); return say(dlg, '지웠습니다.');
+      }
+      const mgmtNo = row.querySelector('input').value.trim(), kind = row.querySelector('select').value;
+      const same = assets.find(a => a.mgmtNo && a.mgmtNo.replace(/\s/g, '').toLowerCase() === mgmtNo.replace(/\s/g, '').toLowerCase());
+      if (same && !confirm(`관리번호 ${mgmtNo}의 기록이 이미 있습니다.\n\n지금 기록: ${[same.name, same.model, same.serial, same.owner, where(same)].filter(Boolean).join(' · ')}\n\n이 기록의 모델·일련번호·위치를 새 PC 정보로 바꿀까요?`)) return;
+      const out = await api('/pcs/accept', { id: w.id, mgmtNo, kind, replace: !!same });
+      waiting = out.waiting; assets = out.assets; drawWaiting(); drawAssets(); redraw(); say(dlg, '관리대장에 등록했습니다.');
+    });
+  };
+
   let asLoc = null;
   function showLoc() { el('asLoc').textContent = asLoc ? `${fname(asLoc.f)} (${asLoc.x}, ${asLoc.y})` : '지정 안 됨'; el('asUnpick').hidden = !asLoc; }
   const asFields = { kind: 'asKind', name: 'asName', status: 'asStatus', owner: 'asOwner', model: 'asModel', serial: 'asSerial', b: 'asB', room: 'asRoom', note: 'asNote',
-    mgmtNo: 'asMgmt', acquired: 'asAcquired', ip: 'asIp', spec: 'asSpec', category: 'asCategory' };
+    mgmtNo: 'asMgmt', acquired: 'asAcquired', ip: 'asIp', spec: 'asSpec', category: 'asCategory', host: 'asHost', os: 'asOs' };
   const FIELD_NAMES = { kind: '종류', name: '이름', qty: '수량', status: '상태', owner: '사용자', mgmtNo: '관리번호', acquired: '도입일자', model: '모델', spec: '규격',
-    serial: '시리얼', ip: 'IP', b: '건물', f: '층', room: '실', category: '분류', note: '메모', map: '지도' };
+    serial: '시리얼', ip: 'IP', host: 'PC 이름', os: '윈도우', b: '건물', f: '층', room: '실', category: '분류', note: '메모', map: '지도' };
   const histValue = (k, v) => v === null || v === undefined || v === '' ? '(없음)' : k === 'b' ? bname(v) : k === 'f' ? fname(v) : String(v);
   const localTime = iso => { const d = new Date(iso); if (isNaN(d)) return iso; const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
   async function showHistory(a) {
@@ -414,12 +454,12 @@
     if (!editing || !confirm(`'${editing.name}' 기록을 삭제할까요?`)) return;
     assets = (await api('/assets/delete', { id: editing.id })).assets; el('asForm').hidden = true; editing = null; drawAssets(); redraw(); say(el('assetDialog'), '삭제했습니다.');
   });
-  nav.onclick = () => { el('assetDialog').showModal(); say(el('assetDialog'), ''); el('asForm').hidden = el('asXlsx').hidden = true; act(el('assetDialog'), async () => { await load(); fillSelects(); drawAssets(); }); };
+  nav.onclick = () => { el('assetDialog').showModal(); say(el('assetDialog'), ''); el('asForm').hidden = el('asXlsx').hidden = true; act(el('assetDialog'), async () => { await Promise.all([load(), loadWaiting()]); fillSelects(); drawWaiting(); drawAssets(); }); };
 
   // ---------------------------------------------------------------- asset Excel
   const AS_COLS = [['id', '시스템번호(지우지 마세요)', 18], ['kind', '종류*', 14], ['name', '이름', 24], ['qty', '수량', 7], ['status', '상태', 10],
     ['owner', '사용자·담당', 16], ['mgmtNo', '관리번호', 26], ['acquired', '도입일자', 12], ['model', '모델', 22], ['spec', '규격', 22], ['ip', 'IP', 15],
-    ['serial', '시리얼', 22], ['b', '건물', 14], ['f', '층', 8], ['room', '실 이름', 16], ['category', '분류', 8], ['note', '메모', 30]];
+    ['serial', '시리얼', 22], ['b', '건물', 14], ['f', '층', 8], ['room', '실 이름', 16], ['category', '분류', 8], ['note', '메모', 30], ['host', 'PC 이름', 18], ['os', '윈도우', 26]];
   const AS_LIST_COL = k => AS_COLS.findIndex(c => c[0] === k);
   const norm = s => String(s ?? '').replace(/[\s*·()]/g, '').toLowerCase();
   const AS_ALIASES = {
@@ -428,7 +468,7 @@
     serial: ['시리얼자산번호', '시리얼', '시리얼번호', '일련번호', 's/n'], b: ['건물', '동', '건물명'], f: ['층'],
     room: ['실이름', '실', '장소', '위치', '설치장소', '보관장소', '운영장소', '사용장소'], note: ['메모', '비고'],
     mgmtNo: ['관리번호', '컴퓨터라벨번호', '라벨번호', '자산번호', '물품번호'], acquired: ['도입일자', '도입일', '구입일', '구입일자', '취득일자', '컴퓨터구입년도', '구입년도', '도입년도'],
-    ip: ['ip', 'ip주소', 'ipaddress'], spec: ['규격', '사양'], category: ['분류']
+    ip: ['ip', 'ip주소', 'ipaddress'], spec: ['규격', '사양'], category: ['분류'], host: ['pc이름', '컴퓨터이름'], os: ['윈도우', '윈도우버전', '운영체제', 'os']
   };
   const KIND_WORDS = [['데스크톱', ['데스크톱', '데스크탑', 'pc', '컴퓨터', '본체', 'desktop', '교단선진화용컴퓨터', '데스크톱pc', '데스크탑pc', '일체형pc', '올인원pc']], ['노트북', ['노트북', '랩탑', '크롬북', 'laptop', 'notebook']],
     ['태블릿·단말기', ['태블릿단말기', '태블릿', '태블릿pc', '스마트기기', '단말기', '패드', '아이패드', '갤럭시탭', 'tablet']], ['모니터', ['모니터', 'monitor']],
@@ -542,7 +582,7 @@
       if (id && !old) warn.push('시스템번호가 현재 목록에 없어 관리번호로 찾거나 새로 등록');
       if (!old && mg) { const same = assets.filter(a => a.mgmtNo === mg); if (same.length === 1) { old = same[0]; mapNote0 = '관리번호로 찾음'; } else if (same.length > 1) warn.push('같은 관리번호가 여러 개라 새로 등록'); }
       if (old) { if (seen.has(old.id)) error = '엑셀 안에서 같은 기기가 두 번 나옴'; seen.add(old.id); item.id = old.id; }
-      for (const k of ['name', 'owner', 'model', 'serial', 'room', 'note', 'spec', 'category', 'mgmtNo']) { const v = get(k); if (v) item[k] = v; }
+      for (const k of ['name', 'owner', 'model', 'serial', 'room', 'note', 'spec', 'category', 'mgmtNo', 'host', 'os']) { const v = get(k); if (v) item[k] = v; }
       const st = parseStatus(get('status')); if (st) item.status = st; else if (st === null) warn.push(`상태 '${get('status')}'을(를) 알 수 없어 ${old ? '기존 값' : '「사용」'} 유지`);
       const ac = parseDate(get('acquired')); if (ac) item.acquired = ac; else if (ac === null) warn.push(`도입일자 '${get('acquired')}'을(를) 알 수 없어 비워 둠`);
       const ip = parseIp(get('ip')); if (ip) item.ip = ip; else if (ip === null) warn.push(`IP '${get('ip')}'이(가) 올바르지 않아 비워 둠`);
@@ -551,7 +591,7 @@
       if (get('qty')) { const q = Number(get('qty').replace(/[,대개]/g, '')); if (Number.isInteger(q) && q >= 1 && q <= 9999) item.qty = q; else error ||= `수량 '${get('qty')}'이(가) 올바르지 않음`; }
       const b = parseBuilding(get('b')); if (b) item.b = b; else if (b === null) warn.push(`건물 '${get('b')}'을(를) 찾지 못해 비워 둠`);
       const f = parseFloor(get('f')); if (f !== undefined && f !== null) item.f = f; else if (f === null) warn.push(`층 '${get('f')}'을(를) 알 수 없어 비워 둠`);
-      for (const [k, max] of [['name', 60], ['owner', 60], ['model', 120], ['serial', 300], ['room', 60], ['note', 300], ['spec', 120], ['category', 20], ['mgmtNo', 60]]) if ((item[k] || '').length > max) error ||= `${FIELD_NAMES[k] || k}이(가) ${max}자보다 김`;
+      for (const [k, max] of [['name', 60], ['owner', 60], ['model', 120], ['serial', 300], ['room', 60], ['note', 300], ['spec', 120], ['category', 20], ['mgmtNo', 60], ['host', 60], ['os', 60]]) if ((item[k] || '').length > max) error ||= `${FIELD_NAMES[k] || k}이(가) ${max}자보다 김`;
       // 관리대장처럼 건물·층 칸이 없으면 실 이름으로 건물·층을 찾습니다.
       if (item.room && item.b === undefined && item.f === undefined && !(old && old.room === item.room && old.b)) {
         const hit = findRoomAnywhere(item.room);

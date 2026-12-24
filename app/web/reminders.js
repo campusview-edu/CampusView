@@ -44,6 +44,11 @@
       <div class="ui-row-actions">${i.receiving && !i.closed ? `<button type="button" data-rm="${i.done ? 'undone' : 'done'}">${i.done ? '완료 취소' : '완료'}</button>` : ''}
         ${!small && i.own ? `<button type="button" data-rm="edit">고치기</button><button type="button" data-rm="delete" class="ui-danger">지우기</button>` : ''}</div></li>`;
   }
+  // 프로그램이 알려 주는 소식(시간표가 바뀜 등): 끝낼 일이 아니라 읽으면 그만입니다.
+  const news = () => info.alerts.filter(a => a.news && !a.acked);
+  const newsRows = small => news().length ? `<ul class="ui-rows">${news().slice(0, small ? 3 : 50).map(a => `<li class="ui-row new" data-id="${h(a.id)}"><span class="ui-pill accent">${h(a.when)}</span>
+      <div><b>${h(a.title)}</b><small>${h(a.dateText)}</small><p style="white-space:pre-line">${h(a.note)}</p></div>
+      <div class="ui-row-actions"><button type="button" data-rm="read">확인</button></div></li>`).join('')}</ul>` : '';
   const rows = (list, empty, small) => list.length ? `<ul class="ui-rows">${list.map(i => row(i, small)).join('')}</ul>` : `<p class="ui-empty">${empty}</p>`;
 
   function paintHome() {
@@ -52,7 +57,7 @@
     box.innerHTML = `<h2>다가오는 기한${n ? `<small>새 알림 ${n}건</small>` : ''}<span class="ui-fill"></span>
         ${n > 1 ? '<button type="button" data-rm="ackall">모두 확인</button>' : ''}${info.signedIn ? '<button type="button" data-rm="new" class="primary">새 기한</button>' : ''}</h2>
       ${failed ? `<p class="ui-empty">${h(failed)}</p>` : !info.signedIn ? '<p class="ui-empty">교직원 로그인을 하면 받은 기한이 보이고, 새 기한도 만들 수 있습니다.</p><button type="button" data-hm-login>교직원 로그인</button>'
-        : rows(shown, '지금 해야 할 기한이 없습니다.', true) + (list.length > shown.length ? `<button type="button" class="ui-link" data-rm="all">모두 보기 (${list.length}개)</button>` : '')}`;
+        : newsRows(true) + (news().length && !shown.length ? '' : rows(shown, '지금 해야 할 기한이 없습니다.', true)) + (list.length > shown.length ? `<button type="button" class="ui-link" data-rm="all">모두 보기 (${list.length}개)</button>` : '')}`;
   }
   function paint() {
     const tip = info.count ? `확인할 기한 알림 ${info.count}건` : '';
@@ -75,13 +80,13 @@
     const lists = { todo: [todo(), '지금 해야 할 기한이 없습니다.'], made: [made(), '내가 만들어 둔 기한이 없습니다.'], done: [finished(), '끝난 기한이 없습니다.'] };
     ui.body.innerHTML = `<div class="ui-tabs" role="tablist">${[['todo', '해야 할 기한'], ['made', '내가 만든 기한'], ['done', '끝난 기한'], ['pc', '내 PC에서 받기']]
         .map(([k, t]) => `<button type="button" role="tab" aria-selected="${k === tab}" data-tab="${k}">${t}${lists[k]?.[0].length ? ` <small>${lists[k][0].length}</small>` : ''}</button>`).join('')}</div>
-      ${tab === 'pc' ? pcBox() : `<section class="ui-section">${info.count && tab === 'todo' ? `<div class="ui-bar"><span>새로 다가온 기한이 ${info.count}건 있습니다.</span><button type="button" data-rm="ackall">모두 확인</button></div>` : ''}${rows(...lists[tab])}</section>`}`;
+      ${tab === 'pc' ? pcBox() : `<section class="ui-section">${info.count && tab === 'todo' ? `<div class="ui-bar"><span>새 알림이 ${info.count}건 있습니다.</span><button type="button" data-rm="ackall">모두 확인</button></div>` : ''}${tab === 'todo' ? newsRows() : ''}${rows(...lists[tab])}</section>`}`;
   }
   // 선생님 PC 연결: 프로그램 내려받기 → 연결 번호 → 연결된 PC
   function pcBox() {
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
     return `<section class="ui-section"><h2>1. 프로그램 내려받기</h2>
-        <p>기한이 다가오면 화면 오른쪽 아래에 알려 줍니다. CampusView를 열어 두지 않아도 됩니다.</p>
+        <p>기한이 다가오거나 내 시간표가 바뀌면 화면 오른쪽 아래에 알려 줍니다. CampusView를 열어 두지 않아도 됩니다.</p>
         <div class="ui-bar"><a class="ui-button" href="/CampusTray.exe" download>CampusTray.exe 내려받기</a></div>
         <p class="ui-note">처음 실행할 때 「Windows의 PC 보호」가 뜨면 [추가 정보] › [실행]을 누르세요. 학교에서 만든 서명 없는 프로그램이라 나오는 안내입니다.</p></section>
       <section class="ui-section"><h2>2. 연결 번호 넣기</h2>
@@ -157,6 +162,7 @@
     else if (what === 'all') open();
     else if (what === 'edit') openEdit(item);
     else if (what === 'done' || what === 'undone') act(() => send('done', { id, done: what === 'done' }));
+    else if (what === 'read') act(() => send('ack', { keys: [id] }));
     else if (what === 'ackall') act(() => send('ack', { keys: info.alerts.filter(a => !a.acked).map(a => a.key) }));
     else if (what === 'delete') { if (confirm(`「${item.title}」 기한을 지울까요?\n받은 선생님들의 목록에서도 사라지며 되돌릴 수 없습니다.`)) act(() => send('delete', { id })); }
     else if (what === 'code') act(async () => { code = (await post('code')).code; draw(); });

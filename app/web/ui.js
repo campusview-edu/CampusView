@@ -20,7 +20,7 @@
     ['기기', ['printerNav', 'assetNav', 'cameraNav']],
     ['관리', ['adminNav', 'settingsNav', 'sourceNav']],
   ];
-  const LABELS = { homeNav: '홈', sceneNav: '학교 지도', planNav: '학교 구조도', sourceNav: '자료 기준', cameraNav: 'CCTV 목록', adminNav: '관리 화면', settingsNav: '학교 설정',
+  const LABELS = { homeNav: '홈', sceneNav: '학교 지도', planNav: '학교 도면 원본', sourceNav: '자료 기준', cameraNav: 'CCTV 목록', adminNav: '관리 화면', settingsNav: '학교 설정',
     staffNav: '학교 생활 안내', printerNav: '프린터', assetNav: '정보화기기', timetableNav: '시간표' };
   const ICONS = {
     homeNav: '<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>',

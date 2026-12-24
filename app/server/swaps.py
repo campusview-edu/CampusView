@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, urlsplit
 
 KEY = 'swaps'
 tt = None
+reminders = None
 staff = None
 
 STATUS = {'draft': '작성 중', 'asked': '수락 기다림', 'fix': '고칠 것 있음', 'agreed': '승인 기다림', 'approved': '승인됨',
@@ -507,6 +508,7 @@ def approve(db, b, by, s):
                    [(b['id'], n, c['date'], c['period'], c['cls'], c['grade'], c['beforeId'], c['beforeName'], c['beforeSubject'],
                      c['afterId'], c['afterName'], c['afterSubject'], c['kind']) for n, c in enumerate(changes)])
     db.execute("UPDATE sw_bundles SET status='approved', decided_at=?, decided_by=?, updated_at=? WHERE id=?", (stamp(), by, stamp(), b['id']))
+    tell(db, b['id'], changes)
     tt.log(db, by, '교체 승인' if not b['direct'] else '교체 바로 반영',
            f'#{b["id"]} {b["owner_name"]} · {len(items_of(b))}건 · {", ".join(fmt(d) for d in dates_of(items_of(b))[:5])}')
 
@@ -527,6 +529,24 @@ def settle(db, b, s, tts):
     if status == 'agreed' and s['approval'] == 'agreed':
         approve(db, bundle(db, b['id']), '(모두 수락해 바로 반영)', tts)
     return bundle(db, b['id'])
+
+
+# ------------------------------------------------------------------ telling the teachers
+def tell(db, bid, changes, undone=False):
+    """One notice per teacher whose lessons changed, for the dates still to come."""
+    if not reminders:
+        return
+    ahead = sorted((c for c in changes if c['date'] >= today().isoformat()), key=lambda c: (c['date'], c['period'], c['cls']))
+    lines = {}
+    for c in ahead:
+        at = f'{fmt(c["date"])} {c["period"]}교시 {c["cls"]}'
+        if c['beforeId']:
+            lines.setdefault(c['beforeId'], []).append(f'{at} {c["beforeSubject"]}: 원래대로 수업합니다' if undone else f'{at} {c["beforeSubject"]}: {c["afterName"]} 선생님이 대신합니다')
+        if c['afterId'] and c['afterId'] != c['beforeId']:
+            lines.setdefault(c['afterId'], []).append(f'{at} {c["afterSubject"]}: 이제 맡지 않습니다' if undone else f'{at} {c["afterSubject"]}: 새로 맡은 수업입니다')
+    for uid, mine in lines.items():
+        more = f'\n외 {len(mine) - 6}건은 시간표에서 확인해 주세요.' if len(mine) > 6 else ''
+        reminders.notify(db, uid, f'swap:{bid}', '수업 교체가 취소되었습니다' if undone else '시간표가 바뀌었습니다', '\n'.join(mine[:6]) + more, ahead[-1]['date'])
 
 
 # ------------------------------------------------------------------ who is asking
@@ -858,6 +878,10 @@ def mutate(handler, db, path, data):
                 return handler.fail(409, '지금 상태에서는 할 수 없습니다.')
             status = 'rejected' if path.endswith('reject') else 'revoked'
             db.execute('BEGIN IMMEDIATE')
+            if status == 'revoked':
+                tell(db, b['id'], [{'date': r['date'], 'period': r['period'], 'cls': r['cls'], 'beforeId': r['before_id'], 'beforeSubject': r['before_subject'],
+                                    'afterId': r['after_id'], 'afterName': r['after_name'], 'afterSubject': r['after_subject']}
+                                   for r in db.execute('SELECT * FROM sw_changes WHERE bundle_id=?', (b['id'],))], undone=True)
             db.execute('DELETE FROM sw_changes WHERE bundle_id=?', (b['id'],))
             db.execute('UPDATE sw_bundles SET status=?, note=?, decided_at=?, decided_by=?, updated_at=? WHERE id=?',
                        (status, _CTRL.sub('', note).strip(), stamp(), ctx['label'], stamp(), b['id']))

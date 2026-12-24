@@ -9,6 +9,9 @@ Leads
   'm180' … 'm0'   that many minutes before the due time (only when a time is set)
   After the deadline passes, people who are not done see it as 'over' for OVER_DAYS more days.
 
+News (rm_news) is something the program itself tells one teacher, such as 'your timetable changed' (notify()). It travels
+with the alerts, so the tray shows it the same way, and it has nothing to finish: reading it is all.
+
 The tray program (app/tray) is one of these teachers' computers. The teacher signs in on the web, gets a one-time
 code (CODE_SECONDS), and types it into the tray, which receives its own token. The token reaches /api/agent/* only,
 i.e. this module and training.py (/api/agent/training/*); it is stored hashed, can be taken back on the web, and stops working when the teacher's password
@@ -71,6 +74,9 @@ def initialize(db):
         CREATE TABLE IF NOT EXISTS rm_codes(code_hash TEXT PRIMARY KEY, staff_id TEXT NOT NULL, expires REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS rm_devices(id TEXT PRIMARY KEY, staff_id TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
             pw_salt TEXT NOT NULL, created_at TEXT NOT NULL, seen_at TEXT NOT NULL, expires REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS rm_news(id TEXT PRIMARY KEY, staff_id TEXT NOT NULL, tag TEXT NOT NULL, title TEXT NOT NULL, note TEXT NOT NULL,
+            until TEXT NOT NULL, acked INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS rm_news_staff ON rm_news(staff_id, acked);
     ''')
 
 
@@ -180,6 +186,26 @@ def date_text(item):
     return f'{d.month}월 {d.day}일({WEEKDAYS[d.weekday()]})' + (f' {item["due_time"]}' if item['due_time'] else '')
 
 
+# ------------------------------------------------------------------ news
+def notify(db, uid, tag, title, note, until=''):
+    """Tell one teacher once. An unread notice with the same tag is replaced. The caller commits."""
+    today = local_now().date()
+    db.execute('DELETE FROM rm_news WHERE staff_id=? AND tag=? AND acked=0', (uid, tag))
+    db.execute('DELETE FROM rm_news WHERE until < ?', ((today - timedelta(days=30)).isoformat(),))
+    db.execute('INSERT INTO rm_news(id,staff_id,tag,title,note,until,at) VALUES(?,?,?,?,?,?,?)',
+               (secrets.token_hex(10), uid, tag, title[:80], note[:500], max(until, (today + timedelta(days=OVER_DAYS)).isoformat()), stamp()))
+
+
+def news_of(db, uid):
+    t = local_now().date()
+    out = []
+    for r in db.execute('SELECT * FROM rm_news WHERE staff_id=? AND acked=0 AND until>=? ORDER BY at DESC, rowid DESC LIMIT 50', (uid, t.isoformat())):
+        made = datetime.fromisoformat(r['at']).astimezone().date()
+        out.append({'key': r['id'], 'id': r['id'], 'news': True, 'title': r['title'], 'note': r['note'], 'dateText': f'{made.month}월 {made.day}일', 'when': '새 소식',
+                    'owner': 'CampusView', 'own': False, 'over': False, 'acked': False})
+    return out
+
+
 # ------------------------------------------------------------------ reads
 def directory(db):
     return [{'id': p['id'], 'name': p['name'], 'dept': p.get('dept', ''), 'position': p.get('position', ''), 'subject': p.get('subject', '')}
@@ -196,7 +222,7 @@ def view(db, uid):
     rows = db.execute('''SELECT i.*, p.done_at, p.acked, p.staff_id AS mine FROM rm_items i
                          LEFT JOIN rm_people p ON p.item_id=i.id AND p.staff_id=?
                          WHERE i.owner=? OR p.staff_id IS NOT NULL ORDER BY i.due_date, i.due_time, i.title''', (uid, uid)).fetchall()
-    alerts, items = [], []
+    alerts, items = news_of(db, uid), []
     for r in rows:
         people = [{'id': x['staff_id'], 'name': names.get(x['staff_id'], '(명렬에 없음)'), 'done': bool(x['done_at']), 'seen': bool(x['acked'])}
                   for x in db.execute('SELECT * FROM rm_people WHERE item_id=? ORDER BY staff_id', (r['id'],))]
@@ -232,6 +258,7 @@ def write(db, uid, action, data):
         keys = data.get('keys')
         if not isinstance(keys, list) or not 1 <= len(keys) <= 200 or any(not isinstance(k, str) or not KEY.fullmatch(k) for k in keys):
             raise ValueError('확인할 알림을 골라 주세요.')
+        db.executemany('UPDATE rm_news SET acked=1 WHERE id=? AND staff_id=?', [(k, uid) for k in keys])
         for a in view(db, uid)['alerts']:
             if a['key'] in keys and not a['acked']:
                 row = db.execute('SELECT acked FROM rm_people WHERE item_id=? AND staff_id=?', (a['id'], uid)).fetchone()
@@ -271,6 +298,8 @@ def write(db, uid, action, data):
         rid, done = data.get('id'), data.get('done', True)
         if not isinstance(rid, str) or not isinstance(done, bool):
             raise ValueError('기한을 골라 주세요.')
+        if db.execute('UPDATE rm_news SET acked=1 WHERE id=? AND staff_id=?', (rid, uid)).rowcount:
+            return rid          # trays before 1.2.10 show [완료] on news too
         cur = db.execute('UPDATE rm_people SET done_at=? WHERE item_id=? AND staff_id=?', (stamp() if done else None, rid, uid))
         if not cur.rowcount:
             raise LookupError('받은 기한이 없습니다. 만든 선생님이 지웠을 수 있습니다.')

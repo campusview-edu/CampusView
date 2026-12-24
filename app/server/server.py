@@ -66,6 +66,7 @@ def _module(name):
 server_names = _module('names')
 reminders = _module('reminders')
 reminders.bind(staff)
+swaps.reminders = timetable.reminders = reminders      # timetable changes are told through the teachers' notices
 hours = _module('hours')
 hours.bind(timetable, staff, swaps)
 maker = _module('maker')
@@ -73,6 +74,8 @@ maker.bind(timetable, staff)
 training = _module('training')
 training.bind(staff, reminders)
 backups = _module('backups')
+pcs = _module('pcs')
+pcs.bind(staff, devices, reminders, features)
 roster = _module('roster')
 roster.bind(staff, timetable)
 SCHEMA = 'campusview-v3'
@@ -388,6 +391,7 @@ class Store:
             swaps.initialize(db)
             alerts.initialize(db)
             reminders.initialize(db)
+            pcs.initialize(db)
             maker.initialize(db)
             training.initialize(db)
             seed = load_seed()
@@ -676,12 +680,16 @@ class Handler(BaseHTTPRequestHandler):
             with self.store.connect() as db:
                 if path.startswith('/api/agent/training/'):
                     return training.agent_get(self, db, path)
+                if path == '/api/agent/pc':
+                    return pcs.agent_get(self, db)
                 if path.startswith('/api/agent/'):
                     return reminders.agent_get(self, db, path)      # the tray program: its own token, not a cookie
                 if path not in OPEN_PATHS and not self.can_view(db):
                     return self.fail(401, '조회 비밀번호를 입력해야 볼 수 있습니다.')
                 if path.startswith('/api/plans'):
                     return plans.get(self, db, path)
+                if path == '/api/devices/pcs':
+                    return pcs.admin_get(self, db)
                 if path.startswith('/api/devices/'):
                     return devices.get(self, db, path)
                 if path.startswith('/api/staff/'):
@@ -753,7 +761,7 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r'/props/((?:icons/(?:top|device)|textures)/[a-z0-9_]{1,40}\.svg)', path)
         if m:
             return self.send_static('props/' + m[1]) if (ROOT / 'dist/props' / m[1]).is_file() else self.fail(404, '파일이 없습니다.')
-        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/place.js': 'place.js', '/ai-school.js': 'ai-school.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/reminders.js': 'reminders.js', '/tray.js': 'tray.js', '/hours.js': 'hours.js', '/maker.js': 'maker.js', '/setup.js': 'setup.js', '/map3d.js': 'map3d.js', '/ui.js': 'ui.js', '/ui.css': 'ui.css', '/CampusTray.exe': 'CampusTray.exe', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
+        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/place.js': 'place.js', '/ai-school.js': 'ai-school.js', '/guide.js': 'guide.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/reminders.js': 'reminders.js', '/tray.js': 'tray.js', '/hours.js': 'hours.js', '/maker.js': 'maker.js', '/setup.js': 'setup.js', '/map3d.js': 'map3d.js', '/ui.js': 'ui.js', '/ui.css': 'ui.css', '/CampusTray.exe': 'CampusTray.exe', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
         if path not in allowed or (path == '/CampusTray.exe' and not (ROOT / 'dist/CampusTray.exe').exists()):
             return self.fail(404, '파일이 없습니다.')
         if path in ('/', '/index.html') or path in LOCKED_FILES:
@@ -889,6 +897,9 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith('/api/agent/training/') and self.command == 'POST':
             with self.store.connect() as db:
                 return training.agent_post(self, db, path, data)
+        if path == '/api/agent/pc' and self.command == 'POST':
+            with self.store.connect() as db:
+                return pcs.agent_post(self, db, data)
         if path.startswith('/api/agent/') and self.command == 'POST':
             with self.store.connect() as db:
                 return reminders.agent_post(self, db, path, data)
@@ -951,6 +962,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {'viewLocked': enabled})
             if path.startswith('/api/plans'):
                 return plans.mutate(self, db, path, data, validate_state)
+            if path.startswith('/api/devices/pcs/'):
+                return pcs.admin_post(self, db, path, data, session['username'])
             if path.startswith('/api/devices/'):
                 return devices.mutate(self, db, path, data, session)
             if path == '/api/logout' and self.command == 'POST':

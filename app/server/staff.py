@@ -773,11 +773,14 @@ def release(db, sid, name=None):
     kept = f'{sid}#{secrets.token_hex(4)}'
     # 로그인·알림 프로그램·연결 번호·확인 표시
     for table, column in (('staff_sessions', 'staff_id'), ('staff_onboarding_done', 'staff_id'), ('rm_devices', 'staff_id'),
-                          ('rm_codes', 'staff_id'), ('cal_alert_acks', 'who'), ('rm_people', 'staff_id')):
+                          ('rm_codes', 'staff_id'), ('cal_alert_acks', 'who'), ('rm_people', 'staff_id'),
+                          ('rm_news', 'staff_id')):
         db.execute(f'DELETE FROM {table} WHERE {column}=?', (sid,))
     # 내가 만든 기한: 받는 사람이 없으면 지우고, 다른 선생님이 받은 것은 그분들에게 남깁니다.
     db.execute('DELETE FROM rm_items WHERE owner=? AND id NOT IN (SELECT item_id FROM rm_people)', (sid,))
     db.execute('UPDATE rm_items SET owner=? WHERE owner=?', (kept, sid))
+
+    db.execute("UPDATE pc_devices SET staff_id='' WHERE staff_id=?", (sid,))      # PC는 학교 것이라 기록은 남고 이름만 떨어집니다
 
     # 시간표 담당, 학사일정 알림 수신자
     def managers(s):

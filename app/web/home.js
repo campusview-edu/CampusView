@@ -14,7 +14,7 @@
   const redraw = () => { try { if (typeof draw === 'function') draw(); } catch { /* 지도 다시 그리기 실패는 무시합니다 */ } };
 
   let features = { reminders: 'on', seats: 'on', staff: 'on', printers: 'on', assets: 'on', cctv: 'staff' };
-  let staffData = null, printers = [], assets = [], seatRooms = {};
+  let staffData = null, printers = [], assets = [], seatRooms = {}, pcWaiting = 0;
   let view = 'home', today = null;
 
   // ---------------------------------------------------------------- styles
@@ -30,6 +30,7 @@
   body.no-printers :is(#printerNav,[data-feature=printers]),
   body.no-assets :is(#assetNav,[data-feature=assets]),
   body.no-seats :is(.hm-seat,[data-feature=seats]),
+  body:not(.is-admin):not(.has-staff) :is(#trainingNav,#hoursNav),
   body.no-devlayer .hm-devlayer,
   body.no-cctv :is(#cameraNav,.stats,.list-section,#add,#cameraRecallForm,.hm-cctv,[data-feature=cctv],.viewer-footer>span:first-child){display:none!important}
   .hm-hero{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:18px}
@@ -101,7 +102,7 @@
   main.insertAdjacentHTML('afterbegin', `
   <section id="homeView" aria-label="홈">
     <div class="hm-hero"><div><h1 id="hmSchool">학교</h1><p id="hmDate"></p></div>
-      <button id="hmTodo" data-admin-only hidden>확인할 것 <b id="hmTodoCount">0</b>개</button></div>
+      <div class="hm-hero-acts"><button type="button" data-guide>화면 길라잡이</button> <button id="hmTodo" data-admin-only hidden>확인할 것 <b id="hmTodoCount">0</b>개</button></div></div>
     <div class="hm-search"><input id="hmSearch" type="search" autocomplete="off" aria-label="통합 검색" aria-controls="hmResults"
       placeholder="선생님 이름·내선, 교실, 프린터, 기기 이름으로 찾기"><div id="hmResults" role="listbox" hidden></div></div>
     <div class="hm-cols">
@@ -110,7 +111,7 @@
       <div class="hm-col"><section class="hm-card" id="hmToday" data-feature="timetable"></section>
         <section class="hm-card" data-feature="staff"><h2>다가오는 학교 일정<small id="hmEventsNote"></small></h2><ul id="hmEvents"></ul></section></div>
     </div>
-    <h2 class="hm-h2">바로 가기</h2><div class="hm-grid hm-links" id="hmTiles"></div>
+    <h2 class="hm-h2">자주 쓰는 곳</h2><div class="hm-grid hm-links" id="hmTiles"></div>
   </section>
   <section id="adminView" aria-label="관리 화면">
     <div class="hm-hero"><div><h1>관리 화면</h1><p>지금 손볼 것과 자주 쓰는 편집을 모았습니다. [고치기]를 누르면 해당 화면이 편집 모드로 열립니다.</p></div>
@@ -130,7 +131,13 @@
 
   // ---------------------------------------------------------------- 화면 전환 (#home · #map · #admin)
   const VIEWS = { home: 'homeNav', map: 'sceneNav', admin: 'adminNav' };
-  function apply(v) {
+  // 「CCTV 목록」(#cctv)은 지도 화면 아래쪽 표입니다. 같은 화면이지만 메뉴와 주소는 따로 표시합니다.
+  let atList = false;
+  const listNode = document.querySelector('.list-section');
+  const toList = () => later(() => Element.prototype.scrollIntoView.call(listNode, { block: 'start' }));
+  function apply(v, stay) {
+    const wasList = atList; atList = v === 'cctv' && on('cctv');
+    if (v === 'cctv') { v = atList ? 'map' : 'home'; if (atList && !(stay && wasList)) toList(); }
     if (window.CampusUI.has(v)) { window.CampusUI.go(v); if (window.CampusUI.current() === v || VIEWS[v]) return; v = view; }
     window.CampusUI.leave();
     if (!VIEWS[v]) v = 'home';
@@ -140,11 +147,11 @@
     mark();
     if (v === 'map') redraw();
     if (v === 'home') { renderHome(); refreshData(); }
-    if (v === 'admin') { renderAdmin(); refreshData(); if (Date.now() - (loadBackup.at || 0) > 60000) { loadBackup.at = Date.now(); loadBackup(); } }
+    if (v === 'admin') { renderAdmin(); refreshData(); loadPcs(); if (Date.now() - (loadBackup.at || 0) > 60000) { loadBackup.at = Date.now(); loadBackup(); } }
   }
-  const mark = () => document.querySelectorAll('.sidebar .nav').forEach(b => b.classList.toggle('active', b.id === VIEWS[view]));
+  const mark = () => document.querySelectorAll('.sidebar .nav').forEach(b => b.classList.toggle('active', b.id === (atList && view === 'map' ? 'cameraNav' : VIEWS[view])));
   // 기능 화면(시간표·기한 알림 등)이 열려 있으면 그대로 두고, 아니면 지금 화면을 다시 그립니다.
-  const refreshView = () => { if (window.CampusUI.current()) window.CampusUI.tidy(); else apply(view); };
+  const refreshView = () => { if (window.CampusUI.current()) window.CampusUI.tidy(); else apply(view === 'home' && ['#admin', '#cctv'].includes(location.hash) ? location.hash.slice(1) : atList ? 'cctv' : view, true); };   // 새로 고친 화면은 로그인 확인이 늦게 끝나 홈에서 기다립니다
   function show(v) {
     if (('#' + v) !== location.hash) window.history.pushState(null, '', '#' + v);
     apply(v);
@@ -154,11 +161,11 @@
   // 다른 화면이 지도·목록으로 스크롤하면(자리 찾기·위치 보기 등) 먼저 지도 화면으로 바꿉니다.
   ['.viewer', '.list-section'].forEach(sel => {
     const node = document.querySelector(sel); if (!node) return;
-    node.scrollIntoView = function (...a) { if (view !== 'map' || window.CampusUI.current()) show('map'); return Element.prototype.scrollIntoView.apply(this, a); };
+    node.scrollIntoView = function (...a) { if (sel === '.list-section') return show('cctv'); if (view !== 'map' || atList || window.CampusUI.current()) show('map'); return Element.prototype.scrollIntoView.apply(this, a); };
   });
   homeNav.onclick = () => show('home');
   el('sceneNav').onclick = () => { show('map'); window.scrollTo({ top: 0, behavior: 'smooth' }); };
-  el('cameraNav').onclick = () => { show('map'); later(() => document.querySelector('.list-section').scrollIntoView({ behavior: 'smooth' })); };
+  el('cameraNav').onclick = () => show('cctv');
   el('adminNav').onclick = () => show('admin');
   el('settingsNav').onclick = () => openSettings();
   el('adSettings').onclick = () => openSettings();
@@ -214,9 +221,8 @@
   const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const md = s => { const d = new Date(s + 'T00:00:00'); return isNaN(d) ? s : `${d.getMonth() + 1}월 ${d.getDate()}일(${DAY[d.getDay()]})`; };
   function tiles() {
-    const s = staffData, unplaced = camList().filter(c => !camPlaced(c)).length;
-    return [
-      { f: 'reminders', i: 'remindersNav', t: '기한 알림', d: '마감을 정하고 받을 선생님을 고르면 다가올 때 알려 줍니다.', go: () => el('remindersNav')?.click() },
+    const s = staffData;
+    const all = [
       ...(window.CampusTrayInfo?.available && window.CampusTrayInfo.windowsPc ? [{ f: 'reminders', i: 'remindersNav', t: '알림 프로그램 받기', d: '내려받기부터 PC 연결까지 한 창에서 끝냅니다.', go: () => window.CampusTrayInfo.open() }] : []),
       { f: 'staff', i: 'staffNav', t: '학교 생활 안내', d: s ? `교직원 ${s.staff.filter(x => x.active !== false).length}명 · 업무 가이드 ${s.guides.length}개 · 첫 주 체크리스트` : '교직원 연락처·업무분장·업무 가이드', go: () => el('staffNav')?.click() },
       { f: 'timetable', i: 'timetableNav', t: '시간표', d: window.CampusSwaps?.count?.() ? `답하거나 승인할 교체 요청 ${window.CampusSwaps.count()}건이 있습니다.` : window.CampusAlerts?.count?.() ? `확인할 학사일정 알림 ${window.CampusAlerts.count()}건이 있습니다.` : '내 시간표와 학급·교사·교실 시간표, 날짜별 교체를 봅니다.',
@@ -224,10 +230,10 @@
       { f: null, i: 'sceneNav', t: '학교 지도', d: '건물·층별 공간과 기기 위치를 봅니다.', go: () => el('sceneNav').click() },
       { f: 'seats', i: 'sceneNav', t: '선생님 자리 찾기', d: '이름으로 자리를 찾아 지도에 표시합니다.', go: () => { show('map'); later(() => el('seatSearch')?.focus()); } },
       { f: 'printers', i: 'printerNav', t: '프린터', d: printers.length ? `${printers.length}대 등록 · 위치와 드라이버 확인` : '프린터 위치와 드라이버를 모읍니다.', go: () => el('printerNav')?.click() },
-      { f: 'assets', i: 'assetNav', t: '정보화기기·보관', d: assets.length ? `${assets.length}대 등록` : '노트북·태블릿 등 기기를 관리합니다.', go: () => el('assetNav')?.click() },
-      { f: 'cctv', i: 'cameraNav', t: 'CCTV 설치 목록', d: `${camList().length}대${unplaced ? ` · 위치 미지정 ${unplaced}대` : ''}`, go: () => el('cameraNav').click() },
-      { f: null, i: 'planNav', t: '원본 학교 구조도', d: '학교 도면 원본을 봅니다.', go: () => el('planNav').click() },
     ].filter(x => (!x.f || on(x.f)) && !(adminOnly() && x.i === 'remindersNav'));
+    // 왼쪽 메뉴를 그대로 되풀이하지 않도록 네 개만 둡니다. 답할 교체 요청이 있으면 시간표가 맨 앞에 옵니다.
+    const wanted = [...(window.CampusSwaps?.count?.() ? ['시간표'] : []), '알림 프로그램 받기', '선생님 자리 찾기', '프린터', '학교 생활 안내', '학교 지도', '시간표'];
+    return [...new Set(wanted)].map(t => all.find(x => x.t === t)).filter(Boolean).slice(0, 4);
   }
   function renderHome() {
     el('hmSchool').textContent = (el('sceneSchoolName')?.textContent || '학교').trim() + ' 현황판';
@@ -291,8 +297,8 @@
     if (on('cctv')) camList().forEach(c => out.push({ k: 'CCTV', t: `${c.number ?? ''}번 ${c.name || ''}`, d: [c.monitor, c.status].filter(Boolean).join(' · '), q: [c.number, c.name, c.monitor, c.note].join(' '), go: () => findCamera(c) }));
     if (on('timetable')) (window.CampusTimetable?.searchItems?.() || []).forEach(x => out.push(x));
     [['기한 알림', 'remindersNav', 'reminders'], ['연수 이수증', 'trainingNav'], ['학교 지도', 'sceneNav'], ['학교 생활 안내', 'staffNav', 'staff'], ['시간표', 'timetableNav', 'timetable'], ['시수 점검', 'hoursNav', 'timetable'], ['프린터', 'printerNav', 'printers'], ['정보화기기·보관', 'assetNav', 'assets'],
-      ['CCTV 설치 목록', 'cameraNav', 'cctv'], ['원본 학교 구조도', 'planNav'], ['자료 기준 및 확인사항', 'sourceNav']]
-      .filter(([, id, f]) => el(id) && (!f || on(f)) && !(adminOnly() && id === 'remindersNav')).forEach(([t, id]) => out.push({ k: '메뉴', t, d: '', q: t, go: () => el(id).click() }));
+      ['CCTV 목록', 'cameraNav', 'cctv'], ['학교 도면 원본', 'planNav'], ['자료 기준 및 확인사항', 'sourceNav']]
+      .filter(([, id, f]) => el(id) && (!f || on(f)) && getComputedStyle(el(id)).display !== 'none' && !(adminOnly() && id === 'remindersNav')).forEach(([t, id]) => out.push({ k: '메뉴', t, d: '', q: t, go: () => el(id).click() }));
     if (isAdmin()) [['학교 설정', () => openSettings()], ['관리 화면', () => show('admin')]].forEach(([t, go]) => out.push({ k: '메뉴', t, d: '', q: t + ' 설정 관리', go }));
     return out;
   }
@@ -358,6 +364,7 @@
       if (bad) out.push({ t: `작동하지 않는 CCTV ${bad}대`, d: '작동 상태가 「미작동」입니다.', go: () => cameraFilter('statusFilter', '미작동') });
     }
     if (on('assets')) {
+      if (pcWaiting) out.push({ t: `확인할 PC 등록 ${pcWaiting}대`, d: '선생님이 등록한 PC 가운데 관리대장과 바로 맞지 않은 것입니다.', go: () => el('assetNav')?.click() });
       const nowhere = assets.filter(a => !placed(a)).length;
       if (nowhere) out.push({ t: `위치가 없는 정보화기기 ${nowhere}대`, d: '보관 장소나 지도 위치를 정해 주세요.', go: () => el('assetNav')?.click() });
       const broken = assets.filter(a => a.status === '점검 필요' || a.status === '고장').length;
@@ -489,6 +496,11 @@
       : !newest ? '아직 백업이 없습니다.'
       : `마지막 백업 ${when(newest.at)} · 보관 중 ${b.count}개${last.pdfs ? ` · 이수증 PDF ${last.pdfs}개` : ''}${last.missingCount ? ` · 저장 폴더에서 찾지 못한 이수증 ${last.missingCount}개(${last.missing.slice(0, 3).join(', ')}${last.missingCount > 3 ? ' 등' : ''})` : ''}`;
   }
+  async function loadPcs() {          // 관리 화면을 열 때마다: 선생님이 등록했지만 확인이 필요한 PC(pcs.py)
+    if (!isAdmin() || features.assets === 'off') return;
+    try { pcWaiting = (await window.CampusAPI.request('/api/devices/pcs')).waiting.length; } catch { return; }
+    if (view === 'admin') renderAdmin();
+  }
   async function loadBackup() {
     if (!isAdmin()) return;
     try { backupInfo = await window.CampusAPI.request('/api/server-backup'); paintBackup(); } catch (e) { el('bkLast').textContent = e.message; }
@@ -569,7 +581,8 @@
     const now = isAdmin(); if (now === wasAdmin) return; wasAdmin = now;
     if (!now) { setEdit(false); if (el('settingsDialog').open) el('settingsDialog').close(); }
     if (view === 'admin' && !now) window.history.replaceState(null, '', '#home');
-    applyFeatures(); if (view === 'admin' && !now) view = 'home'; refreshView(); if (today) paintToday();
+    applyFeatures(); if (view === 'admin' && !now) view = 'home';
+    refreshView(); if (today) paintToday();
   }).observe(body, { attributes: true, attributeFilter: ['class'] });
   setInterval(() => { if (view !== 'map' && !document.hidden && !window.CampusUI.current()) { if (view === 'home') renderHome(); else renderAdmin(); } }, 5000);
 
