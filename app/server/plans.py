@@ -89,7 +89,7 @@ def convert(raw, current, validate):
         first,last=b.get('firstFloor'),b.get('lastFloor')
         if type(first) is not int or type(last) is not int or not 1<=first<=last<=limits.MAX_FLOOR:
             raise ValueError(f'초안은 현재 지상 1~{limits.MAX_FLOOR}층만 지원합니다.')
-        bid='custom-ai-'+secrets.token_hex(6)
+        bid='custom-ai-'+secrets.token_hex(4)   # 기기 자료의 건물 칸이 20자까지라 그보다 짧게
         new={'id':bid,'name':b.get('name'),'fs':list(range(first,last+1)),**{k:b.get(k) for k in ('x','y','w','d')}}
         structure['buildings'].append(new)
         rooms=b.get('rooms')

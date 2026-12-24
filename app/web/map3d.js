@@ -165,7 +165,37 @@ window.Map3D = (() => {
   // 전체·옥상·실외는 외관, 한 층(지상·지하)을 고르면 단면. 고른 층이 바뀔 때만 바꾸므로 직접 누른 체크는 그대로 남습니다.
   function followFloor(v) { if (v !== cutFloor) { cutFloor = v; view.cut = limitOf(v) !== 99; } return view.cut; }
 
+  // 배치도가 없는 실의 기본 가구는 종류와 이름으로 고릅니다. 'empty'는 가구를 짐작하지 않는 실입니다.
+  const KIND = [['empty', /주차|기계실|전기실|보일러|발전기|창고|문서고|로비|무대|탈의|준비실|기구|조리실$|확인 필요/], ['office', /교무|행정|교장|교감|사무|연구실/], ['server', /서버|통신실/], ['science', /과학|실험|생물|화학|물리/], ['computer', /컴퓨터|정보|전산|코딩|방송/], ['music', /음악|합주|밴드/], ['art', /미술|가사|기술|목공|메이커|공작|조리/],
+    ['library', /도서|독서|열람/], ['health', /보건/], ['lounge', /상담|위클래스|휴게/], ['meeting', /회의|협의|세미나/], ['meal', /급식|식당/], ['gym', /체육관|강당|무용|체력/]];
+  const roomKind = r => !['classroom', 'office', 'other'].includes(r.type) ? 'empty' : (KIND.find(([, re]) => re.test(r.name || '')) || [r.type === 'other' ? 'empty' : r.type])[0];
+  const FACING = ['classroom', 'science', 'computer', 'music', 'art', 'library'];   // 북쪽 벽에 칠판이나 책장을 둔 실
+  function furnishKind(g, kind, x0, z0, w, d, y) {
+    const cx = x0 + w / 2, cz = z0 + d / 2, put = (k, x, z, a, b, deg = 0) => g.put(furnitureGeo(k, a, b), x, y, z, deg), dark = rgb('#2f3541'), wood = rgb(WOOD), white = rgb(WHITE);
+    // 앞뒤·양옆 여백을 뺀 자리에 물건을 고르게 놓습니다. sx·sz는 물건 사이 최소 간격(m)입니다.
+    const grid = (sx, sz, mx, mz, top, bot, fn) => { const D = d - top - bot, nx = Math.max(1, Math.min(mx, Math.floor((w - .6) / sx))), nz = Math.max(1, Math.min(mz, Math.floor(D / sz))); for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) fn(x0 + .3 + (w - .6) * (i + .5) / nx, z0 + top + D * (j + .5) / nz, i, j); };
+    const board = () => g.box(cx, y + 1, z0 + .1, Math.min(w * .6, 4.5), 1.2, .06, C.board, { s: LAYER.blackboard_math }), row = (n, fn) => { for (let i = 0; i < n; i++) fn(i); };
+    const table = (x, z, a, b, c, h = .72) => { g.box(x, y + h, z, a, .06, b, c); for (const i of [-1, 1]) for (const j of [-1, 1]) g.box(x + i * (a / 2 - .08), y, z + j * (b / 2 - .08), .06, h, .06, C.metal); };
+    const stool = (x, z, c = MINT) => g.cyl(x, y, z, .17, .17, .45, rgb(c));
+    if (kind === 'science') { board(); grid(2.9, 2.1, 4, 4, 1.8, .3, (x, z) => { g.box(x, y, z, 1.9, .82, .8, white); g.box(x, y + .82, z, 2, .06, .9, dark); g.box(x + .6, y + .88, z, .4, .02, .4, C.metal); g.cyl(x - .5, y + .88, z - .1, .07, .07, .22, C.glass); g.cyl(x - .25, y + .88, z + .1, .05, .05, .16, rgb('#5fc7a8')); for (const i of [-.55, .55]) stool(x + i, z + .72); }); }
+    else if (kind === 'computer') { board(); grid(1.6, 1.7, 7, 5, 1.7, .2, (x, z) => { put('desk_pc', x, z - .1, 1.3, .8); put('chair_office', x, z + .55, .8, .8, 180); }); }
+    else if (kind === 'music') { board(); g.box(x0 + 1.3, y, z0 + 1.3, 1.5, 1.15, .55, dark); g.box(x0 + 1.3, y + .62, z0 + 1.68, 1.4, .08, .24, white); stool(x0 + 1.3, z0 + 2.15, '#445276'); if (w > 6) { g.cyl(x0 + w - 1.6, y, z0 + 1.5, .42, .42, .55, rgb('#c8574e')); g.cyl(x0 + w - 1, y + .3, z0 + 1.8, .24, .24, .3, rgb('#e2b04a')); g.cyl(x0 + w - 2.2, y + .3, z0 + 1.8, .24, .24, .3, rgb('#e2b04a')); } grid(1, 1.1, 8, 4, 2.8, .3, (x, z) => put('chair_student', x, z, .85, .85, 180)); }
+    else if (kind === 'art') { board(); grid(2.8, 2.3, 4, 3, 1.6, .2, (x, z, i, j) => { table(x, z, 1.7, 1, wood); g.box(x - .35, y + .78, z, .5, .02, .36, white); g.box(x + .4, y + .78, z + .1, .24, .1, .16, rgb(['#e2b04a', '#6fa8c9', '#c8574e'][(i + j) % 3])); for (const k of [-.45, .45]) { stool(x + k, z + .78); stool(x + k, z - .78); } }); }
+    else if (kind === 'library') { const n = Math.max(1, Math.floor((w - .4) / 1.7)); row(n, i => put('bookshelf', x0 + w * (i + .5) / n, z0 + .3, Math.min(1.9, w / n), 1)); if (d > 6) { const m = Math.max(1, Math.floor(w / 3.4)); row(m, i => put('bookshelf', x0 + w * (i + .5) / m, z0 + 2.3, 1.9, 1)); } grid(2.6, 2.3, 6, 3, d > 6 ? 3 : 1.2, .2, (x, z) => put('table_round', x, z, 2, 2)); }
+    else if (kind === 'health') { grid(2.1, 9, 4, 1, .1, Math.max(0, d - 2.6), (x, z) => put('bed_clinic', x, z, 2, 2.2)); table(x0 + w * .3, z0 + d - 1.5, 1.4, .7, wood); put('chair_office', x0 + w * .3, z0 + d - .8, .8, .8, 180); put('cabinet', x0 + w - .7, z0 + d - 1, 1.4, .9); put('plant', x0 + .5, z0 + d - .6, .9, .9); }
+    else if (kind === 'lounge') { put('sofa', cx, z0 + .7, Math.min(2.4, w * .7), 1.2); grid(2.8, 2.6, 3, 2, 1.5, .2, (x, z) => put('table_round', x, z, 1.9, 1.9)); put('plant', x0 + .5, z0 + .5, .9, .9); }
+    else if (kind === 'meeting') { const a = Math.max(1.6, Math.min(w - 2, 7)), n = Math.max(2, Math.floor(a / .85)); table(cx, cz, a, 1.3, wood); row(n, i => { const x = cx + a * ((i + .5) / n - .5); put('chair_office', x, cz + 1.05, .8, .8, 180); put('chair_office', x, cz - 1.05, .8, .8); }); g.box(cx, y + 1, z0 + .08, Math.min(3, w * .5), 1.3, .05, white); }
+    else if (kind === 'meal') grid(3, 2.1, 7, 6, .4, .4, (x, z) => { table(x, z, 2.4, .8, white); for (const j of [-.72, .72]) { g.box(x, y + .4, z + j, 2.3, .05, .3, rgb(MINT)); g.box(x, y, z + j, 1.8, .4, .06, C.metal); } });
+    else if (kind === 'server') { const n = Math.max(1, Math.min(8, Math.floor(w / 1.3))); row(n, i => put('server_rack', x0 + w * (i + .5) / n, z0 + .8, 1.5, 1.2)); if (d > 4) put('desk_pc', cx, z0 + d - 1.2, 1.4, .9); }
+    else if (kind === 'gym') {
+      const a = w * .86, b = d * .8, line = rgb('#ffffff'), L = (x, z, p, q) => g.box(x, y + .012, z, p, .01, q, line), side = d > w; g.box(cx, y, cz, a, .012, b, rgb('#dca066'));
+      L(cx, cz - b / 2, a, .08); L(cx, cz + b / 2, a, .08); L(cx - a / 2, cz, .08, b); L(cx + a / 2, cz, .08, b); side ? L(cx, cz, a, .08) : L(cx, cz, .08, b);
+      const R = Math.min(a, b) * .15; for (let i = 0; i < 24; i++) { const t = i / 24 * 6.2832; L(cx + Math.cos(t) * R, cz + Math.sin(t) * R, R * .2, R * .2 * .5); }
+      if (Math.max(a, b) > 9) for (const s of [-1, 1]) { const x = side ? cx : cx + s * (a / 2 - .1), z = side ? cz + s * (b / 2 - .1) : cz; g.box(x, y, z, .14, 2.3, .14, C.metal); side ? g.box(x, y + 1.7, z - s * .3, 1.5, .9, .06, white) : g.box(x - s * .3, y + 1.7, z, .06, .9, 1.5, white); const ox = side ? x : x - s * .6, oz = side ? z - s * .6 : z; g.cyl(ox, y + 1.85, oz, .24, .24, .04, rgb('#e07a3f')); }
+    }
+  }
   function furnish(g, type, x0, z0, w, d, y, tall) {
+    if (type !== 'classroom' && type !== 'office') { if (type !== 'empty' && w > 2.6 && d > 2.6) furnishKind(g, type, x0, z0, w, d, y + .05); return; }
     const desk = (x, z) => { g.box(x, y + .62, z, .9, .07, .6, C.desk); g.box(x - .38, y, z, .06, .62, .5, C.metal); g.box(x + .38, y, z, .06, .62, .5, C.metal); g.box(x, y + .38, z + .55, .42, .05, .4, C.chair); g.box(x, y + .43, z + .73, .42, .4, .05, C.chair); g.box(x, y, z + .55, .3, .38, .28, C.metal); };
     const cx = x0 + w / 2, cz = z0 + d / 2;
     if (type === 'classroom' && w > 4 && d > 4) {
@@ -271,7 +301,7 @@ window.Map3D = (() => {
       const placedFurniture = furnitureIn(b, f, r);
       if (placedFurniture.length) { for (const it of placedFurniture) putFurniture(base, it, q, y + .05); }
       else if (r.type === 'stairs') { if (m.w <= .01 || m.d <= .01) continue; const g = roof ? low : base, along = m.w >= m.d, n = 8; for (let i = 0; i < n; i++) { const h = .38 * (i + 1); along ? g.box(m.x + m.w * (i + .5) / n, y, m.z + m.d / 2, m.w / n, h, m.d * .8, C.slab) : g.box(m.x + m.w / 2, y, m.z + m.d * (i + .5) / n, m.w * .8, h, m.d / n, C.slab); } }
-      else furnish(base, r.type, q.x + .2, q.z + .2, q.w - .4, q.d - .4, y, full);
+      else furnish(base, roomKind(r), q.x + .2, q.z + .2, q.w - .4, q.d - .4, y, full);
     }
     return { base, full, low };
   }
@@ -354,7 +384,7 @@ window.Map3D = (() => {
     const turn = y => Math.abs(Math.atan2(Math.sin(y - from), Math.cos(y - from))), board = furnitureIn(b, f, r).find(it => it.kind === 'blackboard');
     const sides = [[0, q.z - b.y, q.w, it => it.y + it.d / 2], [Math.PI, b.y + b.d - q.z - q.d, q.w, it => 100 - it.y - it.d / 2], [Math.PI / 2, q.x - b.x, q.d, it => it.x + it.w / 2], [-Math.PI / 2, b.x + b.w - q.x - q.w, q.d, it => 100 - it.x - it.w / 2]];
     if (board) return sides.reduce((a, s) => s[3](board) < a[3](board) ? s : a)[0];
-    if (r.type === 'classroom' && !furnitureIn(b, f, r).length) return 0;   // 기본 교실은 북쪽 벽에 칠판을 그립니다
+    if (FACING.includes(roomKind(r)) && !furnitureIn(b, f, r).length) return 0;
     const score = ([y, gap, len]) => (len >= Math.max(q.w, q.d) - .5 ? 3 : 0) + (gap < .3 ? 2 : 0) - turn(y) / 10;
     return sides.reduce((a, s) => score(s) > score(a) ? s : a)[0];
   }
@@ -390,7 +420,7 @@ window.Map3D = (() => {
   function drawCard() {
     const card = document.getElementById('room3d'); if (!card) return; card.hidden = !room; if (!room) return;
     const { b, f, r } = room, n = (window.CampusDeviceMap?.badgeGroups?.() || []).filter(g => inRoom(g.x, g.y, g.f)).reduce((s, g) => s + g.parts.reduce((t, it) => t + it.n, 0), 0);
-    const own = furnitureIn(b, f, r).length, demo = r.type === 'classroom' || r.type === 'office', plain = r.type === 'stairs' || r.type === 'corridor';
+    const own = furnitureIn(b, f, r).length, demo = roomKind(r) !== 'empty', plain = r.type === 'stairs' || r.type === 'corridor';
     document.getElementById('room3dName').textContent = r.name;
     document.getElementById('room3dInfo').textContent = [`${NAMES[b.id] || b.id} ${f < 0 ? `지하 ${-f}` : f}층`, n ? `기기 ${n}대` : '', own ? '가구: 실 배치도' : plain ? '' : demo ? '가구: 기본 모습(예시)' : '가구 자료 없음'].filter(Boolean).join(' · ');
     document.getElementById('room3dPlan').hidden = !window.CampusDeviceMap?.openRoom || !document.getElementById('seatLayerToggle')?.checked;
@@ -923,7 +953,7 @@ precision highp float;in vec3 P;${CUT}void main(){if(gone(P))discard;}`;
     if (!same) dirty = true;
   }
   // furnitureGeo·textureLayers는 자동 시험(tests/test_map3d.py)이 가구 모양을 확인할 때 씁니다.
-  return { open, close, sync, start, supported, picked: () => { auto = false; }, refit: () => { needFit = 'home'; dirty = true; }, setEditing, focusPoints, frameView, hitPart, placeLabels, get active() { return active; }, furnitureGeo: (kind, w, d) => furnitureGeo(kind, w, d).a, placeFurniture: (it, q) => { const g = new Geo(); putFurniture(g, it, q, 0); return g.a; }, textureLayers: LAYERS, stride: STRIDE, heightOf, shadowFor, viewFor, clipFor, maxDist, floorY, floorGeo: (b, f, c) => { const g = floorGeo(b, f, c); return g.base.a.concat(g.full.a, g.low.a); }, wallGeo: (b, f, side, c) => wallGeo(b, f, typeof side === 'string' ? outline(b).find(s => s.side === side) : side, c).a,
+  return { open, close, sync, start, supported, picked: () => { auto = false; }, refit: () => { needFit = 'home'; dirty = true; }, setEditing, focusPoints, frameView, hitPart, placeLabels, get active() { return active; }, furnitureGeo: (kind, w, d) => furnitureGeo(kind, w, d).a, placeFurniture: (it, q) => { const g = new Geo(); putFurniture(g, it, q, 0); return g.a; }, textureLayers: LAYERS, stride: STRIDE, roomKind, kindGeo: (kind, w, d) => { const g = new Geo(); furnishKind(g, kind, 0, 0, w, d, 0); return g.a; }, heightOf, shadowFor, viewFor, clipFor, maxDist, floorY, floorGeo: (b, f, c) => { const g = floorGeo(b, f, c); return g.base.a.concat(g.full.a, g.low.a); }, wallGeo: (b, f, side, c) => wallGeo(b, f, typeof side === 'string' ? outline(b).find(s => s.side === side) : side, c).a,
     outline, openings, wallHidden, roofShown, followFloor, setCut: v => { view.cut = v; }, setQuality, getQuality: () => quality, setExplode, getExplode: () => view.explode, explodeGap, floorTag, floorLabels, roomLabels, camPoint, visibleCameras, partGeo, deviceGroups, getView: () => ({ ...view }), enterRoom, leaveRoom, stepRoom, roomAt, roomYaw, roomView, roomCut, getRoom: () => room && room.key };
 })();
 window.Map3D.start();

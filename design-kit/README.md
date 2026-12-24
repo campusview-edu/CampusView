@@ -39,3 +39,6 @@ CampusView를 쓰는 학교는 관리자 화면에서 받은 **서버 백업 JSO
 
 ## 하지 않는 것
 곡선 건물, 옥상 실, 연결통로 안의 실, 평면도 이미지 자동 분석은 지원하지 않습니다. 옥상·통로 실이 있으면 몇 개가 빠졌는지 화면에 알립니다.
+
+## 본체와의 관계
+본체의 「제미나이·GPT 답변으로 구조도 만들기」는 이 키트의 `engine/spec.js`, `engine/layout.js`, `engine/campus.js`와 `PROMPT.md`를 묶은 `app/web/ai-school.js`를 씁니다. 이 파일들을 고치면 `node design-kit/tools/sync-app.mjs`를 실행하세요. 시험이 두 쪽이 같은지 확인합니다.

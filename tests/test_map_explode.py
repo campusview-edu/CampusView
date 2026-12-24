@@ -229,6 +229,8 @@ M.enterRoom('main|2|r3'); ROOMS['main:2'] = []; M.sync(); out.deleted = M.getRoo
 const o = { b: B1, f: 1, r: ROOMS['main:1'][1], q }; out.cut = [0, Math.PI / 2, Math.PI, -Math.PI / 2].map(y => { const { Q } = M.roomCut(o, y, 1), gone = (x, z) => Q[0] * x > Q[1] || Q[2] * z > Q[3]; return [gone(32.5, 26), gone(32.5 + 9 * Math.sin(y), 26 + 9 * Math.cos(y)), gone(32.5 - 9 * Math.sin(y), 26 - 9 * Math.cos(y))]; });
 const board = (x, y) => { window.CampusFurniture = { rooms: { 'main|1|r2': [{ kind: 'blackboard', x, y, w: 10, d: 10 }] } }; return Math.round(M.roomYaw(o, 0) * 100) / 100; };
 out.board = [board(45, 0), board(45, 90), board(0, 45), board(90, 45)];
+out.kinds = [['classroom', '1학년 1반'], ['classroom', '과학실'], ['office', '과학 교무실'], ['classroom', '음악실'], ['other', '체육관'], ['classroom', '기계실'], ['other', '보건실'], ['other', '가온방'], ['stairs', '도서관 계단'], ['classroom', '과학준비실']].map(([type, name]) => M.roomKind({ type, name }));
+out.fits = ['science', 'computer', 'music', 'art', 'library', 'health', 'lounge', 'meeting', 'meal', 'server', 'gym'].map(k => [[4, 4], [9, 8], [30, 20]].every(([w, d]) => { const a = M.kindGeo(k, w, d); if (!a.length || a.some(v => !Number.isFinite(v))) return false; for (let i = 0; i < a.length; i += M.stride) if (a[i] < -.2 || a[i] > w + .2 || a[i + 2] < -.2 || a[i + 2] > d + .2 || a[i + 1] > 2.9) return false; return true; }) || k);
 console.log(JSON.stringify(out)); process.exit(0);
 """
 
@@ -266,6 +268,10 @@ class RoomFrontView(unittest.TestCase):
 
     def test_only_the_near_side_is_removed(self):
         self.assertEqual(self.out['cut'], [[False, True, False]] * 4)
+
+    def test_default_furniture_follows_the_room_name(self):
+        self.assertEqual(self.out['kinds'], ['classroom', 'science', 'office', 'music', 'gym', 'empty', 'health', 'empty', 'empty', 'empty'])
+        self.assertEqual(self.out['fits'], [True] * 11)
 
     def test_front_faces_the_blackboard(self):
         self.assertEqual(self.out['board'], [0, 3.14, 1.57, -1.57])
