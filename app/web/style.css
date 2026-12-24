@@ -61,3 +61,23 @@ body #labels3d .g3d-cam{height:24px;min-height:0;min-width:24px;margin:0;padding
 .solid-step{display:inline-flex;align-items:center;gap:6px}.solid-step button{min-width:36px;min-height:36px;font-size:18px;line-height:1}.solid-step output{min-width:40px;text-align:center;font-size:16px;font-weight:650}
 .solid-warn,#solidLinks em{color:#b45309;font-style:normal}
 #solidLinks{list-style:none;margin:8px 0 0;padding:0;max-height:140px;overflow:auto;font-size:13px}#solidLinks li{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:4px 0;border-top:1px solid #d5e3f5}
+/* 끌어서 배치(place.js) */
+#pins3d{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+body #pins3d button{position:absolute;transform:translate(-50%,-50%);display:grid;place-items:center;min-width:28px;height:28px;min-height:0;margin:0;padding:0 5px;border:2px solid #fff;border-radius:14px;color:#fff;font-size:13px;font-weight:700;line-height:1;pointer-events:auto;cursor:grab;touch-action:none;box-shadow:0 1px 5px rgba(15,23,42,.45)}
+body #pins3d .pl-pin.sel{outline:3px solid #2563eb;outline-offset:1px;z-index:2}
+body #pins3d .pl-aim{background:#fff;color:#1d4ed8;border-color:#2563eb;z-index:3}
+#placePanel{position:absolute;left:12px;top:12px;bottom:12px;width:280px;max-width:calc(100% - 24px);display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line);border-radius:10px;background:#fff;box-shadow:0 6px 20px rgba(15,23,42,.18);font-size:13px;box-sizing:border-box;overflow-y:auto}
+#placePanel>*{flex-shrink:0}#placePanel>#plList{flex:1 0 90px}#placePanel[hidden],#plDetail[hidden]{display:none}#placePanel p{margin:0;font-size:12px;line-height:1.5;color:#475569}#placePanel button{min-height:34px;margin:0}
+.pl-head{display:grid;gap:8px;font-size:15px}.pl-tabs,.pl-how{display:flex;gap:4px}.pl-tabs button,.pl-how button{flex:1;padding:4px 6px;font-size:12px;white-space:nowrap}
+#placePanel button[aria-pressed=true]{background:#2563eb;border-color:#2563eb;color:#fff}
+.pl-find{display:flex;gap:8px;align-items:center}.pl-find input[type=search]{flex:1;min-width:0;margin:0;padding:6px 8px}.pl-find label{display:flex;gap:4px;align-items:center;margin:0;font-size:12px;white-space:nowrap}.pl-find input[type=checkbox]{width:auto;margin:0}
+#plList{flex:1;min-height:90px;overflow:auto;margin:0;padding:0;list-style:none;border:1px solid var(--line);border-radius:8px}
+#plList button{display:flex;gap:8px;align-items:center;width:100%;height:auto;padding:6px 4px 6px 8px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:#fff;text-align:left;cursor:grab;user-select:none}
+#plList i{flex:none;min-width:24px;font-style:normal;font-weight:700;text-align:center}#plList span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#plList small{display:block;overflow:hidden;text-overflow:ellipsis;color:#64748b}#plList button[aria-pressed=true] small{color:#dbeafe}
+#plList b{flex:none;width:32px;text-align:center;font-size:18px;color:#94a3b8;touch-action:none}.pl-none{padding:12px;color:#64748b;line-height:1.5}
+#plDetail{display:grid;gap:6px;padding:8px;border-radius:8px;background:#f1f5f9}#plDetail>small{color:#475569}#plDetail label{display:grid;grid-template-columns:52px 1fr 40px;gap:6px;align-items:center;margin:0;font-size:12px}#plDetail input{width:100%;margin:0;padding:0}#plDetail output{text-align:right;font-variant-numeric:tabular-nums}
+#plStatus{min-height:18px}#placePanel #plStatus.bad{color:#b91c1c;font-weight:600}.pl-foot{display:flex;gap:6px;position:sticky;bottom:-12px;margin-bottom:-12px;padding-bottom:12px;background:#fff}.pl-foot button{flex:1;padding:4px 6px}
+.pl-ghost{position:fixed;left:0;top:0;z-index:9999;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 10px;border-radius:8px;background:#1e293b;color:#fff;font-size:13px;pointer-events:none}.pl-ghost[hidden]{display:none}.pl-ghost.no{background:#b91c1c}
+.viewer.placing-on .canvas-wrap{height:clamp(520px,72vh,820px)}.viewer.placing-on #room3d{left:calc(50% + 146px);max-width:calc(100% - 330px)}
+.viewer.placing-on #gl3d{width:calc(100% - 304px);margin-left:304px}.viewer.placing-on :is(#labels3d,#pins3d){left:304px}.viewer.placing-on #room3dPlan{display:none}
+@media(max-width:700px){#placePanel{top:auto;left:8px;right:8px;bottom:8px;width:auto;max-width:none;height:52%}#plTip{display:none}.viewer.placing-on .canvas-wrap{height:88vh}.viewer.placing-on #gl3d{width:100%;height:46%;margin-left:0}.viewer.placing-on :is(#labels3d,#pins3d){left:0;bottom:54%}.viewer.placing-on #room3d{left:50%;top:8px;bottom:auto;max-width:calc(100% - 16px)}}

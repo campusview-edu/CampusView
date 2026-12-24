@@ -33,7 +33,7 @@ CampusView를 쓰는 학교는 관리자 화면에서 받은 **서버 백업 JSO
 「층 벌리기」를 올리면 주변이 어두워지고 층별 실과 이름이 보입니다. 이름표가 겹치면 가까운 것만 보이니 다가가면 됩니다.
 
 ## 파일
-- `engine/spec.js` 읽기·보정, `layout.js` 실 배치(2D·3D 공통), `building.js` `site.js` `furniture.js` 모양, `shaders.js` `pipeline.js` `light.js` 빛, `labels.js` 실 이름표
+- `engine/spec.js` 읽기·보정, `route.js` 꺾인 연결통로 길 찾기, `layout.js` 실 배치(2D·3D 공통), `building.js` `site.js` `furniture.js` 모양, `shaders.js` `pipeline.js` `light.js` 빛, `labels.js` 실 이름표
 - `schools/` 가상 학교, `schema/` JSON 규격, `vendor/` three.js 0.180(MIT)·고운바탕(OFL)
 - 샘플 A·B·C의 원본은 `schools/sample/presets`입니다. 바뀌면 `node tools/sync-presets.mjs`
 
@@ -41,4 +41,4 @@ CampusView를 쓰는 학교는 관리자 화면에서 받은 **서버 백업 JSO
 곡선 건물, 옥상 실, 연결통로 안의 실, 평면도 이미지 자동 분석은 지원하지 않습니다. 옥상·통로 실이 있으면 몇 개가 빠졌는지 화면에 알립니다.
 
 ## 본체와의 관계
-본체의 「제미나이·GPT 답변으로 구조도 만들기」는 이 키트의 `engine/spec.js`, `engine/layout.js`, `engine/campus.js`와 `PROMPT.md`를 묶은 `app/web/ai-school.js`를 씁니다. 이 파일들을 고치면 `node design-kit/tools/sync-app.mjs`를 실행하세요. 시험이 두 쪽이 같은지 확인합니다.
+본체의 「제미나이·GPT 답변으로 구조도 만들기」는 이 키트의 `engine/route.js`, `engine/spec.js`, `engine/layout.js`, `engine/campus.js`와 `PROMPT.md`를 묶은 `app/web/ai-school.js`를 씁니다. 이 파일들을 고치면 `node design-kit/tools/sync-app.mjs`를 실행하세요. 시험이 두 쪽이 같은지 확인합니다.

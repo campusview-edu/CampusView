@@ -11,7 +11,7 @@ window.Map3D = (() => {
     metal: '#8b98a8', dark: '#27313f', white: '#f7f8fa', board: '#3f6b57', grass: '#a3c285', soil: '#a58a6c', trunk: '#8a6a4b', leaf: '#6f9e5a', leaf2: '#88b36d', stand: '#cbd3dd',
     base: '#cfc8bb', conn: '#a9cbe8', pole: '#e5e9ef' }).map(([k, v]) => [k, rgb(v)]));
   const ROOT = () => document.getElementById('stage3d');
-  let picker = null, marks = null, needFit = false, auto = false, focus = null, seen = '', watcher = null;
+  let picker = null, placing = null, marks = null, needFit = false, auto = false, focus = null, seen = '', watcher = null;
   let gl, cv, labels, main, depth, shadowTex, shadowFb, texArr, fine = null, depthCut = null, shadowSeen = null, ok = null, active = false, dirty = true, raf = 0, sig = '', parts = [], ground = null, VP = null, cones = null, markers = [], cutFloor = null;
   const view = { cut: false, explode: 0, yaw: -0.5, pitch: 0.55, dist: 150, tx: 50, ty: 0, tz: 50 };
   const EXPLODE_MAX = 3, EXPLODE_STEP = 4;
@@ -230,6 +230,18 @@ window.Map3D = (() => {
     const l = b.x, r = b.x + b.w, n = b.y, s = b.y + b.d;
     return [{ side: 's', a: [l, s], b: [r, s], n: [0, 1] }, { side: 'e', a: [r, s], b: [r, n], n: [1, 0] }, { side: 'n', a: [r, n], b: [l, n], n: [0, -1] }, { side: 'w', a: [l, n], b: [l, s], n: [-1, 0] }];
   }
+  // 꺾인 통로(같은 id의 여러 구간): 이어지는 구간과 맞닿은 부분은 벽·난간을 세우지 않습니다.
+  function linkWalls(b, f) {
+    const near = CONNS.filter(c => c !== b && c.id === b.id && !c.deleted && (f === undefined || c.fs.includes(f)));
+    return outline(b).flatMap(s => {
+      const i = s.side === 'n' || s.side === 's' ? 0 : 1, k = Math.sign(s.b[i] - s.a[i]), at = s.a[1 - i]; let left = [[Math.min(s.a[i], s.b[i]), Math.max(s.a[i], s.b[i])]];
+      for (const o of near) {
+        const face = { n: o.y + o.d, s: o.y, w: o.x + o.w, e: o.x }[s.side]; if (Math.abs(face - at) > .05) continue;
+        const lo = i ? o.y : o.x, hi = lo + (i ? o.d : o.w); left = left.flatMap(([p, q]) => [[p, Math.min(q, lo)], [Math.max(p, hi), q]]).filter(([p, q]) => q - p > .05);
+      }
+      return left.map(([p, q]) => { const at2 = v => i ? [at, v] : [v, at]; return { ...s, a: at2(k > 0 ? p : q), b: at2(k > 0 ? q : p) }; });
+    });
+  }
   const segLength = s => Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]);
   // 단면에서는 카메라 쪽을 향한 벽을 숨깁니다.
   const wallHidden = (n, yaw, cut) => cut && n[0] * Math.sin(yaw) + n[1] * Math.cos(yaw) > .12;
@@ -305,17 +317,21 @@ window.Map3D = (() => {
     }
     return { base, full, low };
   }
-  function roofGeo(b, top) {
+  function roofGeo(b, top, conn) {
     const g = new Geo(), y = floorY(top + 1) - .35, cx = b.x + b.w / 2, cz = b.y + b.d / 2;
     g.box(cx, y, cz, b.w + .6, .5, b.d + .6, C.wall); g.box(cx, y + .5, cz, b.w, .06, b.d, C.roof, ROOFING);
+    if (conn && CONNS.some(c => c !== b && c.id === b.id && !c.deleted)) {
+      for (const s of linkWalls(b, top)) { const L = segLength(s), x = (s.a[0] + s.b[0]) / 2 + s.n[0] * .25, z = (s.a[1] + s.b[1]) / 2 + s.n[1] * .25; g.box(x, y + .5, z, s.n[0] ? .3 : L, .8, s.n[0] ? L : .3, C.wall, PARAPET); }
+      return g;
+    }
     for (const [x, z, w, d] of [[cx, b.y - .25, b.w + .6, .3], [cx, b.y + b.d + .25, b.w + .6, .3], [b.x - .25, cz, .3, b.d + .6], [b.x + b.w + .25, cz, .3, b.d + .6]]) g.box(x, y + .5, z, w, .8, d, C.wall, PARAPET);
     return g;
   }
   // 건물·통로 하나의 모양 전부: 층마다 실과 벽 선분, 지붕과 그 위의 옥상 실.
   function partGeo(b, conn) {
     const fs = [...(conn ? [] : basementList(b)), ...[...b.fs].filter(f => f >= 1).sort((a, c) => a - c)], top = Math.max(...b.fs);
-    const floors = fs.map(f => ({ f, ...floorGeo(b, f, conn), walls: outline(b).map(s => ({ n: s.n, geo: wallGeo(b, f, s, conn) })) }));
-    return { top, floors, attic: floorGeo(b, ROOF, conn), roof: roofGeo(b, top) };
+    const floors = fs.map(f => ({ f, ...floorGeo(b, f, conn), walls: (conn ? linkWalls(b, f) : outline(b)).map(s => ({ n: s.n, geo: wallGeo(b, f, s, conn) })) }));
+    return { top, floors, attic: floorGeo(b, ROOF, conn), roof: roofGeo(b, top, conn) };
   }
   function groundGeo(fine = false) {
     const rnd = (i => () => (i = (i * 16807) % 2147483647) / 2147483647)(11);   // 다시 만들어도 나무는 같은 자리
@@ -404,7 +420,7 @@ window.Map3D = (() => {
   const NOCUT = { Q: [0, 1, 0, 1], B: [0, 0, 0, 0], W: [1e4, 0, 0, 0] };
   function setCutUniforms(u, c) { for (const k of ['Q', 'B', 'W']) if (u[k]) gl.uniform4fv(u[k], c[k]); }
   const inRoom = (x, z, f) => f === room.f && x > room.q.x - .3 && z > room.q.z - .3 && x < room.q.x + room.q.w + .3 && z < room.q.z + room.q.d + .3;
-  const roomBusy = () => !!picker || (typeof editBusy === 'function' && editBusy());
+  const roomBusy = () => !!picker || (!placing && typeof editBusy === 'function' && editBusy());
   function setRoom(o) { del(room?.mesh); room = o; if (o) o.mesh = mesh(floorGeo(o.b, o.f, o.conn, o.r.id).full); drawCard(); dirty = true; }
   function enterRoom(key) {
     const o = roomBusy() ? null : roomFind(key); if (!o) return false;
@@ -447,8 +463,14 @@ window.Map3D = (() => {
     if (room) room.p = Math.max(room.p || 0, s); dirty = true; if (p >= 1) fly = null;
   }
   const colorOf = c => { try { return cameraColor(c, false); } catch { return '#dc2626'; } };
+  // 붙인 곳에 따른 높이(그 층 바닥에서 m). 붙인 곳이 없는 예전 자료는 지금까지의 자리 그대로입니다.
+  const MOUNT_Y = { ceiling: 2.78, wall: 2.4, corner: 2.55, pole: 3.2 };
   function camPoint(c) {
     const b = BLDGS.find(b => b.id === c.b) || CONNS.find(b => b.id === c.b);
+    if (c.mount) {
+      const out = c.f === 0, roof = c.f === ROOF ? floorY((b ? Math.max(...b.fs) : 4) + 1) + .2 : 0, y0 = out ? 0 : roof || floorY(c.f);
+      return { x: c.x, y: y0 + (out ? 3.2 : MOUNT_Y[c.mount]), z: c.y, ground: y0 + (out ? .15 : .2), base: y0 };
+    }
     const y = c.f === 0 || c.f === null || c.f === undefined ? 3 : c.f === ROOF ? floorY((b ? Math.max(...b.fs) : 4) + 1) + 1 : floorY(c.f) + 2.6, ground = c.f === 0 || c.f === null || c.f === undefined ? .15 : c.f === ROOF ? y - 1 + .28 : floorY(c.f) + .2;   // 옥상 부채꼴은 지붕 윗면(+.21)과 옥상 실 바닥 위
     return { x: c.x, y, z: c.y, ground };
   }
@@ -456,11 +478,88 @@ window.Map3D = (() => {
     if (!document.getElementById('markers').checked) return [];
     return filtered().filter(c => c.x !== null && c.y !== null && (!room || inRoom(c.x, c.y, c.f)) && (!(c.f < 0) || maxFloor() < 0 || exploding()) && c.f !== undefined);
   }
+  // CCTV 자리에서 가장 가까운 벽들. 실내는 그 실의 벽, 실외는 건물 바깥벽입니다. n = 벽에서 떨어지는 쪽, gap = 벽까지 거리.
+  function sidesOf(q, out) {
+    const k = out ? -1 : 1;
+    return p => [{ side: 'n', gap: k * (p.z - q.z), n: [0, k], u: p.x - q.x, len: q.w }, { side: 's', gap: k * (q.z + q.d - p.z), n: [0, -k], u: p.x - q.x, len: q.w }, { side: 'w', gap: k * (p.x - q.x), n: [k, 0], u: p.z - q.z, len: q.d }, { side: 'e', gap: k * (q.x + q.w - p.x), n: [-k, 0], u: p.z - q.z, len: q.d }];
+  }
+  function roomBox(b, f, x, z) {
+    const rs = roomsFor(partId(b), f).filter(r => r.type !== 'door').map(r => rectOf(b, r)).filter(q => x >= q.x - .01 && x <= q.x + q.w + .01 && z >= q.z - .01 && z <= q.z + q.d + .01).sort((p, q) => p.w * p.d - q.w * q.d);
+    return rs[0] || { x: b.x, z: b.y, w: b.w, d: b.d };
+  }
+  const angleOf = n => Math.round((Math.atan2(n[0], -n[1]) * 180 / Math.PI + 360) % 360);
+  // 놓은 점(pos)을 실(box) 안의 붙는 자리로 맞춥니다. how: auto(가까우면 벽·구석, 아니면 천장)·ceiling·wall·corner.
+  function snapMount(box, pos, how = 'auto', outer = () => false) {
+    const near = v => Math.min(1, v * .22), off = s => outer(s) ? WALL + .06 : .14, all = sidesOf(box)(pos), hw = all.filter(s => s.n[0]).sort((a, c) => a.gap - c.gap)[0], vw = all.filter(s => s.n[1]).sort((a, c) => a.gap - c.gap)[0];
+    const inX = hw.gap < near(box.w), inZ = vw.gap < near(box.d), at = s => s.n[0] ? { x: s.side === 'w' ? box.x + off(s) : box.x + box.w - off(s) } : { z: s.side === 'n' ? box.z + off(s) : box.z + box.d - off(s) };
+    const keep = { x: Math.max(box.x + .14, Math.min(box.x + box.w - .14, pos.x)), z: Math.max(box.z + .14, Math.min(box.z + box.d - .14, pos.z)) };
+    if (how === 'corner' || how === 'auto' && inX && inZ) return { ...keep, ...at(hw), ...at(vw), mount: 'corner', angle: angleOf([hw.n[0], vw.n[1]]) };
+    if (how === 'wall' || how === 'auto' && (inX || inZ)) { const s = how === 'auto' ? (inX ? hw : vw) : hw.gap < vw.gap ? hw : vw; return { ...keep, ...at(s), mount: 'wall', angle: angleOf(s.n) }; }
+    return { ...keep, mount: 'ceiling', angle: null };
+  }
+  // 천장형은 반구, 벽·구석·기둥형은 받침대에 달린 몸체로 그리고 몸체는 촬영 방향을 봅니다.
+  function mountGeo(g, c, p, col) {
+    const dark = rgb('#263041'), body = (y, r = 1) => { const m = new Geo(); m.box(0, y, -.12 * r, .24 * r, .22 * r, .56 * r, rgb('#f8fafc')); m.box(0, y + .22 * r, -.16 * r, .3 * r, .05, .66 * r, col); m.box(0, y + .04, -.42 * r, .16 * r, .14 * r, .06, dark); return m; };
+    if (c.mount === 'ceiling') { g.cyl(p.x, p.y, p.z, .26, .26, .1, col); g.cyl(p.x, p.y - .08, p.z, .2, .2, .08, rgb('#f8fafc')); g.ball(p.x, p.y - .1, p.z, .17, dark); return; }
+    if (c.mount === 'pole') { g.box(p.x, p.base, p.z, .12, p.y - p.base, .12, C.metal); g.put(body(0, 1.4), p.x, p.y, p.z, c.angle || 0); return; }
+    const b = [...BLDGS, ...CONNS].filter(live), out = c.f === 0, host = out ? null : b.find(o => o.id === c.b && c.x >= o.x && c.x <= o.x + o.w && c.y >= o.y && c.y <= o.y + o.d);
+    const walls = (out ? b.flatMap(o => sidesOf({ x: o.x, z: o.y, w: o.w, d: o.d }, true)(p).filter(s => s.u > -.5 && s.u < s.len + .5 && s.gap > -.05)) : host ? sidesOf(roomBox(host, c.f, c.x, c.y))(p) : []).filter(s => s.gap < .8).sort((a, q) => a.gap - q.gap).slice(0, c.mount === 'corner' ? 2 : 1);
+    for (const s of walls) { const t = Math.max(.1, s.gap), x = p.x - s.n[0] * t / 2, z = p.z - s.n[1] * t / 2; g.box(x, p.y - .02, z, s.n[0] ? t : .1, .1, s.n[1] ? t : .1, C.metal); g.box(p.x - s.n[0] * (t - .03), p.y - .14, p.z - s.n[1] * (t - .03), s.n[0] ? .06 : .3, .34, s.n[1] ? .06 : .3, C.metal); }
+    // 몸체는 받침대 끝에서 벽 반대쪽으로 조금 나옵니다.
+    const push = walls.reduce((a, s) => [a[0] + s.n[0] * .16, a[1] + s.n[1] * .16], [0, 0]); g.put(body(-.12), p.x + push[0], p.y, p.z + push[1], c.angle || 0);
+  }
+  // 화면 좌표(-1~1)의 시선이 닿는 배치 자리. 지금 보이는 층에서만 고르고, 벽을 가리키면 벽에, 바닥을 가리키면 그 위 천장에 답니다(기기는 바닥).
+  function placeAt(v, nx, ny, asp, kind, how) {
+    const { e, f, r, u } = basis(v), t = Math.tan(FOV), d = [0, 1, 2].map(i => f[i] + r[i] * nx * t * asp + u[i] * ny * t), at = k => ({ x: e[0] + d[0] * k, y: e[1] + d[1] * k, z: e[2] + d[2] * k });
+    const exp = exploding(), lim = limitOf(floor), inside = (b, p) => p.x >= b.x && p.x <= b.x + b.w && p.z >= b.y && p.z <= b.y + b.d, list = parts.filter(p => shown(p.b)); let best = null;
+    const take = (k, s) => { if (k > 0 && (!best || k < best.k)) best = { k, ...s }; };
+    if (exp || lim !== 99) {
+      for (const p of list) for (const { f: fl } of p.floors) {
+        if (!exp && fl !== lim || room && (fl !== room.f || p.b !== room.b)) continue; const y = floorY(fl) + .05, b = p.b, k = (y - e[1]) / d[1], q = at(k);
+        if (inside(b, q) && (!room || inRoom(q.x, q.z, fl))) take(k, { b, f: fl, x: q.x, z: q.z, wall: null });
+        if (kind !== 'cctv') continue;
+        // 눈에 보이는 벽 안쪽 면(카메라에서 먼 벽). 실을 들여다볼 때와 바깥벽은 천장까지, 칸막이는 낮게 그려진 높이까지입니다.
+        for (const o of roomsFor(partId(b), fl)) {
+          if (o.type === 'door' || room && o.id !== room.r.id) continue; const w = rectOf(b, o);
+          for (const [i, face, far, lo, len, edge] of [['x', w.x, d[0] < 0, w.z, w.d, w.x - b.x < .25], ['x', w.x + w.w, d[0] > 0, w.z, w.d, b.x + b.w - w.x - w.w < .25], ['z', w.z, d[2] < 0, w.x, w.w, w.z - b.y < .25], ['z', w.z + w.d, d[2] > 0, w.x, w.w, b.y + b.d - w.z - w.d < .25]]) {
+            if (!far) continue; const kk = i === 'x' ? (face - e[0]) / d[0] : (face - e[2]) / d[2], h = at(kk), along = i === 'x' ? h.z : h.x;
+            if (h.y > y && h.y < y + (room || edge ? PARTITION : LOW) && along > lo && along < lo + len) take(kk, { b, f: fl, x: i === 'x' ? face + (d[0] < 0 ? .02 : -.02) : h.x, z: i === 'z' ? face + (d[2] < 0 ? .02 : -.02) : h.z, wall: i });
+          }
+        }
+      }
+      if (!best) return null;
+      const box = kind === 'cctv' ? roomBox(best.b, best.f, best.x, best.z) : null, b = best.b, outer = s => ({ n: box.z - b.y, s: b.y + b.d - box.z - box.d, w: box.x - b.x, e: b.x + b.w - box.x - box.w })[s.side] < .25;
+      const near = box ? snapMount(box, best, how === 'auto' && best.wall && snapMount(box, best).mount === 'ceiling' ? 'wall' : how, outer) : { x: best.x, z: best.z };
+      return { f: best.f, ...near };
+    }
+    // 외관(전체·옥상·실외): 땅이면 실외, 지붕이면 옥상, CCTV로 건물 바깥벽을 가리키면 그 벽입니다.
+    const onlyRoof = floor === String(ROOF), g = at(-e[1] / d[1]); if (!onlyRoof && g.x >= SITE.x && g.x <= SITE.x + SITE.w && g.z >= SITE.y && g.z <= SITE.y + SITE.d) take(-e[1] / d[1], { f: 0, x: g.x, z: g.z });
+    for (const { b } of list) {
+      const top = floorY(Math.max(...b.fs) + 1) + .2, k = (top - e[1]) / d[1], q = at(k), low = CONNS.includes(b) ? floorY(Math.min(...b.fs)) : 0; if (inside(b, q)) take(k, { f: ROOF, x: q.x, z: q.z });
+      if (onlyRoof) continue;
+      for (const s of outline(b)) { const i = s.n[0] ? 0 : 2, toward = d[i] * s.n[i ? 1 : 0] < 0, kk = ((i ? s.a[1] : s.a[0]) - e[i]) / d[i], h = at(kk), a = i ? h.x : h.z, lo = i ? b.x : b.y, len = i ? b.w : b.d; if (toward && a > lo && a < lo + len && h.y > low && h.y < top) take(kk, { f: 0, x: h.x, z: h.z, n: s.n, low }); }
+    }
+    if (!best || kind !== 'cctv') return best && { f: best.n ? 0 : best.f, x: best.x, z: best.z, ...(best.n ? { blocked: true } : {}) };
+    if (best.n) return best.low > 0 ? { f: 0, x: best.x, z: best.z, blocked: true } : { f: 0, x: best.x + best.n[0] * .3, z: best.z + best.n[1] * .3, mount: 'wall', angle: angleOf(best.n) };
+    return { f: best.f, x: best.x, z: best.z, mount: 'pole', angle: null };
+  }
+  const ndcAt = (x, y) => { const box = cv.getBoundingClientRect(); return [(x - box.left) / box.width * 2 - 1, 1 - (y - box.top) / box.height * 2, box.width / box.height]; };
+  // 끌어서 배치(place.js)가 쓰는 창구. hook = { selected, frame(), tap(x, y) }
+  function setPlacing(hook) { placing = hook; labels?.classList.toggle('placing', !!hook); shadowSeen = null; seen = ''; dirty = true; }
+  const placeHit = (x, y, kind, how) => { const p = ndcAt(x, y); return Math.abs(p[0]) > 1 || Math.abs(p[1]) > 1 ? null : placeAt(view, ...p, kind, how); };
+  function floorHit(x, y, h) { const [nx, ny, asp] = ndcAt(x, y), { e, f, r, u } = basis(view), t = Math.tan(FOV), d = [0, 1, 2].map(i => f[i] + r[i] * nx * t * asp + u[i] * ny * t), k = (h - e[1]) / d[1]; return k > 0 ? { x: e[0] + d[0] * k, z: e[2] + d[2] * k } : null; }
+  // 기기 점의 자리(그 층 바닥 위). 지금 화면에 보이는 층이 아니면 null입니다.
+  function devPoint(d) {
+    const lim = limitOf(floor), b = BLDGS.find(b => b.id === d.b) || CONNS.find(b => b.id === d.b);
+    if (room ? !inRoom(d.x, d.y, d.f) : exploding() ? d.f === ROOF : lim !== 99 ? d.f !== lim : !(d.f === 0 || d.f === ROOF)) return null;
+    return { x: d.x, y: (d.f === 0 ? 0 : d.f === ROOF ? floorY((b ? Math.max(...b.fs) : 4) + 1) + .2 : floorY(d.f)) + .6, z: d.y };
+  }
   function cameraGeo(list) {
     const g = new Geo(), cg = new Geo(); markers = [];
     for (const c of list) {
       const p = camPoint(c), col = rgb(colorOf(c).length === 7 ? colorOf(c) : '#dc2626'); markers.push({ c, p });
-      g.box(p.x, p.y - .15, p.z, .7, .35, .7, col); g.box(p.x, p.y - .45, p.z, .12, .3, .12, C.metal);
+      if (c.mount) mountGeo(g, c, p, col); else { g.box(p.x, p.y - .15, p.z, .7, .35, .7, col); g.box(p.x, p.y - .45, p.z, .12, .3, .12, C.metal); }
+      if (placing?.selected === c.id) { g.box(p.x, p.ground, p.z, .05, p.y - p.ground, .05, rgb('#2563eb')); g.cyl(p.x, p.ground, p.z, .32, .32, .03, rgb('#2563eb')); }
       if (document.getElementById('coverage').checked && c.angle !== null && c.angle !== undefined) {
         const a = c.angle * Math.PI / 180, half = (c.fov ?? 70) * Math.PI / 360, len = c.range ?? 6, N = 14;
         const pt = t => [p.x + len * Math.sin(t), p.ground, p.z - len * Math.cos(t)];
@@ -688,7 +787,7 @@ precision highp float;in vec3 P;${CUT}void main(){if(gone(P))discard;}`;
     const pass = (pr, set) => { for (const [m] of set) { gl.bindVertexArray(m.vao); gl.drawArrays(gl.TRIANGLES, 0, m.n); } };
     // 그림자는 보이는 것과 CCTV 자리가 바뀐 때에만 다시 그립니다(돌리기만 할 때는 그대로).
     const gap = room ? roomCut(room, cutYaw(), fly ? room.p || 0 : 1) : NOCUT, cutFor = c => { if (!room) { gl.useProgram(depth.p); return depth; } depthCut ??= prog(DVC, DFC, ['L', 'Q', 'B', 'W']); gl.useProgram(depthCut.p); setCutUniforms(depthCut.u, c); return depthCut; };
-    const cast = [...list.map(x => x[0]), sh.R, room ? JSON.stringify(gap.Q) : '', JSON.stringify(markers.map(m => m.p))];
+    const cast = [...list.map(x => x[0]), sh.R, room ? JSON.stringify(gap.Q) : '', placing ? '' : JSON.stringify(markers.map(m => m.p))];
     if (!shadowSeen || cast.length !== shadowSeen.length || cast.some((x, i) => x !== shadowSeen[i])) {
       shadowSeen = cast; gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFb); gl.viewport(0, 0, SHADOW[quality], SHADOW[quality]); gl.clear(gl.DEPTH_BUFFER_BIT); const dp = cutFor(room ? roomCut(room, cutYaw(), 1) : NOCUT); gl.uniformMatrix4fv(dp.u.L, false, L); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 3); pass(dp, [...list, [camMesh]]); gl.disable(gl.POLYGON_OFFSET_FILL);
     }
@@ -710,7 +809,7 @@ precision highp float;in vec3 P;${CUT}void main(){if(gone(P))discard;}`;
     gl.depthFunc(gl.LESS); gl.depthMask(true); gl.disable(gl.BLEND); gl.uniform1f(main.u.A, 1); pass(main, [[camMesh]]);
     gl.enable(gl.BLEND); gl.depthMask(false); faded(coneMesh, .28); gl.depthMask(true); gl.disable(gl.BLEND);
     if (marks) drawMarks(faded);
-    drawLabels();
+    drawLabels(); placing?.frame();
   }
   function toScreen(p) { const v = [0, 1, 3].map(r => VP[r] * p[0] + VP[4 + r] * p[1] + VP[8 + r] * p[2] + VP[12 + r]); return v[2] <= 0 ? null : [(v[0] / v[2] * .5 + .5) * cv.clientWidth, (.5 - v[1] / v[2] * .5) * cv.clientHeight]; }
   // 장비 배지: devices-map.js가 묶어 준 기기 위치를 보이는 건물·층만 골라 그 층 눈높이에 띄웁니다.
@@ -741,7 +840,7 @@ precision highp float;in vec3 P;${CUT}void main(){if(gone(P))discard;}`;
       const { lo, hi } = spanOf(b), across = side === 'n' || side === 's';
       ghost.box(across ? b.x + b.w / 2 : side === 'w' ? b.x - .2 : b.x + b.w + .2, lo, across ? (side === 'n' ? b.y - .2 : b.y + b.d + .2) : b.y + b.d / 2, across ? b.w : .25, hi - lo, across ? .25 : b.d, orange);
     }
-    const p = marks.preview; if (p) ghost.box(p.x + p.w / 2, floorY(p.f) - .35, p.y + p.d / 2, p.w, FH, p.d, orange);
+    for (const p of [marks.preview || []].flat()) ghost.box(p.x + p.w / 2, floorY(p.f) - .35, p.y + p.d / 2, p.w, FH, p.d, orange);
     const a = mesh(solid), g = mesh(ghost);
     gl.uniform1f(main.u.A, 1); pass1(a);
     gl.enable(gl.BLEND); gl.depthMask(false); faded(g, .5); gl.depthFunc(gl.GREATER); faded(g, .25); gl.depthFunc(gl.LESS); gl.depthMask(true); gl.disable(gl.BLEND); gl.uniform1f(main.u.A, 1);
@@ -787,8 +886,8 @@ precision highp float;in vec3 P;${CUT}void main(){if(gone(P))discard;}`;
   function drawLabels() {
     const html = [], taken = [], cams = [], groups = [];
     // 누르는 표시(CCTV 번호·장비 배지)가 먼저 자리를 잡고, 건물 이름은 위로 비켜 서며, 층 번호와 실 이름은 남는 곳에만 보입니다.
-    if (document.getElementById('numbers').checked) for (const { c, p } of markers) { const s = toScreen([p.x, p.y + .6, p.z]); if (s) { cams.push({ c, s }); taken.push(boxAt(s[0], s[1], Math.max(24, textWidth(c.number, 12) + 14), 24)); } }
-    for (const g of deviceGroups()) { const s = toScreen(g.p); if (s) { groups.push({ g, s }); taken.push(boxAt(s[0], s[1] - 12, 14 + g.parts.slice(0, 3).length * 34, 24)); } }
+    if (!placing && document.getElementById('numbers').checked) for (const { c, p } of markers) { const s = toScreen([p.x, p.y + .6, p.z]); if (s) { cams.push({ c, s }); taken.push(boxAt(s[0], s[1], Math.max(24, textWidth(c.number, 12) + 14), 24)); } }
+    if (!placing) for (const g of deviceGroups()) { const s = toScreen(g.p); if (s) { groups.push({ g, s }); taken.push(boxAt(s[0], s[1] - 12, 14 + g.parts.slice(0, 3).length * 34, 24)); } }
     if (document.getElementById('labels').checked) for (const p of parts) {
       if (room || !shown(p.b) || p.conn || maxFloor() < 0 && !p.floors.some(x => x.f === maxFloor())) continue;
       const s = toScreen([p.b.x + p.b.w / 2, floorY(Math.min(maxFloor(), p.top) + 1) + 1, p.b.y + p.b.d / 2]); if (!s) continue;
@@ -847,6 +946,7 @@ precision highp float;in vec3 P;${CUT}void main(){if(gone(P))discard;}`;
     });
     cv.addEventListener('pointerup', e => {
       const d = drag; drag = null; if (!d || d.moved || d.pan) return;
+      if (placing?.tap(e.clientX, e.clientY)) return;
       const box = cv.getBoundingClientRect(), at = [(e.clientX - box.left) / box.width * 2 - 1, 1 - (e.clientY - box.top) / box.height * 2, box.width / box.height];
       if (!picker) { const key = roomBusy() ? null : roomAt(view, ...at); if (key && key !== room?.key) enterRoom(key); return; }
       const hit = hitPart(view, ...at, pickable());
@@ -855,7 +955,7 @@ precision highp float;in vec3 P;${CUT}void main(){if(gone(P))discard;}`;
     cv.addEventListener('pointercancel', () => { drag = null; });
     cv.addEventListener('contextmenu', e => e.preventDefault());
     const wheel = e => { e.preventDefault(); fly = null; view.dist = Math.max(room ? 5 : 20, Math.min(maxDist(), view.dist * (e.deltaY > 0 ? 1.12 : 1 / 1.12))); dirty = true; };
-    cv.addEventListener('wheel', wheel, { passive: false }); labels.addEventListener('wheel', wheel, { passive: false });
+    cv.addEventListener('wheel', wheel, { passive: false }); labels.addEventListener('wheel', wheel, { passive: false }); document.getElementById('pins3d')?.addEventListener('wheel', wheel, { passive: false });
     labels.addEventListener('click', e => { const at = e.target.closest('[data-room3d]'); if (at) return void enterRoom(at.dataset.room3d); const dv = e.target.closest('[data-dev]'); if (dv && !draft && !layoutSession && !interiorSession && !siteSession) return window.CampusDeviceMap?.openSpot(dv.dataset.dev); const b = e.target.closest('[data-cam]'); if (b && typeof edit === 'function' && !draft && !layoutSession && !interiorSession && !siteSession) edit(b.dataset.cam); });
     document.getElementById('cut3d').addEventListener('change', e => { view.cut = e.target.checked; dirty = true; });
     document.getElementById('explode3d')?.addEventListener('input', e => { setExplode(e.target.value); });
@@ -953,7 +1053,7 @@ precision highp float;in vec3 P;${CUT}void main(){if(gone(P))discard;}`;
     if (!same) dirty = true;
   }
   // furnitureGeo·textureLayers는 자동 시험(tests/test_map3d.py)이 가구 모양을 확인할 때 씁니다.
-  return { open, close, sync, start, supported, picked: () => { auto = false; }, refit: () => { needFit = 'home'; dirty = true; }, setEditing, focusPoints, frameView, hitPart, placeLabels, get active() { return active; }, furnitureGeo: (kind, w, d) => furnitureGeo(kind, w, d).a, placeFurniture: (it, q) => { const g = new Geo(); putFurniture(g, it, q, 0); return g.a; }, textureLayers: LAYERS, stride: STRIDE, roomKind, kindGeo: (kind, w, d) => { const g = new Geo(); furnishKind(g, kind, 0, 0, w, d, 0); return g.a; }, heightOf, shadowFor, viewFor, clipFor, maxDist, floorY, floorGeo: (b, f, c) => { const g = floorGeo(b, f, c); return g.base.a.concat(g.full.a, g.low.a); }, wallGeo: (b, f, side, c) => wallGeo(b, f, typeof side === 'string' ? outline(b).find(s => s.side === side) : side, c).a,
+  return { open, close, sync, start, supported, picked: () => { auto = false; }, refit: () => { needFit = 'home'; dirty = true; }, setEditing, setPlacing, placeHit, placeAt, snapMount, floorHit, devPoint, toScreen: p => VP && toScreen(p), redraw: () => { dirty = true; }, focusPoints, frameView, hitPart, placeLabels, get active() { return active; }, furnitureGeo: (kind, w, d) => furnitureGeo(kind, w, d).a, placeFurniture: (it, q) => { const g = new Geo(); putFurniture(g, it, q, 0); return g.a; }, textureLayers: LAYERS, stride: STRIDE, roomKind, kindGeo: (kind, w, d) => { const g = new Geo(); furnishKind(g, kind, 0, 0, w, d, 0); return g.a; }, heightOf, shadowFor, viewFor, clipFor, maxDist, floorY, floorGeo: (b, f, c) => { const g = floorGeo(b, f, c); return g.base.a.concat(g.full.a, g.low.a); }, wallGeo: (b, f, side, c) => wallGeo(b, f, typeof side === 'string' ? outline(b).find(s => s.side === side) : side, c).a,
     outline, openings, wallHidden, roofShown, followFloor, setCut: v => { view.cut = v; }, setQuality, getQuality: () => quality, setExplode, getExplode: () => view.explode, explodeGap, floorTag, floorLabels, roomLabels, camPoint, visibleCameras, partGeo, deviceGroups, getView: () => ({ ...view }), enterRoom, leaveRoom, stepRoom, roomAt, roomYaw, roomView, roomCut, getRoom: () => room && room.key };
 })();
 window.Map3D.start();

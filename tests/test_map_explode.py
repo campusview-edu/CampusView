@@ -235,6 +235,49 @@ console.log(JSON.stringify(out)); process.exit(0);
 """
 
 
+PLACE_NODE = ROOM_NODE[:ROOM_NODE.index('let now = 0;')] + r"""
+let now = 0; const run = ms => { for (const end = now + ms; now < end;) tick(now += 30); };
+M.open(); run(50); const box = { x: 25, z: 20, w: 15, d: 12 }, r2 = v => Math.round(v * 100) / 100;
+const spot = (x, z, how) => { const s = M.snapMount(box, { x, z }, how); return [s.mount, r2(s.x), r2(s.z), s.angle]; };
+out.auto = [spot(32, 26), spot(32, 20.3), spot(25.2, 26), spot(39.8, 31.9), spot(25.2, 20.2)];
+out.forced = [spot(25.2, 20.2, 'ceiling'), spot(32, 26, 'wall'), spot(27, 30, 'corner')];
+// 바로 위에서 내려다보며 층마다 고른다
+const top = { ...M.getView(), yaw: 0, pitch: 1.5, tx: 32, ty: 0, tz: 26, dist: 60 }, hit = kind => { const h = M.placeAt(top, 0, 0, 1, kind, 'auto'); return h && [h.f, h.mount ?? null, Math.abs(h.x - 32) < 1.5 && Math.abs(h.z - 26) < 1.5]; };
+floor = '1'; M.sync(); out.floor = [hit('cctv'), hit('device')];
+floor = 'all'; M.sync(); out.outside = [hit('cctv')?.[0], hit('device')?.[0]];
+top.tx = 46; top.tz = 45; out.ground = [M.placeAt(top, 0, 0, 1, 'cctv', 'auto')].map(h => [h.f, h.mount]);
+out.heights = ['ceiling', 'wall', 'corner', undefined].map(mount => r2(M.camPoint({ b: 'main', f: 1, x: 32, y: 26, mount }).y));
+console.log(JSON.stringify(out)); process.exit(0);
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 끌어서 배치 시험을 건너뜁니다.')
+class DragPlacing(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        res = subprocess.run(['node', '-e', PLACE_NODE, str(WEB / 'map3d.js')], capture_output=True, text=True, encoding='utf-8', timeout=60)
+        if res.returncode:
+            raise AssertionError(res.stderr)
+        cls.out = json.loads(res.stdout)
+
+    def test_snaps_to_ceiling_wall_and_corner(self):
+        self.assertEqual([s[0] for s in self.out['auto']], ['ceiling', 'wall', 'wall', 'corner', 'corner'])
+        self.assertEqual([s[3] for s in self.out['auto']], [None, 180, 90, 315, 135])   # 벽에서 실 안쪽을 본다
+        for _, x, z, _ in self.out['auto']:
+            self.assertTrue(25 < x < 40 and 20 < z < 32)
+        self.assertEqual([s[0] for s in self.out['forced']], ['ceiling', 'wall', 'corner'])
+
+    def test_hits_the_visible_floor_only(self):
+        self.assertEqual(self.out['floor'], [[1, 'ceiling', True], [1, None, True]])
+        self.assertEqual(self.out['outside'], [99, 99])
+        self.assertEqual(self.out['ground'], [[0, 'pole']])
+
+    def test_old_records_keep_their_height(self):
+        ceiling, wall, corner, old = self.out['heights']
+        self.assertTrue(wall < corner < ceiling)
+        self.assertTrue(old > 0)
+
+
 @unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 실 내부 보기 시험을 건너뜁니다.')
 class RoomFrontView(unittest.TestCase):
     """실을 누르면 정면에서 내부를 크게 보고, 닫으면 보던 방향으로 돌아온다."""

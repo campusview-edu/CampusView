@@ -24,7 +24,7 @@
   const fname = f => f === null || f === undefined || f === '' ? '' : floorName(f);
   const where = d => [bname(d.b), fname(d.f), d.room].filter(Boolean).join(' ') || '위치 미지정';
   const placed = d => typeof d.x === 'number' && typeof d.y === 'number' && typeof d.f === 'number';
-  const session = () => !!(draft || layoutSession || interiorSession || siteSession);
+  const session = () => !!(window.CampusPlace?.active || draft || layoutSession || interiorSession || siteSession);
   const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), v => v.toString(36).padStart(2, '0')).join('').slice(0, 12);
   const parts = () => [...BLDGS, ...CONNS].filter(b => !b.deleted);
 
@@ -87,6 +87,16 @@
   // ---------------------------------------------------------------- map layer
   function items() {
     return [...printers.map(p => ({ ...p, kind: '프린터', qty: 1, type: 'printer' })), ...assets.map(a => ({ ...a, type: 'asset' }))];
+  }
+  // 끌어서 배치(place.js)가 바꾼 위치를 저장합니다. 그 사이 다른 사람이 고친 내용을 덮어쓰지 않게 최신 기록을 다시 읽어 위치만 바꿉니다.
+  async function saveSpots(moved, done) {
+    await load();
+    for (const [key, spot] of moved) {
+      const [type, id] = key.split('|'), old = (type === 'printer' ? printers : assets).find(d => d.id === id); if (!old) { done(key); continue; }
+      const res = await api(type === 'printer' ? '/printers' : '/assets', { ...old, ...spot });
+      if (type === 'printer') printers = res.printers; else assets = res.assets; done(key);
+    }
+    redraw(); share();
   }
   function shown(d) {
     if (!placed(d)) return false;
@@ -765,6 +775,6 @@
     return groups(items().filter(placed)).map(g => ({ key: g.key, x: g.x, y: g.y, b: g.b, f: g.f, storage: g.list.every(d => d.status === '보관'), title: where(g.list[0]),
       parts: summary(g.list).map(it => ({ badge: it.badge, href: it.badge ? badgeHref(it.badge) : null, icon: it.icon, title: it.title, n: it.n })) }));
   }
-  window.CampusDeviceMap = { pick, locate, reload: load, findStaffSeat, badgeGroups, openSpot, openRoom, badgeOf };
+  window.CampusDeviceMap = { items, hitTest, saveSpots, where, iconOf: d => KIND_ICON[d.kind] || '▪', pick, locate, reload: load, findStaffSeat, badgeGroups, openSpot, openRoom, badgeOf };
   load().catch(e => console.warn('기기 정보를 불러오지 못했습니다:', e.message));
 })();

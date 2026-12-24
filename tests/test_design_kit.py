@@ -27,6 +27,19 @@ out.errors = ['그냥 글', '{"buildings":[]}', '{"buildings":[{"name":"본관"}
 console.log(JSON.stringify(out));
 '''
 
+# 꺾인 통로: 겹치지 않고 이어져야 하고, 자리가 없으면 이유를 알려야 한다.
+ROUTE = r'''
+global.window = {}; require(process.argv[1]); const { linkRoute, toCampus } = window.CampusAISchool, site = { x: 0, y: 0, w: 200, d: 200 }, out = {};
+const A = { x: 10, y: 10, w: 40, d: 12 }, B = { x: 70, y: 50, w: 20, d: 20 }, over = (p, q) => p.x < q.x + q.w - .011 && q.x < p.x + p.w - .011 && p.y < q.y + q.d - .011 && q.y < p.y + p.d - .011, touch = (p, q) => p.x <= q.x + q.w + .02 && q.x <= p.x + p.w + .02 && p.y <= q.y + q.d + .02 && q.y <= p.y + p.d + .02;
+const good = (r, a, b, avoid) => r.every((q, i) => q.w >= 1 && q.d >= 1 && ![a, b, ...avoid].some(o => over(q, o)) && r.every((z, j) => i === j || !over(q, z)) && (!i || touch(q, r[i - 1]))) && touch(r[0], a) && touch(r[r.length - 1], b);
+out.shapes = [['s', 'w'], ['s', 'n'], ['n', 'n'], ['w', 'e']].map(([p, q]) => { const r = linkRoute(A, p, B, q, { site }); return [r.length, good(r, A, B, [])]; });
+const wall = { x: 25, y: 26, w: 60, d: 14 }, round = linkRoute(A, 's', B, 'n', { site, avoid: [wall] }); out.around = good(round, A, B, [wall]);
+try { linkRoute(A, 's', { x: 10, y: 24, w: 40, d: 12 }, 's', { site: { x: 10, y: 10, w: 40, d: 26 } }); out.blocked = ''; } catch (e) { out.blocked = e.message; }
+const m = toCampus({ site, buildings: [{ id: 'a', name: '본관', ...A, rooms: { 1: ['1-1'], 2: ['2-1'] } }, { id: 'b', name: '별관', ...B, rooms: { 1: ['과학실'], 2: ['도서관'] } }], connections: [{ from: 'a', to: 'b', fs: [2] }] }, null, 'x');
+out.rooms = m.rooms; out.links = m.structure.connections; out.state = { schema: 'campusview-v3', cameras: [], structure: m.structure, interiors: m.interiors };
+console.log(JSON.stringify(out));
+'''
+
 
 def node_version():
     if not NODE:
@@ -98,6 +111,19 @@ class DesignKitTest(unittest.TestCase):
         self.assertTrue(all(out['errors']))
         self.assertNotIn('한빛', out['prompt'])
         self.assertIn('화면을 만들지 마세요', out['prompt'])
+
+    def test_corridors_bend_when_walls_do_not_face(self):
+        import server
+        out = json.loads(self.run_tool('-e', ROUTE, KIT.parent / 'app/web/ai-school.js'))
+        self.assertEqual([n for n, ok in out['shapes'] if ok][:3], [2, 3, 3])
+        self.assertTrue(all(ok for _, ok in out['shapes']))
+        self.assertTrue(out['around'])
+        self.assertIn('자리가 없습니다', out['blocked'])
+        # one corridor stays one id, and its pieces do not count as rooms
+        self.assertGreater(len(out['links']), 1)
+        self.assertEqual(len({c['id'] for c in out['links']}), 1)
+        self.assertEqual(out['rooms'], 4)
+        self.assertTrue(server.validate_state(out['state']))
 
     def test_broken_input_survives(self):
         self.run_tool(KIT / 'tools/check.mjs', '--fuzz', 60)

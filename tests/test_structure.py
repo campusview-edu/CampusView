@@ -121,6 +121,7 @@ def cases():
         ('CCTV가 통로 id', state(three, [conn('PQ')], cameras=[camera('PQ')]), True),
         ('CCTV가 없는 건물 id', state(three, [], cameras=[camera('Z')]), False),
         ('CCTV가 실외', state(three, [], cameras=[camera('outside', f=0)]), True),
+        *[(f'CCTV 붙인 곳 {m}', state(three, [], cameras=[{**camera('Q'), 'mount': m}]), ok) for m, ok in (('ceiling', True), ('wall', True), ('corner', True), ('pole', True), ('floor', False), ('', False), (None, False))],
         ('CCTV 위치 all(화면 필터용 예약어)', state(three, [], cameras=[camera('all')]), False),
         ('실내 키 conn-유니코드 숫자', state(three, [conn('PQ')], interiors={'conn-\u0660:1': [ROOM]}), False),
         ('실내 키 층이 유니코드 숫자', state(three, [conn('PQ')], interiors={'P:\u0661': [ROOM]}), False),

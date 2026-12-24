@@ -1,9 +1,95 @@
 // 자동 생성: node design-kit/tools/sync-app.mjs — 직접 고치지 마세요. 원본은 design-kit/engine 과 design-kit/PROMPT.md 입니다.
 'use strict';
 window.CampusAISchool = (() => {
+const route = (() => {
+// 꺾인 연결통로: 두 건물의 벽에서 직각으로 나와, 다른 건물을 피해 가장 짧고 덜 꺾이는 길을 찾습니다.
+// 결과는 서로 맞닿은 직사각형 구간들입니다(모서리 칸은 앞 구간이 가집니다). 안 되면 이유를 던집니다.
+const NORMAL = { n: [0, -1], s: [0, 1], w: [-1, 0], e: [1, 0] }, r2 = v => Math.round(v * 100) / 100;
+const hits = (p, q) => p.x < q.x + q.w - .01 && q.x < p.x + p.w - .01 && p.y < q.y + q.d - .01 && q.y < p.y + p.d - .01;
+const NO_WAY = '통로가 지나갈 자리가 없습니다. 두 건물 사이를 더 띄우거나 다른 벽을 고르세요.';
+
+// 벽 위의 붙는 점. at은 벽을 따라간 원하는 자리(없으면 상대 건물 쪽), 통로 폭이 벽을 벗어나지 않게 맞춥니다.
+function anchor(b, side, at, h, other) {
+  const ew = side === 'e' || side === 'w', lo = ew ? b.y : b.x, len = ew ? b.d : b.w, want = Number.isFinite(at) ? at : ew ? other.y + other.d / 2 : other.x + other.w / 2;
+  const v = Math.max(lo + h, Math.min(lo + len - h, want));
+  return ew ? [side === 'e' ? b.x + b.w : b.x, v] : [v, side === 's' ? b.y + b.d : b.y];
+}
+// 두 점 사이를 폭 2h로 훑은 자리. from·to는 양 끝에서 더 나가는 길이입니다.
+function sweep(p, q, h, from, to) {
+  const dx = Math.sign(q[0] - p[0]), dy = Math.sign(q[1] - p[1]), a = [p[0] - dx * from, p[1] - dy * from], b = [q[0] + dx * to, q[1] + dy * to];
+  return dx ? { x: Math.min(a[0], b[0]), y: p[1] - h, w: Math.abs(b[0] - a[0]), d: 2 * h } : { x: p[0] - h, y: Math.min(a[1], b[1]), w: 2 * h, d: Math.abs(b[1] - a[1]) };
+}
+function solve(a, sideA, b, sideB, { atA, atB, avoid = [], site, width = 3 }) {
+  const lenOf = (o, s) => s === 'e' || s === 'w' ? o.d : o.w, W = Math.min(width, lenOf(a, sideA), lenOf(b, sideB)), h = W / 2, nA = NORMAL[sideA], nB = NORMAL[sideB];
+  if (W < 1) throw new Error('벽이 너무 짧아 통로를 붙일 수 없습니다.');
+  const S = anchor(a, sideA, atA, h, b), E = anchor(b, sideB, atB, h, a), facing = nA[0] === -nB[0] && nA[1] === -nB[1], gap = (E[0] - S[0]) * nA[0] + (E[1] - S[1]) * nA[1];
+  // 첫 구간은 모서리 칸을 가지므로 h, 마지막 구간은 모서리 다음에 1칸 이상 남아야 하므로 h + 1이 최소입니다.
+  const outA = facing && gap > 0 ? Math.max(h, Math.min(h + 1, gap - h - 1)) : h + 1, P = [S[0] + nA[0] * outA, S[1] + nA[1] * outA], Q = [E[0] + nB[0] * (h + 1), E[1] + nB[1] * (h + 1)];
+  const walls = [a, b, ...avoid], inSite = r => !site || r.x >= site.x - .001 && r.y >= site.y - .001 && r.x + r.w <= site.x + site.w + .001 && r.y + r.d <= site.y + site.d + .001;
+  const free = r => inSite(r) && !walls.some(o => hits(r, o));
+  const lines = (i, p, s) => [...new Set([P[i], Q[i], (P[i] + Q[i]) / 2, ...walls.flatMap(o => [o[p] - h - .5, o[p] - h, o[p] + o[s] + h, o[p] + o[s] + h + .5])].map(r2))].sort((x, y) => x - y);
+  P[0] = r2(P[0]); P[1] = r2(P[1]); Q[0] = r2(Q[0]); Q[1] = r2(Q[1]);
+  if (!free(sweep(S, P, h, 0, h)) || !free(sweep(E, Q, h, 0, h))) throw new Error(NO_WAY);
+  const xs = lines(0, 'x', 'w'), ys = lines(1, 'y', 'd'), DIR = [[1, 0], [0, 1], [-1, 0], [0, -1]], id = (i, j, k) => (i * ys.length + j) * 4 + k, best = new Map(), from = new Map();
+  const dirOf = v => DIR.findIndex(d => d[0] === v[0] && d[1] === v[1]), start = id(xs.indexOf(P[0]), ys.indexOf(P[1]), dirOf(nA)), goal = id(xs.indexOf(Q[0]), ys.indexOf(Q[1]), dirOf([-nB[0], -nB[1]]));
+  // 다익스트라(이진 힙). 꺾을 때마다 6m만큼 손해로 쳐서 덜 꺾이는 길을 고릅니다.
+  const heap = [[0, start]], push = v => { let i = heap.push(v) - 1; while (i && heap[(i - 1) >> 1][0] > heap[i][0]) { const p = (i - 1) >> 1; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; for (let i = 0; ;) { let m = i; for (const c of [2 * i + 1, 2 * i + 2]) if (c < heap.length && heap[c][0] < heap[m][0]) m = c; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+  best.set(start, 0);
+  while (heap.length) {
+    const [cost, at] = pop(); if (cost > best.get(at)) continue; if (at === goal) break;
+    const k = at % 4, j = (at >> 2) % ys.length, i = Math.floor((at >> 2) / ys.length);
+    const go = (next, c) => { if (c < (best.get(next) ?? Infinity) - 1e-9) { best.set(next, c); from.set(next, at); push([c, next]); } };
+    for (const t of [(k + 1) % 4, (k + 3) % 4]) go(id(i, j, t), cost + 6);
+    const i2 = i + DIR[k][0], j2 = j + DIR[k][1]; if (i2 < 0 || j2 < 0 || i2 >= xs.length || j2 >= ys.length) continue;
+    const p = [xs[i], ys[j]], q = [xs[i2], ys[j2]]; if (free(sweep(p, q, h, h, h))) go(id(i2, j2, k), cost + Math.abs(q[0] - p[0]) + Math.abs(q[1] - p[1]));
+  }
+  if (!best.has(goal)) throw new Error(NO_WAY);
+  const path = [E]; for (let at = goal; at !== undefined; at = from.get(at)) path.unshift([xs[Math.floor((at >> 2) / ys.length)], ys[(at >> 2) % ys.length]]); path.unshift(S);
+  const pts = path.filter((p, i) => !i || Math.hypot(p[0] - path[i - 1][0], p[1] - path[i - 1][1]) > .001), turn = pts.filter((p, i) => !i || i === pts.length - 1 || Math.abs((p[0] - pts[i - 1][0]) * (pts[i + 1][1] - p[1]) - (p[1] - pts[i - 1][1]) * (pts[i + 1][0] - p[0])) > .001);
+  const rects = turn.slice(1).map((q, i) => { const r = sweep(turn[i], q, h, i ? -h : 0, i < turn.length - 2 ? h : 0), x = r2(r.x), y = r2(r.y); return { x, y, w: r2(r2(r.x + r.w) - x), d: r2(r2(r.y + r.d) - y), dir: turn[i][0] !== q[0] ? 'x' : 'z' }; });
+  if (rects.some(r => r.w < 1 || r.d < 1 || !free(r))) throw new Error(NO_WAY);
+  return { rects, cost: best.get(goal) };
+}
+function linkRoute(a, sideA, b, sideB, options = {}) {
+  let found = null, why = null;
+  // 고른 자리에서 안 되면 벽의 다른 자리도 봅니다.
+  const spots = (o, s, at) => { const ew = s === 'e' || s === 'w', lo = ew ? o.y : o.x, len = ew ? o.d : o.w; return [at, undefined, lo, lo + len, lo + len / 2]; };
+  for (const atA of spots(a, sideA, options.atA)) for (const atB of spots(b, sideB, options.atB)) {
+    try { const s = solve(a, sideA, b, sideB, { ...options, atA, atB }); if (!found || s.cost < found.cost) found = s; } catch (e) { why ??= e; }
+    if (found && Number.isFinite(options.atA)) return found.rects;   // 사람이 고른 자리와 가장 가까운 첫 답
+  }
+  if (!found) throw why; return found.rects;
+}
+// 벽을 정하지 않았을 때(AI 답변): 네 벽을 모두 견주어 가장 짧고 덜 꺾이는 길을 고릅니다.
+function linkBuildings(a, b, options = {}) {
+  let found = null;
+  for (const all of [false, true]) {
+    for (const sa of 'nesw') for (const sb of 'nesw') for (const spot of all ? [0, .5, 1] : [null]) {
+      const at = (o, s) => spot === null ? undefined : s === 'e' || s === 'w' ? o.y + o.d * spot : o.x + o.w * spot;
+      try { const s = solve(a, sa, b, sb, { ...options, atA: at(a, sa), atB: at(b, sb) }); if (!found || s.cost < found.cost) found = s; } catch { /* 다른 벽 */ }
+    }
+    if (found) return found.rects;
+  }
+  return null;
+}
+// 직사각형 구간의 네 변에서 다른 직사각형(이어지는 구간·건물)에 닿은 부분을 뺀 나머지 벽. [변, 시작, 끝]이고 시작·끝은 x(남·북) 또는 y(동·서) 좌표입니다.
+function wallsLeft(r, others) {
+  return ['n', 's', 'w', 'e'].flatMap(side => {
+    const ew = side === 'e' || side === 'w', at = side === 'n' ? r.y : side === 's' ? r.y + r.d : side === 'w' ? r.x : r.x + r.w, lo = ew ? r.y : r.x, hi = lo + (ew ? r.d : r.w); let left = [[lo, hi]];
+    for (const o of others) {
+      const face = side === 'n' ? o.y + o.d : side === 's' ? o.y : side === 'w' ? o.x + o.w : o.x; if (Math.abs(face - at) > .05) continue;
+      const a = ew ? o.y : o.x, b = a + (ew ? o.d : o.w); left = left.flatMap(([p, q]) => [[p, Math.min(q, a)], [Math.max(p, b), q]]).filter(([p, q]) => q - p > .05);
+    }
+    return left.map(([p, q]) => [side, p, q]);
+  });
+}
+return { linkRoute, linkBuildings, wallsLeft };
+})();
 const spec = (() => {
 // 학교 설계 JSON을 읽고 보정합니다. 화면(DOM)이 필요 없어 Node에서도 그대로 돕니다.
 // 원칙: AI는 "무엇이 어디에 있는지"와 "고르는 이름"만 씁니다. 색·비례·디테일은 엔진이 정합니다.
+const { linkBuildings } = route;
 const PALETTES = {
   brick:  { name: '붉은 벽돌', wall: '#c4694a', wall2: '#fff0da', band: '#fff8ea', frame: '#ffffff', a: ['#ffc53d', '#2fb8ac', '#ff7a59'], roof: '#5fb58c', trim: '#7a3f33' },
   cream:  { name: '크림·민트', wall: '#ffe6bd', wall2: '#fff6e6', band: '#ffffff', frame: '#ffffff', a: ['#2fb8a6', '#ffb52e', '#ff7f6b'], roof: '#4fae97', trim: '#b98652' },
@@ -139,13 +225,19 @@ function normalize(input) {
     const a = buildings.find(b => b.id === (idMap[c.from] ?? c.from)), b = buildings.find(x => x.id === (idMap[c.to] ?? c.to));
     if (!a || !b || a === b) { say('fix', `연결통로 "${c.name ?? c.id}"의 양 끝 건물을 찾지 못해 뺐습니다.`); continue; }
     // 통로 위치는 두 건물의 마주 보는 벽에서 다시 계산합니다. AI가 좌표를 틀려도 벽에 붙습니다.
+    let id = String(c.id ?? 'link' + connections.length); while (connections.some(o => o.id === id)) id += '-2';
     const [l, r] = a.x < b.x ? [a, b] : [b, a], [n, s] = a.y < b.y ? [a, b] : [b, a];
     const y1 = Math.max(l.y, r.y), y2 = Math.min(l.y + l.d, r.y + r.d), x1 = Math.max(n.x, s.x), x2 = Math.min(n.x + n.w, s.x + s.w);
     const floors = (Array.isArray(c.fs) ? c.fs : [num(c.floor, 1)]).map(Number).filter(f => a.fs.includes(f) && b.fs.includes(f));
     if (!floors.length) floors.push(1);
-    if (y2 - y1 >= 2.4 && r.x > l.x + l.w) { const d = Math.min(clamp(num(c.d, 4), 2.4, 12), y2 - y1), y = clamp(num(c.y, (y1 + y2 - d) / 2), y1, y2 - d); connections.push({ id: String(c.id ?? 'link' + connections.length), name: String(c.name ?? '연결통로'), from: a.id, to: b.id, dir: 'x', x: l.x + l.w, y, w: r.x - l.x - l.w, d, fs: floors }); }
-    else if (x2 - x1 >= 2.4 && s.y > n.y + n.d) { const w = Math.min(clamp(num(c.w, 4), 2.4, 12), x2 - x1), x = clamp(num(c.x, (x1 + x2 - w) / 2), x1, x2 - w); connections.push({ id: String(c.id ?? 'link' + connections.length), name: String(c.name ?? '연결통로'), from: a.id, to: b.id, dir: 'z', x, y: n.y + n.d, w, d: s.y - n.y - n.d, fs: floors }); }
-    else say('warn', `연결통로 "${c.name ?? c.id}": 두 건물의 벽이 마주 보지 않아 뺐습니다.`);
+    if (y2 - y1 >= 2.4 && r.x > l.x + l.w) { const d = Math.min(clamp(num(c.d, 4), 2.4, 12), y2 - y1), y = clamp(num(c.y, (y1 + y2 - d) / 2), y1, y2 - d); connections.push({ id, name: String(c.name ?? '연결통로'), from: a.id, to: b.id, dir: 'x', x: l.x + l.w, y, w: r.x - l.x - l.w, d, fs: floors }); }
+    else if (x2 - x1 >= 2.4 && s.y > n.y + n.d) { const w = Math.min(clamp(num(c.w, 4), 2.4, 12), x2 - x1), x = clamp(num(c.x, (x1 + x2 - w) / 2), x1, x2 - w); connections.push({ id, name: String(c.name ?? '연결통로'), from: a.id, to: b.id, dir: 'z', x, y: n.y + n.d, w, d: s.y - n.y - n.d, fs: floors }); }
+    else {
+      // 벽이 마주 보지 않으면 꺾어서 잇습니다. 다른 건물과 같은 층의 통로는 피합니다.
+      const rects = linkBuildings(a, b, { site, avoid: [...buildings.filter(o => o !== a && o !== b), ...connections.filter(o => o.fs.some(f => floors.includes(f)))] }), name = String(c.name ?? '연결통로');
+      if (rects) { for (const q of rects) connections.push({ id, name, from: a.id, to: b.id, ...q, fs: floors }); say('fix', `연결통로 "${name}": 두 건물의 벽이 마주 보지 않아 꺾어서 이었습니다. 실제 모양과 비교해 주세요.`); }
+      else say('warn', `연결통로 "${name}": 두 건물 사이에 통로를 놓을 자리가 없어 뺐습니다.`);
+    }
   }
 
   // 통로 안에 만든 실은 그리지 않으므로 알려 줍니다.
@@ -315,7 +407,7 @@ function toCampus(input, current, stamp) {
     }
   }
   for (const b of live) for (const f of [...b.fs, ...Array.from({ length: b.bf || 0 }, (_, i) => -i - 1)]) before += (current.roomsFor?.(b.id, f) || []).filter(r => !['door', 'corridor', 'stairs', 'restroom'].includes(r.type) && isRoom(r.name)).length;
-  const connections = L.connections.map(c => ({ id: fresh(), name: cut(c.name, '연결통로'), from: idOf[c.from], to: idOf[c.to], ...box(c), fs: c.fs.slice().sort((a, b) => a - b).filter((f, i, a) => i === 0 || f === a[0] + i) }));
+  const linkId = {}, connections = L.connections.map(c => ({ id: linkId[c.id] ??= fresh(), name: cut(c.name, '연결통로'), from: idOf[c.from], to: idOf[c.to], ...box(c), fs: c.fs.slice().sort((a, b) => a - b).filter((f, i, a) => i === 0 || f === a[0] + i) }));
   const facilities = spec.facilities.slice(0, 200).map((f, i) => ({ id: `ai${stamp}-f${i}`, type: f.type, name: cut(f.name, '시설'), ...box(f) }));
   // 없어지는 건물·통로는 지우지 않고 '삭제됨'으로 남깁니다(OpenAI 초안과 같은 방식).
   const used = new Set(buildings.map(b => b.id)), gone = p => ({ id: p.id, ...(p.name ? { name: p.name } : {}), deleted: true, x: 0, y: 0, w: 1, d: 1, fs: [1] });
@@ -329,5 +421,5 @@ function toCampus(input, current, stamp) {
 }
 return { toCampus };
 })();
-return { toCampus: campus.toCampus, PROMPT: "당신은 학교 건물 배치 설계자입니다. 설명이나 첨부한 도면을 읽고 학교 배치를 JSON으로만 적으세요.\n\n**화면을 만들지 마세요.** HTML, JavaScript, React, three.js, SVG, 이미지, 캔버스(미리보기 앱)를 만들지 않습니다. 3D 그림은 이미 있는 전용 엔진이 그리고, 당신의 JSON은 그 엔진에 넣는 자료입니다. 색상값이나 3D 설명도 쓰지 않습니다. 답은 채팅 글로만 합니다.\n\n## 출력 순서\n1. 건물별·층별 실 이름과 개수, 전체 실 수를 짧은 목록으로 적습니다.\n2. 도면에서 흐리거나 가려 읽지 못한 이름은 짐작하지 말고 \"확인 필요 1\", \"확인 필요 2\"로 적고 목록에 표시합니다.\n3. 마지막에 JSON 하나를 코드 블록으로 출력합니다. 1번의 실 수와 같아야 합니다.\n\n도면을 첨부했다면 실의 순서와 건물 위치는 도면을 따르고, 북쪽 표시가 없으면 도면 위쪽을 북쪽으로 봅니다.\n\n## 좌표\n- 층은 1부터 셉니다. 지하는 rooms의 층을 \"-1\", \"-2\"로 씁니다.\n- 단위는 m. x는 동쪽, y는 남쪽으로 커집니다. 원점은 부지 북서쪽 모서리입니다.\n- 건물의 x, y는 북서쪽 모서리, w는 동서 폭, d는 남북 깊이입니다.\n- 건물은 북쪽에, 운동장과 정문은 남쪽에 둡니다. 건물끼리 6m 이상 띄웁니다. ㄱ자 건물은 두 건물의 벽을 딱 맞붙입니다.\n\n## 고를 수 있는 값(다른 값 금지)\n- design.palette: brick, cream, sky, coral, forest, heritage\n  (따로 말이 없으면 heritage)\n- design.trees: cherry, green, ginkgo, autumn, mixed (따로 말이 없으면 autumn)\n- 건물 kind: class, gym / facade: brick, panel, plaster / roof: flat, solar, garden\n- corridor: south, north(한쪽 복도), center(가운데 복도, 실이 양쪽)\n- 시설 type: field, stands, gate, green, walk, road, schoolpath, stairs\n\n## 치수 기준\n- 교실 한 칸은 폭 8m 안팎. 한쪽 복도 건물은 d 11~13, 가운데 복도 건물은 d 16~18.\n- 건물 폭 w = 한 줄에 놓이는 실 수 × 8 + 계단·화장실 12.\n- 체육관은 w 28~34, d 20~24, fs [1]. 운동장은 w 45~70, d 34~48.\n\n## 규칙\n1. 사용자가 준 실 이름을 빠짐없이, 고치지 말고 넣습니다. 같은 이름이 둘이면 두 번 씁니다. 주지 않은 실은 지어내지 않습니다.\n2. 계단, 화장실, 복도, 승강기는 rooms에 넣지 않습니다. 계단은 stairs(0~4), 승강기는 elevator(true/false)로 씁니다.\n3. rooms의 순서는 서쪽에서 동쪽입니다. center 복도는 앞 절반이 남쪽 줄, 뒤 절반이 북쪽 줄입니다.\n4. 모르는 치수는 위 기준으로 정합니다. 실제 학교 이름이나 사람 이름은 사용자가 준 것만 씁니다.\n5. 출력 전에 확인: 받은 실 수와 rooms에 적은 실 수가 같은가, 건물이 겹치지 않는가, 부지 안에 있는가.\n\n## 출력 예\n```json\n{\n  \"name\": \"새봄학교\",\n  \"design\": { \"palette\": \"heritage\", \"trees\": \"autumn\" },\n  \"site\": { \"x\": 0, \"y\": 0, \"w\": 120, \"d\": 105 },\n  \"buildings\": [\n    { \"id\": \"main\", \"name\": \"본관\", \"kind\": \"class\", \"x\": 16, \"y\": 16, \"w\": 44, \"d\": 17, \"fs\": [1, 2], \"facade\": \"brick\", \"roof\": \"solar\", \"corridor\": \"center\", \"entrance\": 50, \"stairs\": 2, \"elevator\": true },\n    { \"id\": \"annex\", \"name\": \"별관\", \"kind\": \"class\", \"x\": 70, \"y\": 16, \"w\": 28, \"d\": 12, \"fs\": [1], \"facade\": \"panel\", \"roof\": \"garden\", \"corridor\": \"north\", \"stairs\": 1, \"elevator\": false }\n  ],\n  \"connections\": [ { \"id\": \"link\", \"name\": \"연결통로\", \"from\": \"main\", \"to\": \"annex\", \"fs\": [1] } ],\n  \"facilities\": [\n    { \"id\": \"field\", \"type\": \"field\", \"name\": \"운동장\", \"x\": 10, \"y\": 50, \"w\": 56, \"d\": 40 },\n    { \"id\": \"gate\", \"type\": \"gate\", \"name\": \"정문\", \"x\": 74, \"y\": 97, \"w\": 12, \"d\": 6 }\n  ],\n  \"rooms\": {\n    \"main\": {\n      \"1\": [\"교무실\", \"행정실\", \"교장실\", \"보건실\", \"1학년 1반\", \"1학년 2반\"],\n      \"2\": [\"2학년 1반\", \"2학년 2반\", \"3학년 1반\", \"3학년 2반\", \"과학실\", \"음악실\"]\n    },\n    \"annex\": { \"1\": [\"도서관\", \"컴퓨터실\"] }\n  }\n}\n```\n\n## 마지막 확인\n답에는 짧은 실 목록과 JSON 코드 블록 하나만 있어야 합니다. 웹 페이지나 렌더러 코드를 쓰려 했다면 멈추고 JSON만 내세요.\n\n## 만들 학교\n(여기에 학교 이름, 건물, 층별 실 이름을 적거나 도면을 첨부하세요)\n" };
+return { toCampus: campus.toCampus, linkRoute: route.linkRoute, PROMPT: "당신은 학교 건물 배치 설계자입니다. 설명이나 첨부한 도면을 읽고 학교 배치를 JSON으로만 적으세요.\n\n**화면을 만들지 마세요.** HTML, JavaScript, React, three.js, SVG, 이미지, 캔버스(미리보기 앱)를 만들지 않습니다. 3D 그림은 이미 있는 전용 엔진이 그리고, 당신의 JSON은 그 엔진에 넣는 자료입니다. 색상값이나 3D 설명도 쓰지 않습니다. 답은 채팅 글로만 합니다.\n\n## 출력 순서\n1. 건물별·층별 실 이름과 개수, 전체 실 수를 짧은 목록으로 적습니다.\n2. 도면에서 흐리거나 가려 읽지 못한 이름은 짐작하지 말고 \"확인 필요 1\", \"확인 필요 2\"로 적고 목록에 표시합니다.\n3. 마지막에 JSON 하나를 코드 블록으로 출력합니다. 1번의 실 수와 같아야 합니다.\n\n도면을 첨부했다면 실의 순서와 건물 위치는 도면을 따르고, 북쪽 표시가 없으면 도면 위쪽을 북쪽으로 봅니다.\n\n## 좌표\n- 층은 1부터 셉니다. 지하는 rooms의 층을 \"-1\", \"-2\"로 씁니다.\n- 단위는 m. x는 동쪽, y는 남쪽으로 커집니다. 원점은 부지 북서쪽 모서리입니다.\n- 건물의 x, y는 북서쪽 모서리, w는 동서 폭, d는 남북 깊이입니다.\n- 건물은 북쪽에, 운동장과 정문은 남쪽에 둡니다. 건물끼리 6m 이상 띄웁니다. ㄱ자 건물은 두 건물의 벽을 딱 맞붙입니다.\n\n## 고를 수 있는 값(다른 값 금지)\n- design.palette: brick, cream, sky, coral, forest, heritage\n  (따로 말이 없으면 heritage)\n- design.trees: cherry, green, ginkgo, autumn, mixed (따로 말이 없으면 autumn)\n- 건물 kind: class, gym / facade: brick, panel, plaster / roof: flat, solar, garden\n- corridor: south, north(한쪽 복도), center(가운데 복도, 실이 양쪽)\n- 시설 type: field, stands, gate, green, walk, road, schoolpath, stairs\n\n## 치수 기준\n- 교실 한 칸은 폭 8m 안팎. 한쪽 복도 건물은 d 11~13, 가운데 복도 건물은 d 16~18.\n- 건물 폭 w = 한 줄에 놓이는 실 수 × 8 + 계단·화장실 12.\n- 체육관은 w 28~34, d 20~24, fs [1]. 운동장은 w 45~70, d 34~48.\n\n## 규칙\n1. 사용자가 준 실 이름을 빠짐없이, 고치지 말고 넣습니다. 같은 이름이 둘이면 두 번 씁니다. 주지 않은 실은 지어내지 않습니다.\n2. 계단, 화장실, 복도, 승강기는 rooms에 넣지 않습니다. 계단은 stairs(0~4), 승강기는 elevator(true/false)로 씁니다.\n3. rooms의 순서는 서쪽에서 동쪽입니다. center 복도는 앞 절반이 남쪽 줄, 뒤 절반이 북쪽 줄입니다.\n4. 모르는 치수는 위 기준으로 정합니다. 실제 학교 이름이나 사람 이름은 사용자가 준 것만 씁니다.\n5. 출력 전에 확인: 받은 실 수와 rooms에 적은 실 수가 같은가, 건물이 겹치지 않는가, 부지 안에 있는가.\n\n## 출력 예\n```json\n{\n  \"name\": \"새봄학교\",\n  \"design\": { \"palette\": \"heritage\", \"trees\": \"autumn\" },\n  \"site\": { \"x\": 0, \"y\": 0, \"w\": 120, \"d\": 105 },\n  \"buildings\": [\n    { \"id\": \"main\", \"name\": \"본관\", \"kind\": \"class\", \"x\": 16, \"y\": 16, \"w\": 44, \"d\": 17, \"fs\": [1, 2], \"facade\": \"brick\", \"roof\": \"solar\", \"corridor\": \"center\", \"entrance\": 50, \"stairs\": 2, \"elevator\": true },\n    { \"id\": \"annex\", \"name\": \"별관\", \"kind\": \"class\", \"x\": 70, \"y\": 16, \"w\": 28, \"d\": 12, \"fs\": [1], \"facade\": \"panel\", \"roof\": \"garden\", \"corridor\": \"north\", \"stairs\": 1, \"elevator\": false }\n  ],\n  \"connections\": [ { \"id\": \"link\", \"name\": \"연결통로\", \"from\": \"main\", \"to\": \"annex\", \"fs\": [1] } ],\n  \"facilities\": [\n    { \"id\": \"field\", \"type\": \"field\", \"name\": \"운동장\", \"x\": 10, \"y\": 50, \"w\": 56, \"d\": 40 },\n    { \"id\": \"gate\", \"type\": \"gate\", \"name\": \"정문\", \"x\": 74, \"y\": 97, \"w\": 12, \"d\": 6 }\n  ],\n  \"rooms\": {\n    \"main\": {\n      \"1\": [\"교무실\", \"행정실\", \"교장실\", \"보건실\", \"1학년 1반\", \"1학년 2반\"],\n      \"2\": [\"2학년 1반\", \"2학년 2반\", \"3학년 1반\", \"3학년 2반\", \"과학실\", \"음악실\"]\n    },\n    \"annex\": { \"1\": [\"도서관\", \"컴퓨터실\"] }\n  }\n}\n```\n\n## 마지막 확인\n답에는 짧은 실 목록과 JSON 코드 블록 하나만 있어야 합니다. 웹 페이지나 렌더러 코드를 쓰려 했다면 멈추고 JSON만 내세요.\n\n## 만들 학교\n(여기에 학교 이름, 건물, 층별 실 이름을 적거나 도면을 첨부하세요)\n" };
 })();

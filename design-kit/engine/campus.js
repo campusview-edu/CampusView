@@ -45,7 +45,7 @@ export function toCampus(input, current, stamp) {
     }
   }
   for (const b of live) for (const f of [...b.fs, ...Array.from({ length: b.bf || 0 }, (_, i) => -i - 1)]) before += (current.roomsFor?.(b.id, f) || []).filter(r => !['door', 'corridor', 'stairs', 'restroom'].includes(r.type) && isRoom(r.name)).length;
-  const connections = L.connections.map(c => ({ id: fresh(), name: cut(c.name, '연결통로'), from: idOf[c.from], to: idOf[c.to], ...box(c), fs: c.fs.slice().sort((a, b) => a - b).filter((f, i, a) => i === 0 || f === a[0] + i) }));
+  const linkId = {}, connections = L.connections.map(c => ({ id: linkId[c.id] ??= fresh(), name: cut(c.name, '연결통로'), from: idOf[c.from], to: idOf[c.to], ...box(c), fs: c.fs.slice().sort((a, b) => a - b).filter((f, i, a) => i === 0 || f === a[0] + i) }));
   const facilities = spec.facilities.slice(0, 200).map((f, i) => ({ id: `ai${stamp}-f${i}`, type: f.type, name: cut(f.name, '시설'), ...box(f) }));
   // 없어지는 건물·통로는 지우지 않고 '삭제됨'으로 남깁니다(OpenAI 초안과 같은 방식).
   const used = new Set(buildings.map(b => b.id)), gone = p => ({ id: p.id, ...(p.name ? { name: p.name } : {}), deleted: true, x: 0, y: 0, w: 1, d: 1, fs: [1] });

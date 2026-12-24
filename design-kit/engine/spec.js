@@ -1,5 +1,6 @@
 // 학교 설계 JSON을 읽고 보정합니다. 화면(DOM)이 필요 없어 Node에서도 그대로 돕니다.
 // 원칙: AI는 "무엇이 어디에 있는지"와 "고르는 이름"만 씁니다. 색·비례·디테일은 엔진이 정합니다.
+import { linkBuildings } from './route.js';
 export const PALETTES = {
   brick:  { name: '붉은 벽돌', wall: '#c4694a', wall2: '#fff0da', band: '#fff8ea', frame: '#ffffff', a: ['#ffc53d', '#2fb8ac', '#ff7a59'], roof: '#5fb58c', trim: '#7a3f33' },
   cream:  { name: '크림·민트', wall: '#ffe6bd', wall2: '#fff6e6', band: '#ffffff', frame: '#ffffff', a: ['#2fb8a6', '#ffb52e', '#ff7f6b'], roof: '#4fae97', trim: '#b98652' },
@@ -135,13 +136,19 @@ export function normalize(input) {
     const a = buildings.find(b => b.id === (idMap[c.from] ?? c.from)), b = buildings.find(x => x.id === (idMap[c.to] ?? c.to));
     if (!a || !b || a === b) { say('fix', `연결통로 "${c.name ?? c.id}"의 양 끝 건물을 찾지 못해 뺐습니다.`); continue; }
     // 통로 위치는 두 건물의 마주 보는 벽에서 다시 계산합니다. AI가 좌표를 틀려도 벽에 붙습니다.
+    let id = String(c.id ?? 'link' + connections.length); while (connections.some(o => o.id === id)) id += '-2';
     const [l, r] = a.x < b.x ? [a, b] : [b, a], [n, s] = a.y < b.y ? [a, b] : [b, a];
     const y1 = Math.max(l.y, r.y), y2 = Math.min(l.y + l.d, r.y + r.d), x1 = Math.max(n.x, s.x), x2 = Math.min(n.x + n.w, s.x + s.w);
     const floors = (Array.isArray(c.fs) ? c.fs : [num(c.floor, 1)]).map(Number).filter(f => a.fs.includes(f) && b.fs.includes(f));
     if (!floors.length) floors.push(1);
-    if (y2 - y1 >= 2.4 && r.x > l.x + l.w) { const d = Math.min(clamp(num(c.d, 4), 2.4, 12), y2 - y1), y = clamp(num(c.y, (y1 + y2 - d) / 2), y1, y2 - d); connections.push({ id: String(c.id ?? 'link' + connections.length), name: String(c.name ?? '연결통로'), from: a.id, to: b.id, dir: 'x', x: l.x + l.w, y, w: r.x - l.x - l.w, d, fs: floors }); }
-    else if (x2 - x1 >= 2.4 && s.y > n.y + n.d) { const w = Math.min(clamp(num(c.w, 4), 2.4, 12), x2 - x1), x = clamp(num(c.x, (x1 + x2 - w) / 2), x1, x2 - w); connections.push({ id: String(c.id ?? 'link' + connections.length), name: String(c.name ?? '연결통로'), from: a.id, to: b.id, dir: 'z', x, y: n.y + n.d, w, d: s.y - n.y - n.d, fs: floors }); }
-    else say('warn', `연결통로 "${c.name ?? c.id}": 두 건물의 벽이 마주 보지 않아 뺐습니다.`);
+    if (y2 - y1 >= 2.4 && r.x > l.x + l.w) { const d = Math.min(clamp(num(c.d, 4), 2.4, 12), y2 - y1), y = clamp(num(c.y, (y1 + y2 - d) / 2), y1, y2 - d); connections.push({ id, name: String(c.name ?? '연결통로'), from: a.id, to: b.id, dir: 'x', x: l.x + l.w, y, w: r.x - l.x - l.w, d, fs: floors }); }
+    else if (x2 - x1 >= 2.4 && s.y > n.y + n.d) { const w = Math.min(clamp(num(c.w, 4), 2.4, 12), x2 - x1), x = clamp(num(c.x, (x1 + x2 - w) / 2), x1, x2 - w); connections.push({ id, name: String(c.name ?? '연결통로'), from: a.id, to: b.id, dir: 'z', x, y: n.y + n.d, w, d: s.y - n.y - n.d, fs: floors }); }
+    else {
+      // 벽이 마주 보지 않으면 꺾어서 잇습니다. 다른 건물과 같은 층의 통로는 피합니다.
+      const rects = linkBuildings(a, b, { site, avoid: [...buildings.filter(o => o !== a && o !== b), ...connections.filter(o => o.fs.some(f => floors.includes(f)))] }), name = String(c.name ?? '연결통로');
+      if (rects) { for (const q of rects) connections.push({ id, name, from: a.id, to: b.id, ...q, fs: floors }); say('fix', `연결통로 "${name}": 두 건물의 벽이 마주 보지 않아 꺾어서 이었습니다. 실제 모양과 비교해 주세요.`); }
+      else say('warn', `연결통로 "${name}": 두 건물 사이에 통로를 놓을 자리가 없어 뺐습니다.`);
+    }
   }
 
   // 통로 안에 만든 실은 그리지 않으므로 알려 줍니다.

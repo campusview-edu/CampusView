@@ -279,7 +279,7 @@ class Page(unittest.TestCase):
     def test_edit_panel_sits_right_above_the_3d_canvas_and_versions_were_raised(self):
         index = (WEB / 'index.html').read_text(encoding='utf-8')
         self.assertLess(index.index('id="solidPanel"'), index.index('id="bar3d"'))
-        for needle in ('style.css?v=18', 'app.js?v=40', 'devices-map.js?v=8', 'map3d.js?v=13'):
+        for needle in ('style.css?v=19', 'app.js?v=41', 'devices-map.js?v=9', 'map3d.js?v=14', 'place.js?v=1'):
             self.assertIn(needle, index)
 
 

@@ -3,6 +3,7 @@ import * as T from 'three';
 import { Batch, M, mix, rng } from './batch.js';
 import { PALETTES } from './spec.js';
 import { bind } from './shaders.js';
+import { wallsLeft } from './route.js';
 import { planter } from './building.js';
 
 const PAD = 34; // 부지 밖으로 더 그리는 폭(m)
@@ -112,8 +113,13 @@ export function buildSite(L, mats, U, blds) {
   // 연결통로
   const props = bind(new T.Mesh(q.geometry(), mats.main)); props.frustumCulled = false; root.add(props); const links = [];
   for (const c of L.connections) for (const f of c.fs) {
-    const q = new Batch(), y = .45 + (f - 1) * 3.6, cx = c.x + c.w / 2, cz = c.y + c.d / 2, x = c.dir === 'x'; q.when(.9); q.box(cx, y - .34, cz, c.w + .1, .36, c.d, pal.band, M.paint, .05).box(cx, y + 2.9, cz, c.w + .1, .34, c.d + .5, pal.a[1], M.satin, .1);
-    for (const k of [-1, 1]) { x ? q.box(cx, y, c.y + c.d / 2 + k * (c.d / 2 - .1), c.w, 2.9, .06, '#ffffff', M.glass, .01) : q.box(c.x + c.w / 2 + k * (c.w / 2 - .1), y, cz, .06, 2.9, c.d, '#ffffff', M.glass, .01); const len = x ? c.w : c.d, n = Math.max(1, Math.round(len / 1.4)); for (let i = 0; i <= n; i++) { const o = -len / 2 + len * i / n; x ? q.box(cx + o, y, cz + k * (c.d / 2 - .06), .09, 2.9, .14, '#ffffff', M.satin, .02) : q.box(cx + k * (c.w / 2 - .06), y, cz + o, .14, 2.9, .09, '#ffffff', M.satin, .02); } x ? q.box(cx, y + 1, cz + k * (c.d / 2 - .04), c.w, .1, .14, pal.a[0], M.satin, .03) : q.box(cx + k * (c.w / 2 - .04), y + 1, cz, .14, .1, c.d, pal.a[0], M.satin, .03); }
+    const q = new Batch(), y = .45 + (f - 1) * 3.6, cx = c.x + c.w / 2, cz = c.y + c.d / 2, x = c.dir === 'x', near = [...L.buildings, ...L.connections.filter(o => o !== c && o.id === c.id && o.fs.includes(f))]; q.when(.9); q.box(cx, y - .34, cz, c.w + .1, .36, c.d, pal.band, M.paint, .05).box(cx, y + 2.9, cz, c.w + .1, .34, c.d + .5, pal.a[1], M.satin, .1);
+    // 유리벽은 건물이나 이어지는 구간에 닿지 않은 변에만 세웁니다(꺾이는 모서리는 바깥쪽 두 변이 막힘).
+    for (const [side, u0, u1] of wallsLeft(c, near)) {
+      const ns = side === 'n' || side === 's', k = side === 'n' || side === 'w' ? 1 : -1, at = (side === 'n' ? c.y : side === 's' ? c.y + c.d : side === 'w' ? c.x : c.x + c.w), len = u1 - u0, m = (u0 + u1) / 2, n = Math.max(1, Math.round(len / 1.4));
+      const bar = (o, h0, a, h, t, off, col, mat, rr) => ns ? q.box(o, h0, at + k * off, a, h, t, col, mat, rr) : q.box(at + k * off, h0, o, t, h, a, col, mat, rr);
+      bar(m, y, len, 2.9, .06, .1, '#ffffff', M.glass, .01); for (let i = 0; i <= n; i++) bar(u0 + len * i / n, y, .09, 2.9, .14, .06, '#ffffff', M.satin, .02); bar(m, y + 1, len, .1, .14, .04, pal.a[0], M.satin, .03);
+    }
     if (f > 1 && (x ? c.w : c.d) > 5) for (const k of [-1, 1]) q.cyl(cx + (x ? 0 : k * 1.2), 0, cz + (x ? k * 1.2 : 0), .22, y - .3, '#fffaf0', M.satin, 16);
     const m = bind(new T.Mesh(q.geometry(), mats.main)); m.userData.link = { f, from: c.from, to: c.to, box: c }; links.push(m); root.add(m);
   }
