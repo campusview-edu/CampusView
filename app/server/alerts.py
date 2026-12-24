@@ -227,7 +227,7 @@ def alerts_for(db, ctx):
     s = settings(db)
     if not s['enabled'] or ctx['tier'] == 'public':
         return []
-    managers = set(tt.settings(db)['managers'])
+    managers = {p['id'] for p in tt.grants.holders(db, 'timetable')}
     t = today()
     acked = {r['key'] for r in db.execute('SELECT key FROM cal_alert_acks WHERE who=?', (ctx['uid'],))}
     out = []
@@ -510,7 +510,7 @@ def get(handler, db, path):
             return handler.fail(401 if ctx['tier'] == 'public' else 403, '관리자 또는 시간표 담당 선생님만 볼 수 있습니다.')
         s = settings(db)
         out = {'settings': s, 'defaults': default_settings(), 'isAdmin': ctx['tier'] == 'admin', 'today': today().isoformat(),
-               'staff': _staff_choices(db), 'managers': tt.settings(db)['managers'], 'upcoming': preview(db, s),
+               'staff': _staff_choices(db), 'managers': [p['id'] for p in tt.grants.holders(db, 'timetable')], 'upcoming': preview(db, s),
                'categories': CATEGORIES}
         if ctx['tier'] == 'admin':
             out['neis'] = neis_info(db, handler.store.staff_vault)

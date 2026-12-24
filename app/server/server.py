@@ -78,6 +78,9 @@ pcs = _module('pcs')
 pcs.bind(staff, devices, reminders, features)
 roster = _module('roster')
 roster.bind(staff, timetable)
+grants = _module('grants')
+grants.bind(staff, timetable, features)
+staff.grants = features.grants = timetable.grants = grants
 SCHEMA = 'campusview-v3'
 # 예전(v2) 백업·저장본을 알아보기 위한 식별자 값이다. 학교 이름(지명)과 무관하며, 값을 바꾸면 옛 백업을 못 읽는다.
 LEGACY_SCHEMA = 'geoje-jungang-v2'
@@ -660,7 +663,8 @@ class Handler(BaseHTTPRequestHandler):
             pass            # written to status.json, which the screen reads
 
     def sees_cameras(self, db):
-        return features.may_see_cameras(db, staff.viewer_tier(self, db)[0])
+        tier, _, me = staff.viewer_tier(self, db)
+        return features.may_see_cameras(db, tier, me)
 
     def require_admin(self, db, mutation=False):
         session = self.session(db)
@@ -698,6 +702,8 @@ class Handler(BaseHTTPRequestHandler):
                     return roster.get(self, db, path)
                 if path == '/api/features':
                     return features.get(self, db)
+                if path == '/api/grants':
+                    return grants.get(self, db)
                 if path.startswith('/api/timetable/'):
                     return timetable.get(self, db, path)
                 if path.startswith('/api/swaps/'):
@@ -761,7 +767,7 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r'/props/((?:icons/(?:top|device)|textures)/[a-z0-9_]{1,40}\.svg)', path)
         if m:
             return self.send_static('props/' + m[1]) if (ROOT / 'dist/props' / m[1]).is_file() else self.fail(404, '파일이 없습니다.')
-        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/place.js': 'place.js', '/ai-school.js': 'ai-school.js', '/guide.js': 'guide.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/reminders.js': 'reminders.js', '/tray.js': 'tray.js', '/hours.js': 'hours.js', '/maker.js': 'maker.js', '/setup.js': 'setup.js', '/map3d.js': 'map3d.js', '/ui.js': 'ui.js', '/ui.css': 'ui.css', '/CampusTray.exe': 'CampusTray.exe', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
+        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/place.js': 'place.js', '/ai-school.js': 'ai-school.js', '/guide.js': 'guide.js', '/grants.js': 'grants.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/reminders.js': 'reminders.js', '/tray.js': 'tray.js', '/hours.js': 'hours.js', '/maker.js': 'maker.js', '/setup.js': 'setup.js', '/map3d.js': 'map3d.js', '/ui.js': 'ui.js', '/ui.css': 'ui.css', '/CampusTray.exe': 'CampusTray.exe', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
         if path not in allowed or (path == '/CampusTray.exe' and not (ROOT / 'dist/CampusTray.exe').exists()):
             return self.fail(404, '파일이 없습니다.')
         if path in ('/', '/index.html') or path in LOCKED_FILES:
@@ -919,6 +925,8 @@ class Handler(BaseHTTPRequestHandler):
                 return server_names.mutate(self, db, data)
             if path == '/api/features' and self.command == 'POST':
                 return features.save(self, db, data)
+            if path == '/api/grants' and self.command == 'POST':
+                return grants.save(self, db, session, data)
             if path == '/api/update-settings' and self.command == 'POST':
                 if not isinstance(data.get('enabled'), bool):
                     return self.fail(400, '설정 형식이 올바르지 않습니다.')

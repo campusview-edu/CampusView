@@ -14,7 +14,7 @@ class Features(Base):
         status, out = self.client().get('/api/features')
         self.assertEqual(status, 200, out)
         self.assertEqual(out['features'], {'seats': 'on', 'staff': 'on', 'printers': 'on', 'assets': 'on', 'cctv': 'staff', 'timetable': 'on', 'reminders': 'on'})
-        self.assertEqual(out['choices']['cctv'], ['staff', 'all', 'admin', 'off'])
+        self.assertEqual(out['choices']['cctv'], ['staff', 'all', 'picked', 'admin', 'off'])
 
     def test_only_admin_can_change(self):
         status, _ = self.client().post('/api/features', {'features': {'staff': 'off'}}, csrf='')

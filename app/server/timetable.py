@@ -917,11 +917,18 @@ def rooms_for(db, s):
 
 
 # ------------------------------------------------------------------ access
+grants = None                       # set by server.py
+
+
 def roles(handler, db):
     """(tier, who, staff row, can manage)."""
     tier, who, me = staff.viewer_tier(handler, db)
-    manage = tier == 'admin' or (me is not None and me['id'] in settings(db)['managers'])
+    manage = tier == 'admin' or grants.allowed(db, 'timetable', me)
     return tier, who, me, manage
+
+
+def can_make(db, me, manage):
+    return manage or grants.allowed(db, 'maker', me)
 
 
 def can_see(db, tier):
@@ -958,7 +965,7 @@ def get(handler, db, path):
     s = settings(db)
     query = parse_qs(urlsplit(handler.path).query)
     if path == '/api/timetable/data':
-        base = {'canManage': manage, 'me': me['id'] if me else None, 'tier': tier}
+        base = {'canManage': manage, 'canMake': can_make(db, me, manage), 'me': me['id'] if me else None, 'tier': tier}
         if not can_see(db, tier):
             return handler.reply(200, {**base, 'hidden': True, 'version': None, 'settings': public_settings(s)})
         return handler.reply(200, {**base, 'hidden': False, **view_data(db, version(db, status='current'), s)})
@@ -1016,10 +1023,10 @@ def standard_rows(slots):
 
 
 # ------------------------------------------------------------------ writes
-def _authorize(handler, db):
+def _authorize(handler, db, making=False):
     tier, who, me, manage = roles(handler, db)
-    if not manage:
-        handler.fail(401 if tier == 'public' else 403, '관리자 또는 시간표 담당 선생님만 바꿀 수 있습니다.')
+    if not (can_make(db, me, manage) if making else manage):
+        handler.fail(401 if tier == 'public' else 403, '관리자 또는 권한을 받은 선생님만 바꿀 수 있습니다.')
         return None
     if tier == 'admin':
         session = handler.session(db)

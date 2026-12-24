@@ -379,7 +379,7 @@
        <div><b>② 올리고 확인하기</b>겹치는 수업, 교시 수, 같은 이름의 선생님, 달라진 칸을 확인합니다.</div>
        <div><b>③ 확정하기</b>기준일을 정해 확정하면 모든 선생님 화면에 새 시간표가 보입니다.</div></div>
       <div class="tt-box"><h4>시간표 파일 올리기</h4>
-       <div class="tt-bar"><input type="file" id="ttFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+       <div class="tt-bar"><div class="ui-drop" data-kind="엑셀(.xlsx)"><input type="file" id="ttFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></div>
         <select id="ttSource"><option>NEIS 내보내기</option><option>고친 엑셀</option><option>기타</option></select>
         <button type="button" class="primary" id="ttImport">가져와서 확인하기</button></div>
        <p class="tt-note">지금 시간표: ${cur ? `<b>${h(cur.label)}</b> (기준일 ${h(cur.baseDate || '-')})` : '없음'}. 새 파일을 올리면 확정하지 않은 초안은 새 파일로 바뀝니다.
@@ -496,12 +496,11 @@
        <button type="button" id="tsAddRule" ${info.rooms.length ? '' : 'disabled'}>＋ 규칙 추가</button>
        ${admin ? `<h4>시간표를 볼 수 있는 사람</h4>
         <label><select id="tsVis"><option value="all" ${s.visibility === 'all' ? 'selected' : ''}>CampusView를 여는 누구나</option><option value="staff" ${s.visibility === 'staff' ? 'selected' : ''}>교직원 로그인한 사람만</option></select></label>
-        <h4>시간표 담당 선생님</h4><p class="tt-note">고른 선생님은 교직원 로그인 후 시간표를 올리고 확정할 수 있습니다.</p>
-        <div class="tt-people">${info.staff.slice().sort((a, b) => ko(a.name, b.name)).map(p => `<label><input type="checkbox" data-mgr="${h(p.id)}" ${s.managers.includes(p.id) ? 'checked' : ''}>${h(p.name)} <span class="tt-note">${h(p.subject || p.dept)}</span></label>`).join('')
-          || '<span class="tt-note">교직원 명렬이 비어 있습니다.</span>'}</div>` : ''}
+        <h4>시간표 담당 선생님</h4><p class="tt-note">시간표를 만들거나 확정할 사람은 부장교사·부서·개인으로 고를 수 있습니다.</p><button type="button" data-open-grants>권한에서 정하기</button>` : ''}
        <div class="tt-bar"><button type="button" class="primary" id="tsSave">시간표 설정 저장</button><span id="tsMsg" class="tt-note"></span></div></div>`;
       box.querySelector('#tsAddRule').onclick = () => { collect(); rules.push({ subject: '', roomId: info.rooms[0]?.id || '' }); draw(); };
       box.querySelectorAll('[data-rdel]').forEach(b => { b.onclick = () => { collect(); rules.splice(+b.dataset.rdel, 1); draw(); }; });
+      box.querySelector('[data-open-grants]')?.addEventListener('click', () => window.CampusGrants.open());
       box.querySelector('#tsSave').onclick = save;
     };
     async function save() {
@@ -514,7 +513,7 @@
         periods: Object.fromEntries(grades.map(g => [g, days.map(d => +box.querySelector(`[data-g="${g}"][data-d="${d}"]`).value || 0)])),
         times, subjectRooms: rules.filter(r => r.subject)
       };
-      if (admin) { next.visibility = box.querySelector('#tsVis').value; next.managers = [...box.querySelectorAll('[data-mgr]:checked')].map(x => x.dataset.mgr); }
+      if (admin) { next.visibility = box.querySelector('#tsVis').value; }
       msg.classList.remove('st-error'); msg.textContent = '저장하는 중…';
       try {
         const out = await api('/settings', { settings: next });
@@ -531,7 +530,7 @@
   if (setMenu && setBody) {
     setMenu.insertAdjacentHTML('beforeend', '<button type="button" data-sec="timetable" data-feature="timetable">시간표</button>');
     setBody.insertAdjacentHTML('beforeend', `<section data-sec="timetable" hidden><h3>시간표</h3>
-      <p class="hm-lead">이 학교의 수업 요일, 학년·요일별 교시 수, 시작 시각, 과목별 교실, 시간표를 볼 수 있는 사람과 담당 선생님을 정합니다.</p><div id="ttSchoolSet"></div>
+      <p class="hm-lead">이 학교의 수업 요일, 학년·요일별 교시 수, 시작 시각, 과목별 교실, 시간표를 볼 수 있는 사람을 정합니다.</p><div id="ttSchoolSet"></div>
       <h3 style="margin-top:22px">날짜별 교체</h3><p class="hm-lead">선생님 교체 요청을 받을지, 누가 승인할지, 신청서 제목·결재란과 학교 신청서 양식(HWPX)을 정합니다.</p><div id="swSchoolSet"></div></section>`);
     setMenu.addEventListener('click', async e => {
       if (!e.target.closest('[data-sec="timetable"]')) return;

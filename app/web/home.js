@@ -195,9 +195,10 @@
     });
   }
   // CCTV는 서버도 같은 기준으로 자료를 보냅니다(features.py may_see_cameras).
-  const on = k => features[k] !== 'off' && !(k === 'cctv' && !isAdmin() && (features.cctv === 'admin' || (features.cctv === 'staff' && !body.classList.contains('has-staff'))));
+  const on = k => features[k] !== 'off' && !(k === 'cctv' && !isAdmin() && (features.cctv === 'admin' || (features.cctv === 'staff' && !body.classList.contains('has-staff')) || (features.cctv === 'picked' && !(seesCameras && body.classList.contains('has-staff')))));
+  let seesCameras = false;                    // 「권한을 받은 사람만」일 때 이 로그인이 볼 수 있는지(서버의 답)
   async function loadFeatures() {
-    try { features = (await window.CampusAPI.request('/api/features')).features; } catch { /* 기본값(모두 사용)으로 둡니다 */ }
+    try { const r = await window.CampusAPI.request('/api/features'); features = r.features; seesCameras = r.seesCameras; } catch { /* 기본값(모두 사용)으로 둡니다 */ }
     applyFeatures(); refreshView();
   }
 
@@ -424,7 +425,7 @@
       <p class="hm-lead">우리 학교에서 쓰는 기능만 켜 두세요. 끈 기능은 메뉴와 홈 화면에서 빠지고, 저장된 자료는 지워지지 않아 다시 켜면 그대로 보입니다.</p>
       ${FEAT.map(([k, t, d]) => `<label class="hm-feat"><span><b>${t}</b><small>${d}</small></span><input type="checkbox" id="feat-${k}"></label>`).join('')}
       <label class="hm-feat"><span><b>CCTV</b><small>볼 수 없는 사람에게는 서버가 CCTV 위치 자료를 보내지 않습니다. 「모두에게」로 두면 학교 네트워크에 연결된 누구나 로그인 없이 봅니다.</small></span>
-       <select id="feat-cctv"><option value="staff">교직원 로그인한 사람만</option><option value="all">모두에게 보이기</option><option value="admin">관리자만 보기</option><option value="off">쓰지 않음</option></select></label>
+       <select id="feat-cctv"><option value="staff">교직원 로그인한 사람만</option><option value="all">모두에게 보이기</option><option value="picked">권한을 받은 사람만(「권한」에서 고르기)</option><option value="admin">관리자만 보기</option><option value="off">쓰지 않음</option></select></label>
       <button class="primary" id="featSave" type="button">사용할 기능 저장</button><p id="featMsg" role="status"></p></section>
      <section data-sec="brand" hidden><h3>학교 이름·교표</h3><p class="hm-lead">화면 왼쪽 위와 지도 아래에 보이는 학교 이름과 교표입니다.</p></section>
      <section data-sec="lock" hidden><h3>조회 비밀번호·첫 화면 로그인 창</h3></section>
@@ -461,6 +462,8 @@
   // 백업·복원: 머리글의 백업 단추, 왼쪽의 불러오기 단추, 관리자 메뉴의 저장 이력을 한 곳에 둡니다.
   const backup = sec('backup');
   ['export', 'import', 'jsonFile'].forEach(id => { const n = el(id); if (n) { n.removeAttribute('data-admin-only'); backup.append(n); } });
+  // [백업 데이터 불러오기]도 끌어다 놓을 수 있게 같은 상자에 담습니다.
+  if (el('import') && el('jsonFile')) { const z = document.createElement('div'); z.className = 'ui-drop'; z.dataset.kind = '백업 JSON'; el('jsonFile').accept = 'application/json,.json'; el('import').before(z); z.append(el('import'), el('jsonFile')); }
   const tools = el('adminTools');
   if (tools && el('adminLogout')) {
     let n = el('adminLogout').nextSibling;
@@ -577,7 +580,7 @@
   let wasAdmin = isAdmin(), wasStaff = body.classList.contains('has-staff');
   new MutationObserver(() => {
     const signed = body.classList.contains('has-staff');
-    if (signed !== wasStaff) { wasStaff = signed; applyFeatures(); if (isAdmin() === wasAdmin) refreshView(); }
+    if (signed !== wasStaff) { wasStaff = signed; applyFeatures(); if (signed && features.cctv === 'picked') loadFeatures(); if (isAdmin() === wasAdmin) refreshView(); }
     const now = isAdmin(); if (now === wasAdmin) return; wasAdmin = now;
     if (!now) { setEdit(false); if (el('settingsDialog').open) el('settingsDialog').close(); }
     if (view === 'admin' && !now) window.history.replaceState(null, '', '#home');
@@ -586,7 +589,7 @@
   }).observe(body, { attributes: true, attributeFilter: ['class'] });
   setInterval(() => { if (view !== 'map' && !document.hidden && !window.CampusUI.current()) { if (view === 'home') renderHome(); else renderAdmin(); } }, 5000);
 
-  window.CampusHome = { show, mark, view: () => view, openSettings, features: () => ({ ...features }) };
+  window.CampusHome = { show, mark, view: () => view, openSettings, reloadFeatures: loadFeatures, features: () => ({ ...features }) };
   apply(location.hash.slice(1) || 'home');
   loadFeatures(); refreshData();
 })();

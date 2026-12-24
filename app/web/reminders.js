@@ -260,7 +260,7 @@
       ${c.closed ? '' : `<section class="ui-section"><h2>이수증 올리기</h2><form class="ui-form" id="trUpload">
         <fieldset><legend>이수한 연수 <small>한 이수증에 여러 연수가 있으면 모두 체크</small></legend><div class="ui-checks" id="trCourses">${c.courses.map(check).join('')}</div></fieldset>
         ${info.blocked ? '' : '<div class="ui-bar"><input id="trCourseName" maxlength="80" placeholder="목록에 없는 연수 이름" aria-label="목록에 없는 연수 이름"><button type="button" data-tr="course">목록에 직접 추가</button></div>'}
-        <label class="ui-field">이수증 파일 <small>PDF, ${Math.floor(info.maxBytes / 1048576)}MB까지. 체크한 연수에 전에 올린 파일이 있으면 새 파일로 바뀝니다.</small><input type="file" name="pdf" accept="application/pdf,.pdf" required></label>
+        <label class="ui-field">이수증 파일 <small>PDF, ${Math.floor(info.maxBytes / 1048576)}MB까지. 체크한 연수에 전에 올린 파일이 있으면 새 파일로 바뀝니다.</small><div class="ui-drop" data-kind="PDF"><input type="file" name="pdf" accept="application/pdf,.pdf" required></div></label>
         <div class="ui-bar end"><button type="submit" class="primary">올리기</button></div></form></section>`}
       <section class="ui-section"><h2>내가 올린 파일</h2>${c.myFiles.length ? `<ul class="ui-rows">${c.myFiles.map(f => `<li class="ui-row wide"><div><b>${h(f.path.split('/').pop())}</b><small>${h(f.courses.map(x => x.name).join(', '))} · ${size(f.size)} · ${h(when(f.uploadedAt))}</small></div>
         <div class="ui-row-actions">${link(f)}${c.closed ? '' : `<button type="button" class="ui-danger" data-delete="${h(f.fileId)}">지우기</button>`}</div></li>`).join('')}</ul>` : '<p class="ui-empty">아직 올린 파일이 없습니다.</p>'}</section>`;

@@ -65,7 +65,7 @@
    <p id="dvStatus" role="status"></p>
    <fieldset id="dvXlsx" hidden><legend>엑셀로 프린터 목록 올리기</legend>
     <p class="dv-muted">[엑셀 양식 내려받기]로 받은 파일(현재 목록이 들어 있음)을 고쳐서 올립니다. IP 주소가 같은 프린터는 엑셀 내용으로 수정되고, <b>빈 칸은 기존 값을 그대로 둡니다.</b> 엑셀에서 지운 줄의 프린터는 삭제되지 않습니다.</p>
-    <input id="dvXlsxFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+    <div class="ui-drop" data-kind="엑셀(.xlsx)"><input id="dvXlsxFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></div>
     <button id="dvXlsxClose">닫기</button>
     <div id="dvXlsxOut"></div>
    </fieldset>

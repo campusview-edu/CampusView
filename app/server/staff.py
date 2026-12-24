@@ -752,6 +752,9 @@ def mutate(handler, db, path, data):
     return handler.fail(404, '요청한 기능이 없습니다.')
 
 
+grants = None        # set by server.py
+
+
 def forget_person(handler, db, by, sid):
     """Replaced by training.bind(): what another module keeps for a 교직원코드 must not pass to its next holder."""
 
@@ -795,7 +798,7 @@ def release(db, sid, name=None):
                 if not rule['staff']:
                     rule['managers'] = True      # 받는 사람이 없는 규칙이 되지 않게 담당 선생님·관리자에게
         return s
-    for key, fix in (('timetable', managers), ('calendarAlerts', receivers)):
+    for key, fix in (('timetable', managers), ('calendarAlerts', receivers), ('grants', lambda s: grants.forget(s, sid))):
         row = db.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()
         if row:
             db.execute('UPDATE settings SET value=? WHERE key=?', (_dump(fix(json.loads(row['value']))), key))

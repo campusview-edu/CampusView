@@ -66,6 +66,7 @@ app/
   web/home.js             홈 화면(통합 검색·기능 타일·일정), 관리 화면, 학교 설정 창, 학교별 「사용할 기능」
   web/ui.js, ui.css       화면 틀(메뉴 묶음·기능 화면)과 화면 규약(docs/UI-GUIDE.md)
   web/reminders.js, hours.js, maker.js  기한 알림, 시수 점검, 시간표 만들기 화면
+  web/grants.js, server/grants.py  권한(부장교사·부서·직위·개인)
   web/guide.js            화면 길라잡이(손님·선생님·관리자별)
   web/staff.js            학교 생활 안내 창, 교직원 로그인, 자리의 교직원 카드
   web/timetable.js        시간표 창(내 시간표·교사·학급·교실·전체판·관리), 학교 설정의 시간표 칸

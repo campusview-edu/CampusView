@@ -314,7 +314,7 @@
       <h4>학교 신청서 양식(HWPX)</h4>
       <p class="tt-note">한글에서 학교 양식을 열어 채울 칸에 {{신청자}}, {{사유}}, {{날짜1}}, {{교시1}}처럼 적고 「HWPX 문서」로 저장해 올립니다. 올리지 않으면 기본 양식으로 인쇄합니다.</p>
       <p>${t ? `지금 양식: <b>${h(t.name)}</b> <span class="tt-note">${h((t.uploadedAt || '').slice(0, 10))} ${h(t.uploadedBy)} · 찾은 표시 ${t.tokens.length}개: ${h(t.tokens.join(', '))}</span> <button type="button" id="swsDel">기본 양식으로 돌아가기</button>` : '<span class="tt-note">올린 양식이 없습니다(기본 양식 사용).</span>'}</p>
-      <div class="tt-bar"><input type="file" id="swsFile" accept=".hwpx"><button type="button" id="swsUp">양식 올리기</button></div>
+      <div class="tt-bar"><div class="ui-drop" data-kind="HWPX"><input type="file" id="swsFile" accept=".hwpx"></div><button type="button" id="swsUp">양식 올리기</button></div>
       <details><summary class="tt-note">쓸 수 있는 표시 보기</summary><ul class="tt-note">${Object.entries(info.tokens).map(([k, v]) => `<li>{{${h(k)}}}: ${h(v)}</li>`).join('')}
         <li>{{날짜1}}~{{날짜30}}, {{교시N}}, {{학급N}}, {{전N}}, {{후N}}, {{종류N}}: N번째 줄</li></ul></details></div>`;
     const msg = (text, bad) => { const m = target.querySelector('#swsMsg'); m.textContent = text; m.classList.toggle('st-error', !!bad); };

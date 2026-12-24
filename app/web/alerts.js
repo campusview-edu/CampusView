@@ -87,7 +87,7 @@
     const draw = () => {
       target.innerHTML = `<div class="al-set">
         <p class="tt-note">학사일정(「학교 생활 안내」 › 학사일정)의 <b>분류나 제목</b>에 찾을 낱말이 들어 있으면, 정한 날짜에 받는 사람의 CampusView 홈 화면과 「시간표」 메뉴에 알림이 뜹니다.
-          한 일정에는 위에서부터 처음 맞는 규칙 하나만 씁니다. 시간표 담당은 학교 설정 › 시간표에서 정합니다(지금 ${info.managers.length ? h(info.managers.map(id => staffName[id] || id).join(', ')) : '없음, 관리자만'}).</p>
+          한 일정에는 위에서부터 처음 맞는 규칙 하나만 씁니다. 시간표 담당은 학교 설정 › 권한에서 정합니다(지금 ${info.managers.length ? h(info.managers.map(id => staffName[id] || id).join(', ')) : '없음, 관리자만'}).</p>
         <label class="chk"><input type="checkbox" id="alOn" ${info.settings.enabled ? 'checked' : ''}> 학사일정 알림 켜기</label>
         ${rules.map((r, i) => `<div class="al-rule ${r.on ? '' : 'off'}" data-i="${i}">
           <label>규칙 이름<input type="text" data-k="name" maxlength="30" value="${h(r.name)}"></label>

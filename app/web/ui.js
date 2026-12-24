@@ -141,6 +141,36 @@
     return new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(Error('파일을 읽을 수 없습니다.')); r.readAsDataURL(file); });
   }
 
+  // ---------------------------------------------------------------- 파일 끌어다 놓기
+  // 파일을 올리는 곳은 모두 .ui-drop 상자에 <input type="file">을 넣습니다. 끌어다 놓으면 [파일 선택]으로 고른 것과 똑같이 처리됩니다.
+  const DROP = '.ui-drop';
+  const withFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
+  // 창이 떠 있으면 그 창 안의 상자만 받습니다.
+  const dropZones = () => {
+    const top = [...document.querySelectorAll('dialog:modal')].pop() || document;
+    return [...top.querySelectorAll(DROP)].filter(z => z.getClientRects().length && z.querySelector('input[type=file]:not(:disabled)'));
+  };
+  const zoneAt = e => { const all = dropZones(), z = e.target.closest?.(DROP); return all.includes(z) ? z : all.length === 1 ? all[0] : null; };
+  const accepts = (file, accept) => !accept || accept.split(',').map(s => s.trim().toLowerCase()).some(a => (a[0] === '.' ? file.name.toLowerCase().endsWith(a) : a.endsWith('/*') ? file.type.startsWith(a.slice(0, -1)) : file.type === a));
+  let dragEnd = 0;
+  const dropPaint = on => document.querySelectorAll(DROP).forEach(z => { z.classList.toggle('ready', !!on && on.all.includes(z)); z.classList.toggle('over', !!on && on.zone === z); });
+  window.addEventListener('dragover', e => {
+    if (!withFiles(e)) return;
+    e.preventDefault();                       // 받지 않는 곳에 놓아도 브라우저가 그 파일을 열어 화면을 떠나지 않게
+    const zone = zoneAt(e); e.dataTransfer.dropEffect = zone ? 'copy' : 'none';
+    dropPaint({ all: dropZones(), zone }); clearTimeout(dragEnd); dragEnd = setTimeout(dropPaint, 300);
+  });
+  window.addEventListener('drop', e => {
+    if (!withFiles(e)) return;
+    e.preventDefault(); clearTimeout(dragEnd); dropPaint();
+    const zone = zoneAt(e), files = e.dataTransfer.files; if (!zone) return;
+    const input = zone.querySelector('input[type=file]');
+    if (files.length !== 1) return toast('파일을 하나씩 놓아 주세요.');
+    if (!accepts(files[0], input.accept)) return toast(`여기에는 ${zone.dataset.kind} 파일만 올릴 수 있습니다: ${files[0].name}`);
+    input.files = files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+
   window.CampusUI = { h, el, icon, badge, tidy, addScreen, call, isAdmin, readFile, has: name => name in SCREENS, go, leave, mark, current: () => current };
 
   document.addEventListener('DOMContentLoaded', () => {

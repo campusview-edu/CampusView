@@ -270,7 +270,7 @@
    <p role="status"></p>
    <fieldset id="asXlsx" hidden><legend>엑셀로 정보화기기 목록 올리기</legend>
     <p class="dv-muted">[엑셀 양식 내려받기]로 받은 파일이나 학교의 <b>정보시스템 관리대장</b>(관리번호·도입일자·품명·IP·규격·운영장소·사용자… 열)을 그대로 올릴 수 있습니다. 시스템번호나 <b>관리번호</b>가 같은 기기는 수정하고, 없으면 새로 등록합니다. 빈 칸은 기존 값을 그대로 둡니다. 실 이름(운영장소)이 지도의 실 이름과 같으면 지도 위치도 자동으로 잡힙니다.</p>
-    <input id="asXlsxFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+    <div class="ui-drop" data-kind="엑셀(.xlsx)"><input id="asXlsxFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></div>
     <button id="asXlsxClose">닫기</button>
     <div id="asXlsxOut"></div>
    </fieldset>

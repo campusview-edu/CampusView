@@ -682,6 +682,16 @@ def run_state():
 
 
 # ------------------------------------------------------------------ requests
+def _ready(db, problem, people):
+    """What the school already has, for the 준비물 step. The fictional sample staff does not count as a prepared list."""
+    row = db.execute("SELECT value FROM settings WHERE key='staffSeeded'").fetchone()
+    sample = set(json.loads(row['value']).get('staff', [])) if row else set()
+    grades = sorted({class_key(c)[0] for c in problem.open})
+    return {'staff': len(people), 'sampleStaff': sum(1 for p in people if p['id'] in sample), 'noSubject': sum(1 for p in people if not p.get('subject')),
+            'roomRules': sum(1 for x in problem.s['subjectRooms'] if x['roomId'] in problem.room_names),
+            'periods': [{'grade': g, 'days': [tt.periods_for(problem.s, g, d) for d in range(problem.days)]} for g in grades]}
+
+
 def _overview(db):
     plan = _load(db, 'plan', default_plan())
     problem = Problem(db, plan)
@@ -698,13 +708,13 @@ def _overview(db):
             'days': problem.days, 'periods': problem.P, 'roomNames': problem.room_names,
             'classes': sorted(problem.open, key=class_key), 'teachers': sorted({p['name'] for p in people}),
             'depts': sorted({p.get('dept', '') for p in people} - {''}), 'hasCurrent': tt.version(db, status='current') is not None,
-            'hasDraft': tt.version(db, status='draft') is not None}
+            'hasDraft': tt.version(db, status='draft') is not None, 'ready': _ready(db, problem, people)}
 
 
 def get(handler, db, path):
-    tier, _, _, manage = tt.roles(handler, db)
-    if not manage:
-        return handler.fail(401 if tier == 'public' else 403, '관리자 또는 시간표 담당 선생님만 쓸 수 있습니다.')
+    tier, _, me, manage = tt.roles(handler, db)
+    if not tt.can_make(db, me, manage):
+        return handler.fail(401 if tier == 'public' else 403, '관리자 또는 시간표 만들기 권한을 받은 선생님만 쓸 수 있습니다.')
     if path == '/api/maker/data':
         return handler.reply(200, _overview(db))
     if path == '/api/maker/run':
@@ -716,7 +726,7 @@ def get(handler, db, path):
 
 
 def mutate(handler, db, path, data):
-    auth = tt._authorize(handler, db)
+    auth = tt._authorize(handler, db, making=True)
     if not auth:
         return None
     by = auth[1]
@@ -744,7 +754,7 @@ def mutate(handler, db, path, data):
         elif path in ('/api/maker/options', '/api/maker/move', '/api/maker/pin'):
             return _by_hand(handler, db, path, data)
         elif path == '/api/maker/draft':
-            return _to_draft(handler, db, by)
+            return _to_draft(handler, db, by, tt.roles(handler, db)[3])
         else:
             return handler.fail(404, '요청한 기능이 없습니다.')
         db.commit()
@@ -815,6 +825,9 @@ def _by_hand(handler, db, path, data):
     return handler.reply(200, {'result': new})
 
 
+SOURCE = '시간표 만들기'
+
+
 def slots_from(plan, result):
     slots = []
     for x in result['items']:
@@ -829,19 +842,22 @@ def slots_from(plan, result):
     return slots
 
 
-def _to_draft(handler, db, by):
+def _to_draft(handler, db, by, manage):
     plan, result = _load(db, 'plan', default_plan()), _load(db, 'result', None)
     if not result:
         raise LookupError('아직 만든 시간표가 없습니다.')
     if result['missing']:
         raise ValueError(f'아직 놓지 못한 수업이 {len(result["missing"])}개 있습니다. 조건을 줄이거나 다시 만들어 주세요.')
+    waiting = tt.version(db, status='draft')
+    if waiting and not manage and waiting['source'] != SOURCE:      # do not throw away what the timetable officer is checking
+        raise LookupError('시간표 담당 선생님이 올린 초안을 확인하고 있습니다. 그 초안을 확정하거나 버린 뒤에 보낼 수 있습니다.')
     restore(Problem(db, plan), result)                      # refuses a result that no longer matches the plan
     slots = slots_from(plan, result)
     db.execute('BEGIN IMMEDIATE')
     for old in db.execute("SELECT id FROM tt_versions WHERE status='draft'").fetchall():
         db.execute('DELETE FROM tt_slots WHERE version_id=?', (old['id'],))
         db.execute('DELETE FROM tt_versions WHERE id=?', (old['id'],))
-    vid = tt._store_version(db, slots, 'draft', '자동으로 만든 시간표', '시간표 만들기', '', ['자동 만들기'], [], by)
+    vid = tt._store_version(db, slots, 'draft', '자동으로 만든 시간표', SOURCE, '', ['자동 만들기'], [], by)
     tt._apply_names(db, vid, {})
     tt.log(db, by, '시간표 만들기', f'초안으로 보냄({len(slots)}칸)')
     db.commit()

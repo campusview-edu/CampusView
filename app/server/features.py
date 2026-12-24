@@ -14,7 +14,7 @@ CHOICES = {
     'staff': ('on', 'off'),          # 학교 생활 안내
     'printers': ('on', 'off'),       # 프린터
     'assets': ('on', 'off'),         # 정보화기기·보관
-    'cctv': ('staff', 'all', 'admin', 'off'),  # CCTV: 로그인한 교직원만 / 누구나 / 관리자만 / 사용 안 함
+    'cctv': ('staff', 'all', 'picked', 'admin', 'off'),  # CCTV: 로그인한 교직원만 / 누구나 / 권한을 받은 사람만(grants.py) / 관리자만 / 사용 안 함
     'timetable': ('on', 'off'),      # 시간표
     'reminders': ('on', 'off'),      # 기한 알림
 }
@@ -38,10 +38,14 @@ def load(db):
     return out
 
 
-def may_see_cameras(db, tier):
-    """tier: 'admin' | 'staff' | 'public'. An administrator always gets them: saving sends the whole map back."""
+grants = None                       # set by server.py
+
+
+def may_see_cameras(db, tier, me=None):
+    """tier: 'admin' | 'staff' | 'public', me: the signed-in teacher's row. An administrator always gets them: saving sends the whole map back."""
     choice = load(db)['cctv']
-    return tier == 'admin' or choice == 'all' or (choice == 'staff' and tier == 'staff')
+    return tier == 'admin' or choice == 'all' or (choice == 'staff' and tier == 'staff') \
+        or (choice == 'picked' and grants.allowed(db, 'cctv', me))
 
 
 def validate(data):
@@ -54,7 +58,7 @@ def validate(data):
 
 
 def get(handler, db):
-    return handler.reply(200, {'features': load(db), 'choices': {k: list(v) for k, v in CHOICES.items()}})
+    return handler.reply(200, {'features': load(db), 'choices': {k: list(v) for k, v in CHOICES.items()}, 'seesCameras': handler.sees_cameras(db)})
 
 
 def save(handler, db, data):
