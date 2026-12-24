@@ -388,6 +388,8 @@ def get(handler, db, path):
     box = handler.store.staff_vault
     tier, who, me = viewer_tier(handler, db)
     if path == '/api/staff/session':
+        # 관리자이면서 교직원으로도 로그인한 브라우저는 본인 로그인 정보도 받아야 「내 계정」·로그아웃을 할 수 있습니다.
+        me = me or current(handler, db)
         initial = db.execute("SELECT 1 FROM settings WHERE key='staffInitial'").fetchone()
         info = {'tier': tier, 'staff': None, 'csrfToken': None, 'initialPasswordSet': bool(initial)}
         if me:
@@ -433,6 +435,9 @@ def get(handler, db, path):
             return handler.reply(200, {
                 'access': [dict(r) for r in db.execute('SELECT at, who, action, detail, ip FROM staff_access_log ORDER BY seq DESC LIMIT 300')],
                 'changes': [{**dict(r), 'changes': json.loads(r['changes'])} for r in db.execute('SELECT at, by, kind, item_id, action, changes FROM staff_change_log ORDER BY seq DESC LIMIT 300')]})
+        if path == '/api/staff/admin/template.xlsx':
+            return handler.devices.send_file(handler, template_xlsx(handler.devices), '교직원명렬_양식.xlsx',
+                                             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
         if path == '/api/staff/admin/export.xlsx':
             if not box:
                 return handler.fail(503, '암호화 키를 열 수 없어 개인정보를 포함한 명렬을 만들 수 없습니다.')
@@ -478,6 +483,31 @@ def export_xlsx(db, box, devices):
         {'name': '가나다순', 'rows': [header] + [row(p) for p in by_name], 'widths': widths},
         {'name': '연령순', 'rows': [header] + [row(p) for p in by_age], 'widths': widths},
         {'name': '연수등록부', 'rows': training, 'widths': [12, 14, 8, 40, 8, 20]},
+    ])
+
+
+# 빈 올리기 양식. 첫 시트는 올릴 때 읽으므로 열 이름 줄만 두고, 안내와 가상 예시는 둘째 시트에 둡니다(올릴 때는 첫 시트만 읽음).
+TEMPLATE_GUIDE = {
+    '교직원코드': ('비워 두면 자동. 고칠 사람은 [명렬 내려받기]에 나온 코드를 그대로', ''),
+    '이름': ('필수. 이름이 빈 줄은 읽지 않습니다', '홍가상'),
+    '부서': ('', '가상연구부'), '직위': ('', '교사'), '담당과목': ('', '국어'), '담임': ('학급', '1-1'),
+    '내선': ('', '000'), '신발장': ('', '12'), '근무장소': ('', '2층 교무실'),
+    '휴대전화': ('암호화해 저장', '010-0000-0000'), '생년월일': ('1990-03-02처럼 적기. 암호화해 저장', '1990-03-02'),
+    '비상연락메모': ('암호화해 저장', '가족 010-0000-0001'), '명렬순서': ('0~9999. 작은 번호가 위', '10'),
+}
+
+
+def template_xlsx(devices):
+    header = [label for _, label in COLUMNS]
+    guide = [['작성 방법'],
+             ['첫 번째 「명렬」 시트의 둘째 줄부터 한 사람에 한 줄씩 적어 저장한 뒤 그대로 올립니다. 첫 줄(열 이름)은 바꾸지 마세요.'],
+             ['필요 없는 칸은 비워 둡니다. 이미 있는 사람은 빈칸인 항목이 지워지지 않고 그대로 남습니다.'],
+             ['이 시트는 올릴 때 읽지 않습니다. 아래 예시는 실제 사람이 아닙니다.'],
+             [],
+             ['열 이름', '작성 방법', '가상 예시']] + [[c, *TEMPLATE_GUIDE[c]] for c in header]
+    return devices.write_xlsx([
+        {'name': '명렬', 'rows': [header], 'widths': [14, 12, 16, 10, 12, 8, 8, 8, 16, 16, 14, 24, 10]},
+        {'name': '작성 방법', 'rows': guide, 'widths': [16, 66, 22], 'header': False},
     ])
 
 
@@ -684,10 +714,7 @@ def mutate(handler, db, path, data):
             row = db.execute("SELECT value FROM settings WHERE key='staffSeeded'").fetchone()
             sample = json.loads(row['value']) if row else {}
             for sid in sample.get('staff', []):
-                forget_person(handler, db, by, sid)
-                db.execute('DELETE FROM staff WHERE id=?', (sid,))
-                db.execute('DELETE FROM staff_sessions WHERE staff_id=?', (sid,))
-                db.execute('DELETE FROM staff_onboarding_done WHERE staff_id=?', (sid,))
+                _remove_staff(handler, db, by, sid)
             for kind, rid in sample.get('records', []):
                 if kind != 'onboarding':      # the default checklist is useful for every school
                     db.execute('DELETE FROM staff_records WHERE kind=? AND id=?', (kind, rid))
@@ -729,6 +756,105 @@ def forget_person(handler, db, by, sid):
     """Replaced by training.bind(): what another module keeps for a 교직원코드 must not pass to its next holder."""
 
 
+def _rewrite(db, table, key, column, fix):
+    """Apply fix(value) to each row's JSON column and save the rows it changed."""
+    for r in db.execute(f'SELECT {key} AS k, {column} AS v FROM {table}').fetchall():
+        value = json.loads(r['v'])
+        before = _dump(value)
+        value = fix(value)
+        if _dump(value) != before:
+            db.execute(f'UPDATE {table} SET {column}=? WHERE {key}=?', (_dump(value), r['k']))
+
+
+def release(db, sid, name=None):
+    """교직원코드 sid가 지워지거나(name = 지우는 사람 이름) 새로 등록될 때(name 없음), 그 코드에 붙은 권한과 개인 자료가
+    다음 사람에게 넘어가지 않게 합니다. 기록(교체 요청, 남이 받은 기한)은 지우지 않고 교직원코드가 될 수 없는 보존 키('#')로
+    옮깁니다. 실 배치도의 자리 연결은 등록 전에 미리 해 둘 수 있어서 지울 때만 풉니다. 이수증은 training.retire가 맡습니다."""
+    kept = f'{sid}#{secrets.token_hex(4)}'
+    # 로그인·알림 프로그램·연결 번호·확인 표시
+    for table, column in (('staff_sessions', 'staff_id'), ('staff_onboarding_done', 'staff_id'), ('rm_devices', 'staff_id'),
+                          ('rm_codes', 'staff_id'), ('cal_alert_acks', 'who'), ('rm_people', 'staff_id')):
+        db.execute(f'DELETE FROM {table} WHERE {column}=?', (sid,))
+    # 내가 만든 기한: 받는 사람이 없으면 지우고, 다른 선생님이 받은 것은 그분들에게 남깁니다.
+    db.execute('DELETE FROM rm_items WHERE owner=? AND id NOT IN (SELECT item_id FROM rm_people)', (sid,))
+    db.execute('UPDATE rm_items SET owner=? WHERE owner=?', (kept, sid))
+
+    # 시간표 담당, 학사일정 알림 수신자
+    def managers(s):
+        if sid in s.get('managers', []):
+            s['managers'] = [x for x in s['managers'] if x != sid]
+        return s
+
+    def receivers(s):
+        for rule in s.get('rules', []):
+            if sid in rule.get('staff', []):
+                rule['staff'] = [x for x in rule['staff'] if x != sid]
+                if not rule['staff']:
+                    rule['managers'] = True      # 받는 사람이 없는 규칙이 되지 않게 담당 선생님·관리자에게
+        return s
+    for key, fix in (('timetable', managers), ('calendarAlerts', receivers)):
+        row = db.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()
+        if row:
+            db.execute('UPDATE settings SET value=? WHERE key=?', (_dump(fix(json.loads(row['value']))), key))
+
+    # 시간표 칸은 이름으로만 남깁니다. 승인된 교체도 같이 바꿔야 계속 맞습니다.
+    for table, column in (('tt_slots', 'teacher_id'), ('sw_changes', 'before_id'), ('sw_changes', 'after_id')):
+        db.execute(f"UPDATE {table} SET {column}='' WHERE {column}=?", (sid,))
+    _rewrite(db, 'tt_versions', 'id', 'names', lambda names: {n: v for n, v in names.items() if v != sid})
+
+    # 교체 요청은 기록으로 남깁니다. 진행 중이던 것은 취소합니다.
+    for b in db.execute('SELECT id, owner, status, items FROM sw_bundles').fetchall():
+        items, involved = json.loads(b['items']), b['owner'] == sid
+        for item in items:
+            for role in ('teacher', 'teacher2', 'cover'):
+                person = item.get(role)
+                if person and person.get('id') == sid:
+                    person.update(id=kept, key=kept)
+                    involved = True
+        if not involved:
+            continue
+        db.execute('UPDATE sw_bundles SET owner=?, items=? WHERE id=?',
+                   (kept if b['owner'] == sid else b['owner'], _dump(items), b['id']))
+        if b['status'] in ('asked', 'fix', 'agreed'):
+            db.execute("UPDATE sw_bundles SET status='cancelled', note=? WHERE id=?", ('교직원 명렬이 바뀌어 취소됨', b['id']))
+    db.execute('UPDATE sw_answers SET staff_id=? WHERE staff_id=?', (kept, sid))
+
+    # 시간표 만들기: 저장한 결과와 「비우는 시간」
+    def made(value):
+        if isinstance(value, list):
+            return [x for x in (made(v) for v in value) if x is not None]
+        if not isinstance(value, dict):
+            return value
+        if value.get('type') == 'teacher' and value.get('who') == sid:
+            return {**value, 'who': name} if name else None
+        out = {k: made(v) for k, v in value.items()}
+        if out.get('teacherId') == sid:
+            out['teacherId'] = ''
+            if out.get('key') == sid:
+                out['key'] = out.get('teacher', '')
+        return out
+    _rewrite(db, 'mk_state', 'key', 'value', made)
+
+    # 업무분장 담당자, 교실 관리 교사
+    def unassign(item):
+        return {k: '' if k in ('staffId', 'managerId') and v == sid else v for k, v in item.items()}
+    for r in db.execute("SELECT kind, id, payload FROM staff_records WHERE kind IN ('duty','room')").fetchall():
+        item = json.loads(r['payload'])
+        if unassign(item) != item:
+            db.execute('UPDATE staff_records SET payload=? WHERE kind=? AND id=?', (_dump(unassign(item)), r['kind'], r['id']))
+
+    if name is not None:
+        _rewrite(db, 'seats', 'room', 'payload',
+                 lambda seats: [{k: v for k, v in s.items() if k != 'staffId' or v != sid} for s in seats])
+
+
+def _remove_staff(handler, db, by, sid):
+    row = db.execute('SELECT payload FROM staff WHERE id=?', (sid,)).fetchone()
+    forget_person(handler, db, by, sid)          # 이름을 읽으므로 지우기 전에
+    release(db, sid, json.loads(row['payload']).get('name', '') if row else '')
+    db.execute('DELETE FROM staff WHERE id=?', (sid,))
+
+
 def _store_staff(handler, db, box, by, item, sid=None):
     pub, sec = clean_staff(item, db)
     sid = sid or item.get('id') or ('S' + secrets.token_hex(4))
@@ -748,6 +874,7 @@ def _store_staff(handler, db, box, by, item, sid=None):
         db.execute('UPDATE staff SET payload=?, secret=?, updated_at=?, updated_by=? WHERE id=?', (_dump(pub), enc, now(), by, sid))
     else:
         forget_person(handler, db, by, sid)       # a reused code starts with nothing
+        release(db, sid)
         db.execute('INSERT INTO staff VALUES(?,?,?,?,?,?,?,?)', (sid, _dump(pub), enc, None, None, None, now(), by))
     if pub.get('active') is False:
         db.execute('DELETE FROM staff_sessions WHERE staff_id=?', (sid,))
@@ -802,10 +929,7 @@ def _delete(handler, db, by, data):
         old = db.execute('SELECT payload FROM staff WHERE id=?', (rid,)).fetchone()
         if not old:
             return handler.fail(404, '교직원이 없습니다.')
-        forget_person(handler, db, by, rid)
-        db.execute('DELETE FROM staff WHERE id=?', (rid,))
-        db.execute('DELETE FROM staff_sessions WHERE staff_id=?', (rid,))
-        db.execute('DELETE FROM staff_onboarding_done WHERE staff_id=?', (rid,))
+        _remove_staff(handler, db, by, rid)
     elif kind in KINDS:
         old = db.execute('SELECT payload FROM staff_records WHERE kind=? AND id=?', (kind, rid)).fetchone()
         if not old:

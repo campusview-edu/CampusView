@@ -67,6 +67,8 @@
   }).catch(() => {});
   fetch('/api/version', { credentials: 'same-origin' }).then(r => r.json()).then(v => {
     if (v.version && el('version')) el('version').textContent = 'CampusView ' + v.version;
+    // 서버에 프로그램이 있고 Windows PC일 때만 보입니다(tray.js와 같은 기준).
+    el('tray').hidden = !(v.tray && /Windows NT/.test(navigator.userAgent) && !/Mobile|Phone|Tablet/i.test(navigator.userAgent));
   }).catch(() => {});
   fetch('/api/plans/branding', { credentials: 'same-origin' }).then(r => r.json()).then(b => {
     if (b.name) { el('school').textContent = b.name + ' 현황판'; document.title = b.name + ' 현황판'; }

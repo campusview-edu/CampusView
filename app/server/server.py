@@ -63,6 +63,7 @@ def _module(name):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+server_names = _module('names')
 reminders = _module('reminders')
 reminders.bind(staff)
 hours = _module('hours')
@@ -509,20 +510,38 @@ class Handler(BaseHTTPRequestHandler):
         return f'{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}' + ('; Secure' if self.server.tls else '')
 
     def host(self):
-        host = self.headers.get('Host', '')
+        values = self.headers.get_all('Host') or []
+        # 두 번 온 Host와 '@'·'?'·'#'는 앞단과 다르게 읽힐 수 있어 받지 않습니다(빈 '?'·'#'는 urlsplit이 지워 버립니다).
+        if len(values) != 1 or any(c in values[0] for c in '@?#'):
+            return None
+        host = values[0]
         try:
             parsed = urlsplit('//' + host)
             if parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment:
                 return None
             hostname = parsed.hostname
+            if not hostname:
+                return None
             if hostname != 'localhost':
-                ipaddress.ip_address(hostname)
-            port = parsed.port or (443 if self.server.tls else 80)
+                try:
+                    ipaddress.ip_address(hostname)
+                except ValueError:
+                    # IP가 아니면 관리자가 등록한 서버 이름과 정확히 같고, 교내 주소의 컴퓨터일 때만 받습니다.
+                    hostname = hostname[:-1] if hostname.endswith('.') else hostname
+                    if not self.registered_name(hostname):
+                        return None
+            port = (443 if self.server.tls else 80) if parsed.port is None else parsed.port
             if port != self.server.server_port:
                 return None
             return hostname
         except (ValueError, TypeError):
             return None
+
+    def registered_name(self, hostname):
+        if not server_names.inside(self.client_address[0]):
+            return False
+        with self.store.connect() as db:
+            return hostname in server_names.load(db)
 
     def local_setup(self):
         return self.host() in ('localhost', '127.0.0.1', '::1') and ipaddress.ip_address(self.client_address[0]).is_loopback
@@ -631,7 +650,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.host() is None:
-            return self.fail(403, '서버의 IP 주소 또는 localhost로 접속하세요.')
+            return self.fail(403, '서버의 IP 주소, localhost 또는 관리자가 등록한 서버 이름으로 접속하세요.')
         path = urlsplit(self.path).path
         if path.startswith('/api/'):
             with self.store.connect() as db:
@@ -673,6 +692,10 @@ class Handler(BaseHTTPRequestHandler):
                     if not self.require_admin(db):
                         return
                     return self.reply(200, self.setup_steps(db))
+                if path == '/api/server-names':
+                    if not self.require_admin(db):
+                        return
+                    return self.reply(200, server_names.info(self, db))
                 if path == '/api/update':
                     if not self.require_admin(db):
                         return
@@ -844,6 +867,8 @@ class Handler(BaseHTTPRequestHandler):
             session = self.require_admin(db, mutation=True)
             if not session:
                 return
+            if path == '/api/server-names' and self.command == 'POST':
+                return server_names.mutate(self, db, data)
             if path == '/api/features' and self.command == 'POST':
                 return features.save(self, db, data)
             if path == '/api/update-settings' and self.command == 'POST':

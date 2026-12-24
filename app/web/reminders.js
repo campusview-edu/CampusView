@@ -63,6 +63,10 @@
   }
   function draw() {
     ui.actions.innerHTML = info.signedIn ? '<button type="button" class="primary" data-rm="new">새 기한 만들기</button>' : '';
+    if (!info.signedIn && window.CampusUI.isAdmin()) {
+      ui.body.innerHTML = '<section class="ui-section"><p class="ui-empty">기한 알림은 선생님 개인 기능이라 관리자 화면에서는 쓰지 않습니다.</p></section>';
+      return;
+    }
     if (!info.signedIn) {
       ui.body.innerHTML = `<section class="ui-section"><p class="ui-empty">${h(failed || '교직원 로그인을 하면 기한을 만들고 받을 수 있습니다.')}</p>
         <button type="button" class="primary" data-hm-login>교직원 로그인</button></section>`;
@@ -172,7 +176,7 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden && info.signedIn) refresh(); });
   paint();
 
-  window.CampusReminders = { open, refresh, count: () => info.count };
+  window.CampusReminders = { open, refresh, count: () => info.count, forgetCode: () => { code = null; paint(); } };
 })();
 
 // ================================================================ 연수 이수증 취합
@@ -207,8 +211,10 @@
   const size = n => (n / 1048576).toFixed(1) + 'MB';
   const link = f => `<a class="ui-button" href="/api/training/file?id=${h(f.fileId)}" download>내려받기</a>`;
 
+  const adminOnly = () => !info && isAdmin();   // 관리자만 로그인: 선생님 본인이 필요한 두 탭은 보이지 않습니다
   async function load() {
     try { info = await req('me'); error = ''; } catch (e) { info = null; error = e.message; }
+    if (adminOnly()) tab = 'admin';
     if (info && !current()) sel = info.collections[0]?.id || '';
     try { await loadTab(); } finally { draw(); }
   }
@@ -234,10 +240,11 @@
   function draw() {
     if (tab === 'admin' && !isAdmin()) tab = 'mine';
     ui.actions.innerHTML = tab === 'collect' && info && !info.blocked ? '<button type="button" class="primary" data-tr="new">새 취합 만들기</button>' : '';
-    const tabs = [['mine', '내 이수증 제출'], ['collect', '이수증 취합하기'], ...(isAdmin() ? [['admin', '관리자 설정']] : [])];
+    if (adminOnly()) tab = 'admin';
+    const tabs = [...(adminOnly() ? [] : [['mine', '내 이수증 제출'], ['collect', '이수증 취합하기']]), ...(isAdmin() ? [['admin', '관리자 설정']] : [])];
     const bar = `<div class="ui-tabs" role="tablist">${tabs.map(([k, t]) => `<button type="button" role="tab" aria-selected="${k === tab}" data-tab="${k}">${t}</button>`).join('')}</div>`;
     const signIn = `<section class="ui-section"><p class="ui-empty">${h(error || '교직원 로그인을 하면 이수증을 내거나 모을 수 있습니다.')}</p><button type="button" class="primary" data-hm-login>교직원 로그인</button></section>`;
-    ui.body.innerHTML = bar + (tab === 'admin' ? adminTab() : !info ? signIn : tab === 'mine' ? mineTab() : collectTab());
+    ui.body.innerHTML = bar + (adminOnly() ? '<p class="ui-note">이수증 제출과 취합은 선생님 본인 로그인으로 합니다.</p>' : '') + (tab === 'admin' ? adminTab() : !info ? signIn : tab === 'mine' ? mineTab() : collectTab());
   }
 
   function mineTab() {

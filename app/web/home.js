@@ -7,6 +7,7 @@
   const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const body = document.body;
   const isAdmin = () => body.classList.contains('is-admin');
+  const adminOnly = () => isAdmin() && !body.classList.contains('has-staff');   // 관리자만 로그인(교직원 로그인 없음)
   const say = msg => (typeof toast === 'function' ? toast(msg) : alert(msg));
   const later = fn => setTimeout(fn, 60);
   const camList = () => (typeof cameras !== 'undefined' && Array.isArray(cameras) ? cameras : []);
@@ -66,6 +67,8 @@
   .hm-set-body #jsonFile{display:none!important}
   .hm-set-body section>strong{display:block;margin-top:18px}
   .hm-set-body label>input[type=checkbox]{display:inline-block;width:auto;margin:0 6px 0 0;vertical-align:middle}
+  .hm-names{list-style:none;margin:0 0 12px;padding:0}.hm-names li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-top:1px solid #f1f5f9;overflow-wrap:anywhere}
+  .hm-names small{display:block;color:var(--muted);margin-top:3px}.hm-how{padding-left:18px;line-height:1.7;font-size:13px;color:#475569}
   #setStatus:empty{display:none}#setStatus{background:#f8fafc;border-radius:7px;padding:8px 12px}
   @media(max-width:700px){.hm-set{grid-template-columns:1fr}#setMenu{flex-direction:row;flex-wrap:wrap;border-right:0;padding-right:0}#hmEvents li{grid-template-columns:1fr}}
   </style>`);
@@ -213,7 +216,7 @@
     const s = staffData, unplaced = camList().filter(c => !camPlaced(c)).length;
     return [
       { f: 'reminders', i: 'remindersNav', t: '기한 알림', d: '마감을 정하고 받을 선생님을 고르면 다가올 때 알려 줍니다.', go: () => el('remindersNav')?.click() },
-      ...(window.CampusTrayInfo?.available && window.CampusTrayInfo.windowsPc ? [{ f: 'reminders', i: 'remindersNav', t: '알림 프로그램 받기', d: '내 PC에 「CampusView 알림」을 받아 기한을 화면 구석에서 알림받습니다.', go: () => window.CampusTrayInfo.download() }] : []),
+      ...(window.CampusTrayInfo?.available && window.CampusTrayInfo.windowsPc ? [{ f: 'reminders', i: 'remindersNav', t: '알림 프로그램 받기', d: '내려받기부터 PC 연결까지 한 창에서 끝냅니다.', go: () => window.CampusTrayInfo.open() }] : []),
       { f: 'staff', i: 'staffNav', t: '학교 생활 안내', d: s ? `교직원 ${s.staff.filter(x => x.active !== false).length}명 · 업무 가이드 ${s.guides.length}개 · 첫 주 체크리스트` : '교직원 연락처·업무분장·업무 가이드', go: () => el('staffNav')?.click() },
       { f: 'timetable', i: 'timetableNav', t: '시간표', d: window.CampusSwaps?.count?.() ? `답하거나 승인할 교체 요청 ${window.CampusSwaps.count()}건이 있습니다.` : window.CampusAlerts?.count?.() ? `확인할 학사일정 알림 ${window.CampusAlerts.count()}건이 있습니다.` : '내 시간표와 학급·교사·교실 시간표, 날짜별 교체를 봅니다.',
         go: () => window.CampusTimetable?.open(window.CampusSwaps?.count?.() ? 'swap' : undefined) },
@@ -223,7 +226,7 @@
       { f: 'assets', i: 'assetNav', t: '정보화기기·보관', d: assets.length ? `${assets.length}대 등록` : '노트북·태블릿 등 기기를 관리합니다.', go: () => el('assetNav')?.click() },
       { f: 'cctv', i: 'cameraNav', t: 'CCTV 설치 목록', d: `${camList().length}대${unplaced ? ` · 위치 미지정 ${unplaced}대` : ''}`, go: () => el('cameraNav').click() },
       { f: null, i: 'planNav', t: '원본 학교 구조도', d: '학교 도면 원본을 봅니다.', go: () => el('planNav').click() },
-    ].filter(x => !x.f || on(x.f));
+    ].filter(x => (!x.f || on(x.f)) && !(adminOnly() && x.i === 'remindersNav'));
   }
   function renderHome() {
     el('hmSchool').textContent = (el('sceneSchoolName')?.textContent || '학교').trim() + ' 현황판';
@@ -259,6 +262,7 @@
     const t = today, note = text => `<p class="hm-empty">${text}</p>`;
     const inside = !t ? note('불러오는 중…')
       : t.state === 'none' ? note('아직 확정된 시간표가 없습니다.')
+      : (t.state === 'signin' || t.state === 'hidden') && adminOnly() ? note('선생님 시간표는 「시간표」 화면의 「교사」 탭에서 볼 수 있습니다.')
       : t.state === 'signin' || t.state === 'hidden' ? note('교직원 로그인을 하면 오늘 수업이 보입니다.') + '<button type="button" data-hm-login>교직원 로그인</button>'
       : t.state === 'nolessons' ? note('확정된 시간표에 선생님 수업이 없습니다.')
       : t.state === 'error' ? note('시간표를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.')
@@ -267,7 +271,7 @@
         .concat(t.gone.map(g => `<li class="gone"><span class="ui-pill">${g.p}교시</span><span>${h(g.c)} ${h(g.s)}</span><small>${h(g.to)} 선생님이 대신</small></li>`)).join('') || note('오늘은 수업이 없습니다.'));
     el('hmToday').innerHTML = `<h2>오늘 내 수업${t?.state === 'ok' ? `<small>${h(t.name)} 선생님${t.live ? '' : ' (이 PC에서 마지막으로 로그인)'}</small>` : ''}</h2>${inside.startsWith('<li') ? `<ul class="hm-lessons">${inside}</ul>` : inside}`;
   }
-  window.addEventListener('campus-staff-session', () => renderToday(true));
+  window.addEventListener('campus-staff-session', () => { if (view === 'home') renderHome(); renderToday(true); });
   window.addEventListener('campus-staff-logout', () => renderToday(true));
 
   document.addEventListener('click', e => { if (e.target.closest('[data-hm-login]')) el('staffLoginButton')?.click(); });
@@ -287,7 +291,7 @@
     if (on('timetable')) (window.CampusTimetable?.searchItems?.() || []).forEach(x => out.push(x));
     [['기한 알림', 'remindersNav', 'reminders'], ['연수 이수증', 'trainingNav'], ['학교 지도', 'sceneNav'], ['학교 생활 안내', 'staffNav', 'staff'], ['시간표', 'timetableNav', 'timetable'], ['시수 점검', 'hoursNav', 'timetable'], ['프린터', 'printerNav', 'printers'], ['정보화기기·보관', 'assetNav', 'assets'],
       ['CCTV 설치 목록', 'cameraNav', 'cctv'], ['원본 학교 구조도', 'planNav'], ['자료 기준 및 확인사항', 'sourceNav']]
-      .filter(([, id, f]) => el(id) && (!f || on(f))).forEach(([t, id]) => out.push({ k: '메뉴', t, d: '', q: t, go: () => el(id).click() }));
+      .filter(([, id, f]) => el(id) && (!f || on(f)) && !(adminOnly() && id === 'remindersNav')).forEach(([t, id]) => out.push({ k: '메뉴', t, d: '', q: t, go: () => el(id).click() }));
     if (isAdmin()) [['학교 설정', () => openSettings()], ['관리 화면', () => show('admin')]].forEach(([t, go]) => out.push({ k: '메뉴', t, d: '', q: t + ' 설정 관리', go }));
     return out;
   }
@@ -401,6 +405,7 @@
    <div class="hm-set"><nav id="setMenu" aria-label="설정 메뉴">
      <button data-sec="features" class="on">사용할 기능</button><button data-sec="brand">학교 이름·교표</button>
      <button data-sec="lock">조회 비밀번호·로그인 창</button><button data-sec="update">새 버전 알림</button>
+     <button data-sec="address">접속 주소(서버 이름)</button>
      <button data-sec="backup">백업·복원</button><button data-sec="password">관리자 비밀번호</button></nav>
     <div class="hm-set-body">
      <section data-sec="features"><h3>사용할 기능</h3>
@@ -412,6 +417,18 @@
      <section data-sec="brand" hidden><h3>학교 이름·교표</h3><p class="hm-lead">화면 왼쪽 위와 지도 아래에 보이는 학교 이름과 교표입니다.</p></section>
      <section data-sec="lock" hidden><h3>조회 비밀번호·첫 화면 로그인 창</h3></section>
      <section data-sec="update" hidden><h3>새 버전 알림</h3></section>
+     <section data-sec="address" hidden><h3>접속 주소(서버 이름)</h3>
+      <p class="hm-lead">IP 주소 대신 <b>학교현황판.home.arpa</b> 같은 이름으로 열 수 있게 합니다. 교내망에서만 쓰는 기능이며 인터넷에 공개하지 않습니다.</p>
+      <ul id="snList" class="hm-names"></ul>
+      <form id="snForm"><label>새 서버 이름<input id="snName" maxlength="253" autocomplete="off" placeholder="예: 학교현황판.home.arpa"></label><button class="primary" id="snAdd">이름 등록</button></form>
+      <p id="snMsg" role="status"></p>
+      <ul class="hm-how">
+       <li><b>여기에 등록하는 것만으로는 접속되지 않습니다.</b> 학교 네트워크 담당자가 그 이름을 서버 컴퓨터의 IP 주소에 연결해야 합니다(교내 DNS, 또는 접속할 각 PC의 hosts 파일). 한글 이름은 아래 목록의 <code>xn--</code> 표기를 적어야 합니다.</li>
+       <li id="snPort"></li>
+       <li>학교가 소유한 도메인이나 <b>.home.arpa</b>로 끝나는 내부 전용 이름을 쓰세요. 남이 가진 인터넷 도메인과 같은 이름(.com 등)을 쓰면, 교내 연결이 안 된 PC에서는 엉뚱한 사이트가 열려 거기에 비밀번호를 넣을 수 있습니다.</li>
+       <li>알림 프로그램(1.2.10부터)은 CampusView 화면에서 [복사]한 연결 글자를 그대로 붙여 넣는 것이 가장 쉽습니다. 주소 칸에 한글 이름을 직접 적어도 되지만 <b>:포트 번호</b>까지 적어야 합니다.</li>
+       <li>교내(사설) 주소를 쓰는 PC만 이름으로 접속됩니다. 최초 관리자 등록은 계속 서버 컴퓨터의 localhost에서만 합니다.</li>
+      </ul></section>
      <section data-sec="backup" hidden><h3>백업·복원</h3><p class="hm-lead">편집한 학교 자료를 파일로 내려받거나 다시 불러옵니다.</p></section>
      <section data-sec="password" hidden><h3>관리자 비밀번호</h3></section>
     </div></div><p id="setStatus" role="status"></p></dialog>`);
@@ -450,6 +467,37 @@
     el('settingsDialog').querySelectorAll('.hm-set-body section').forEach(s => { s.hidden = s.dataset.sec !== name; });
     el('setStatus').textContent = '';
   }
+  // ---------------------------------------------------------------- 접속 주소(서버 이름)
+  let names = null;
+  const address = (name, info) => `${info.https ? 'https' : 'http'}://${name}${info.port === (info.https ? 443 : 80) ? '' : ':' + info.port}`;
+  function paintNames(info) {
+    names = info;
+    el('snList').innerHTML = info.names.map(n => `<li><div><b>${h(address(n.label, info))}</b>${n.label === n.name ? '' : `<small>네트워크 담당자에게 알려 줄 표기: <code>${h(n.name)}</code></small>`}</div><button type="button" data-sn="${h(n.name)}" aria-label="${h(n.label)} 지우기">지우기</button></li>`).join('')
+      || '<li class="hm-empty">등록한 이름이 없습니다. IP 주소와 localhost로는 지금도 접속됩니다.</li>';
+    el('snPort').innerHTML = info.port === (info.https ? 443 : 80) ? '지금 포트에서는 주소 뒤에 번호를 붙이지 않아도 됩니다.'
+      : `지금 서버는 ${h(info.port)}번 포트를 쓰므로 주소 뒤에 <b>:${h(info.port)}</b>를 꼭 붙여야 합니다.`;
+    if (!info.lan) el('snMsg').textContent = '지금 서버는 이 컴퓨터에서만 접속되게 켜져 있습니다. 다른 PC에서 열려면 서버를 학교 네트워크용으로 켜야 합니다.';
+  }
+  async function changeNames(change) {
+    el('snMsg').textContent = '';
+    try {
+      paintNames(await window.CampusAPI.request('/api/server-names', change && { method: 'POST', headers: { 'X-CSRF-Token': authState.csrfToken }, body: JSON.stringify(change) }));
+      return true;
+    } catch (e) { el('snMsg').textContent = e.message; return false; }
+  }
+  el('snForm').onsubmit = async e => {
+    e.preventDefault();
+    const typed = el('snName').value, name = typed.trim().toLowerCase().replace(/\.$/, '');
+    // 내부 전용 끝말이 아니면 누군가 인터넷에서 가질 수 있는 이름일 수 있습니다. 막지는 않고 알리기만 합니다.
+    if (name && !/\.(home\.arpa|internal|local|test)$/.test(name) && !confirm(`「${typed.trim()}」은 내부 전용 이름(.home.arpa, .internal 등으로 끝나는 이름)이 아닙니다.\n\n학교가 소유하지 않은 도메인이면 위험합니다. 교내 이름 연결이 안 된 PC에서는 남의 사이트가 열려 거기에 비밀번호를 넣을 수 있습니다.\n\n학교가 소유한 도메인이 맞으면 [확인]을 누르세요.`)) return;
+    if (await changeNames({ add: typed })) { el('snName').value = ''; el('snMsg').textContent = '등록했습니다. 네트워크에 이름을 연결한 뒤 다른 PC에서 열어 확인하세요.'; }
+  };
+  el('snList').onclick = async e => {
+    const name = e.target.closest('[data-sn]')?.dataset.sn; if (!name) return;
+    const here = location.hostname.replace(/\.$/, '') === name;
+    if (confirm(here ? '지금 이 이름으로 접속해 있습니다. 지우면 이 화면은 더 쓸 수 없고 IP 주소로 다시 들어와야 합니다. 지울까요?' : '이 이름을 지울까요? 이 이름으로는 더 접속할 수 없습니다.')) await changeNames({ remove: name });
+  };
+
   el('setMenu').onclick = e => { const b = e.target.closest('[data-sec]'); if (b) openSection(b.dataset.sec); };
   el('setClose').onclick = () => el('settingsDialog').close();
   function fillFeatures() {
@@ -461,6 +509,7 @@
     if (!isAdmin()) return say('관리자로 로그인하면 학교 설정을 바꿀 수 있습니다.');
     fillFeatures(); openSection(name || 'features');
     el('settingsDialog').showModal();
+    changeNames();
     try { if (typeof loadServerBackups === 'function') loadServerBackups(); } catch { /* 저장 이력은 백업 칸에서 다시 불러옵니다 */ }
     try {
       const b = await window.CampusAPI.request('/api/plans/branding');
@@ -485,7 +534,7 @@
     const now = isAdmin(); if (now === wasAdmin) return; wasAdmin = now;
     if (!now) { setEdit(false); if (el('settingsDialog').open) el('settingsDialog').close(); }
     if (view === 'admin' && !now) window.history.replaceState(null, '', '#home');
-    applyFeatures(); if (view === 'admin' && !now) view = 'home'; refreshView();
+    applyFeatures(); if (view === 'admin' && !now) view = 'home'; refreshView(); if (today) paintToday();
   }).observe(body, { attributes: true, attributeFilter: ['class'] });
   setInterval(() => { if (view !== 'map' && !document.hidden && !window.CampusUI.current()) { if (view === 'home') renderHome(); else renderAdmin(); } }, 5000);
 

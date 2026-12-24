@@ -59,6 +59,7 @@
   #staffLoginDialog .st-pick button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:9px 12px}
   #staffLoginDialog .st-pick button.on{background:#e8f0ff;font-weight:600}
   #rpStaff .st-card{margin:10px 0 0}
+  #staffLoginDialog .sl-tray{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
   .ro-page{margin:14px 0;border:1px solid var(--line);border-radius:10px;padding:12px;background:white}
   .ro-title{font-weight:700;margin-bottom:8px}
   .ro-blocks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px;align-items:start}
@@ -128,6 +129,9 @@
   loginBtn.id = 'staffLoginButton'; loginBtn.textContent = '교직원 로그인';
   el('adminMenu').before(loginBtn);
 
+  // 관리자로 로그인했고 교직원 로그인이 없으면 교직원 로그인 권유와 선생님 개인 기능을 보이지 않습니다.
+  document.head.insertAdjacentHTML('beforeend', `<style>body.is-admin:not(.has-staff) :is(#staffLoginButton,[data-hm-login],[data-tt-login],#remindersNav,#hmDeadlines){display:none!important}</style>`);
+
   document.body.insertAdjacentHTML('beforeend', `
   <dialog id="staffDialog"><div class="modal-title"><h2>학교 생활 안내</h2><button class="close" aria-label="닫기">✕</button></div>
    <p class="st-muted" id="stWho"></p>
@@ -145,10 +149,13 @@
       <label>새 비밀번호<input id="slNew1" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>
       <label>새 비밀번호 확인<input id="slNew2" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label></div>
      <button class="primary" id="slSubmit" type="submit" style="margin-top:12px">로그인</button></form>
+    <div class="sl-tray" id="slTray" data-feature="reminders" hidden><a class="ui-button" href="/CampusTray.exe" download>알림 프로그램(CampusTray.exe) 내려받기</a>
+     <p class="st-muted">Windows PC용입니다. 로그인하면 프로그램에 붙여 넣을 연결 글자를 드립니다.</p></div>
    </div>
    <div id="slAccount" hidden>
     <p id="slMe"></p>
     <button id="slLogout">로그아웃</button>
+    <button id="slTrayOpen" type="button" data-feature="reminders" hidden>알림 프로그램 설치·연결</button>
     <details style="margin-top:12px"><summary>비밀번호 변경</summary><form id="slPwForm">
      <label>현재 비밀번호<input id="slCur" type="password" autocomplete="current-password" maxlength="128" required></label>
      <label>새 비밀번호(8자 이상)<input id="slNext" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
@@ -163,6 +170,7 @@
   async function loadSession() {
     try { me = await api('/session'); } catch { me = { tier: 'public', staff: null, done: [] }; }
     me.done = me.done || [];
+    document.body.classList.toggle('has-staff', !!me.staff);   // 관리자만 로그인한 화면에서 교직원 안내를 숨기는 기준
     loginBtn.textContent = me.staff ? `${me.staff.name} 선생님` : '교직원 로그인';
     window.dispatchEvent(new CustomEvent('campus-staff-session', { detail: { staff: me.staff ? { id: me.staff.id, name: me.staff.name } : null } }));
   }
@@ -182,7 +190,7 @@
     ['accounts', '공용 계정'], ['school', '학교 정보·교실'], ['calendar', '학사일정'], ['admin', '관리']];
   function renderTabs() {
     el('staffDialog').querySelector('.st-tabs').innerHTML = TABS.filter(([k]) => k !== 'admin' || isAdmin()).map(([k, t]) =>
-      `<button role="tab" data-tab="${k}" class="${k === tab ? 'on' : ''}">${t}${k === 'accounts' || k === 'roster' ? '<span class="st-lock">로그인</span>' : ''}</button>`).join('');
+      `<button role="tab" data-tab="${k}" class="${k === tab ? 'on' : ''}">${t}${(k === 'accounts' || k === 'roster') && !isAdmin() ? '<span class="st-lock">로그인</span>' : ''}</button>`).join('');
     el('stWho').textContent = isAdmin() ? `관리자(${authState.username})로 보고 있습니다. 항목마다 [수정]으로 고칠 수 있습니다.`
       : me.staff ? `${me.staff.name} 선생님으로 로그인했습니다. 비상연락망·공용 계정까지 볼 수 있습니다.`
         : '로그인하지 않아도 학교 정보·업무분장·업무 가이드를 볼 수 있습니다. 비상연락망과 공용 계정은 교직원 로그인 후에 보입니다.';
@@ -205,6 +213,12 @@
   }
   const addBtn = (kind, text) => isAdmin() ? `<button data-new="${kind}">＋ ${text}</button>` : '';
   const editBtn = (kind, id) => isAdmin() ? `<button data-edit="${kind}" data-id="${h(id)}">수정</button>` : '';
+  const delBtn = id => isAdmin() ? `<button class="ui-danger" data-del="${h(id)}">삭제</button>` : '';
+  function removeStaff(id) {
+    const s = staffById(id);
+    if (!s || !confirm(`「${s.name}」${s.dept ? `(${s.dept})` : ''} 선생님을 삭제할까요?\n\n퇴직·전출한 분은 삭제하지 말고 [수정]에서 「재직 중」을 끄는 것이 낫습니다.\n삭제하면 로그인, 연결한 알림 프로그램, 연락처 등 개인정보가 없어지며 되돌릴 수 없습니다. 시간표 담당·알림 받기 지정이 풀리고, 업무분장·담당 교실의 담당자는 비며, 진행 중인 교체 요청은 취소됩니다.`)) return;
+    return act(async () => afterSave(await adminApi('/delete', { kind: 'staff', id }), `${s.name} 선생님을 삭제했습니다.`));
+  }
 
   // ---------------------------------------------------------------- onboarding checklist
   function go(target) {
@@ -225,11 +239,11 @@
     const items = data.onboarding, done = new Set(me.done), n = items.filter(i => done.has(i.id)).length;
     el('stBody').innerHTML = `
       <p>학교에 처음 오셨다면 위에서부터 차례로 확인하세요. 항목의 [바로 가기]를 누르면 해당 화면이 열립니다.
-       ${me.staff ? '확인한 항목은 체크해 두면 다음에도 남아 있습니다.' : '교직원 로그인을 하면 확인한 항목을 체크해 둘 수 있습니다.'}</p>
+       ${me.staff ? '확인한 항목은 체크해 두면 다음에도 남아 있습니다.' : isAdmin() ? '' : '교직원 로그인을 하면 확인한 항목을 체크해 둘 수 있습니다.'}</p>
       ${me.staff ? `<div class="st-muted">${n} / ${items.length} 확인</div><div class="st-progress"><i style="width:${items.length ? n / items.length * 100 : 0}%"></i></div>` : ''}
       <div class="st-bar">${addBtn('onboarding', '항목 추가')}</div>
       ${items.map((i, k) => `<div class="st-check ${done.has(i.id) ? 'done' : ''}">
-        <input type="checkbox" data-done="${h(i.id)}" ${done.has(i.id) ? 'checked' : ''} ${me.staff ? '' : 'disabled'} aria-label="${h(i.title)} 확인">
+        ${!me.staff && isAdmin() ? '<span></span>' : `<input type="checkbox" data-done="${h(i.id)}" ${done.has(i.id) ? 'checked' : ''} ${me.staff ? '' : 'disabled'} aria-label="${h(i.title)} 확인">`}
         <div><b>${k + 1}. ${h(i.title)}</b><div class="st-muted">${h(i.detail)}</div></div>
         <div>${i.target ? `<button data-go="${h(i.target)}">바로 가기</button>` : ''} ${editBtn('onboarding', i.id)}</div></div>`).join('') || '<p class="st-muted">체크리스트 항목이 없습니다.</p>'}`;
   }
@@ -260,13 +274,13 @@
       table = `<table><thead><tr><th>이름</th><th>부서</th><th>연도</th><th>연수명</th><th>시간</th><th>비고</th></tr></thead><tbody>${rows.map(({ s, t }) => `<tr><td>${nameCell(s)}</td><td>${h(s.dept)}</td><td>${h(t.year)}</td><td>${h(t.title)}</td><td>${h(t.hours)}</td><td>${h(t.note)}</td></tr>`).join('') || '<tr><td colspan="6" class="st-muted">등록된 연수 기록이 없습니다.</td></tr>'}</tbody></table>`;
     } else {
       const c = cols[view];
-      table = `<table><thead><tr>${c.map(x => `<th>${x[0]}</th>`).join('')}<th></th></tr></thead><tbody>${list.map(s => `<tr data-card="${h(s.id)}" style="cursor:pointer">${c.map(x => `<td>${x[1](s)}</td>`).join('')}<td>${editBtn('staff', s.id)}</td></tr>`).join('') || `<tr><td colspan="${c.length + 1}" class="st-muted">조건에 맞는 교직원이 없습니다.</td></tr>`}</tbody></table>`;
+      table = `<table><thead><tr>${c.map(x => `<th>${x[0]}</th>`).join('')}<th></th></tr></thead><tbody>${list.map(s => `<tr data-card="${h(s.id)}" style="cursor:pointer">${c.map(x => `<td>${x[1](s)}</td>`).join('')}<td style="white-space:nowrap">${editBtn('staff', s.id)} ${delBtn(s.id)}</td></tr>`).join('') || `<tr><td colspan="${c.length + 1}" class="st-muted">조건에 맞는 교직원이 없습니다.</td></tr>`}</tbody></table>`;
     }
     const focus = document.activeElement?.id === 'stSearch';
     el('stBody').innerHTML = `<div class="st-bar">
-       ${VIEWS.map(([k, t, lock]) => `<button class="st-chip ${k === view ? 'on' : ''}" data-view="${k}">${t}${lock ? '<span class="st-lock">로그인</span>' : ''}</button>`).join('')}</div>
+       ${VIEWS.map(([k, t, lock]) => `<button class="st-chip ${k === view ? 'on' : ''}" data-view="${k}">${t}${lock && !isAdmin() ? '<span class="st-lock">로그인</span>' : ''}</button>`).join('')}</div>
       <div class="st-bar"><input id="stSearch" type="search" placeholder="이름·부서·과목·내선 검색" value="${h(q)}">
-       <label class="st-muted">정렬 <select id="stSort"><option value="name">가나다순</option><option value="dept">부서순</option><option value="age">연령순(로그인)</option></select></label>
+       <label class="st-muted">정렬 <select id="stSort"><option value="name">가나다순</option><option value="dept">부서순</option><option value="age">연령순${isAdmin() ? '' : '(로그인)'}</option></select></label>
        <span class="st-muted">${list.length}명 · 줄을 누르면 업무분장·담당 교실이 함께 보입니다.</span><span style="flex:1"></span>${addBtn('staff', '교직원 추가')}</div>
       <div id="stCardBox"></div><div class="st-scroll">${table}</div>`;
     el('stSort').value = sort;
@@ -623,8 +637,10 @@
       ${reg.registrations.sort((a, b) => ko(a.name, b.name)).map(r => `<tr><td>${h(r.name)}${r.active ? '' : ' <span class="st-lock">퇴직·전출</span>'}</td><td>${h(r.dept)}</td><td>${r.registeredAt ? h(r.registeredAt.slice(0, 16).replace('T', ' ')) + (r.signedIn ? ' · 로그인 중' : '') : '<span class="st-muted">미등록</span>'}</td><td>${r.registeredAt ? `<button data-reset="${h(r.id)}">초기화</button>` : ''}</td></tr>`).join('')}
       </tbody></table></div></fieldset>
      <fieldset><legend>교직원 명렬 엑셀</legend>
+      <div class="st-bar"><button id="stAddOne">＋ 한 명 추가</button><button id="stToList">교직원 명렬에서 수정·삭제</button></div>
+      <p class="st-muted">처음 올릴 때는 [빈 양식 받기]로 받은 파일의 「명렬」 시트를 채워 올리세요. 작성 방법은 둘째 시트에 있습니다.</p>
       <p class="st-muted">[내려받기]는 가나다순·연령순·연수등록부 시트를 만듭니다(개인정보 포함, 내려받은 기록이 남습니다). 올릴 때는 첫 줄에 「교직원코드, 이름, 부서, 직위, 담당과목, 담임, 내선, 신발장, 근무장소, 휴대전화, 생년월일, 비상연락메모, 명렬순서」 중 필요한 열을 두세요. 교직원코드가 같거나, 코드가 없을 때 이름·부서가 같은 사람은 수정, 나머지는 새로 등록합니다.</p>
-      <a href="/api/staff/admin/export.xlsx"><button type="button">명렬 내려받기</button></a> <input id="stXlsx" type="file" accept=".xlsx" style="display:inline-block;width:auto"><div id="stXlsxOut"></div></fieldset>
+      <a class="ui-button" href="/api/staff/admin/template.xlsx" download>빈 양식 받기</a> <a href="/api/staff/admin/export.xlsx"><button type="button">명렬 내려받기</button></a> <input id="stXlsx" type="file" accept=".xlsx" style="display:inline-block;width:auto"><div id="stXlsxOut"></div></fieldset>
      ${me.sampleCount ? `<fieldset><legend>샘플 자료</legend><p class="st-muted">설치할 때 들어 있던 가상의 샘플 학교 자료가 ${me.sampleCount}건 있습니다. 실제 자료를 넣기 전에 지우세요. 기본 체크리스트는 남습니다.</p><button id="stClearSample">샘플 자료 지우기</button></fieldset>` : ''}
      <fieldset><legend>열람 기록 <span class="st-muted">최근 300건</span></legend><div class="st-scroll" style="max-height:28vh"><table><thead><tr><th>시각</th><th>누가</th><th>무엇</th><th>내용</th><th>IP</th></tr></thead><tbody>
       ${logs.access.map(l => `<tr><td>${h(l.at.slice(0, 19).replace('T', ' '))}</td><td>${h(staffById(l.who)?.name || l.who)}</td><td>${h(l.action)}</td><td>${h(l.detail)}</td><td>${h(l.ip)}</td></tr>`).join('') || '<tr><td colspan="5" class="st-muted">기록이 없습니다.</td></tr>'}</tbody></table></div></fieldset>
@@ -745,12 +761,18 @@
     if (t.dataset.go) return go(t.dataset.go);
     if (t.dataset.new) { e.preventDefault(); return openForm(t.dataset.new).catch(x => say(x.message, true)); }
     if (t.dataset.edit) { e.preventDefault(); e.stopPropagation(); return openForm(t.dataset.edit, t.dataset.id).catch(x => say(x.message, true)); }
+    if (t.dataset.del) return removeStaff(t.dataset.del);
+    if (t.id === 'stAddOne' || t.id === 'stToList') {
+      tab = 'staff'; view = 'list'; sort = 'name'; editing = null; render();
+      return t.id === 'stAddOne' ? openForm('staff').catch(x => say(x.message, true)) : undefined;
+    }
     if (t.dataset.reset) return confirm('이 선생님의 등록을 초기화할까요? 초기 비밀번호로 다시 등록해야 합니다.') && act(async () => { await adminApi('/reset', { staffId: t.dataset.reset }); render(); say('등록을 초기화했습니다.'); });
     if (t.dataset.card) { e.preventDefault(); const box = el('stCardBox'); if (box) box.innerHTML = staffCard(staffById(t.dataset.card), priv.contacts); return; }
     if (t.id === 'stLoginHere') return showLogin();
     if (t.id === 'stSchoolEdit') return schoolForm();
     if (t.id === 'stCancel') { editing = null; return render(); }
     if (t.id === 'stSave') return act(async () => { const item = readForm(); afterSave(await adminApi('/save', { kind: editing.kind, item }), '저장했습니다.'); });
+    if (t.id === 'stDelete' && editing.kind === 'staff') return removeStaff(editing.id);
     if (t.id === 'stDelete') return confirm('이 항목을 삭제할까요?') && act(async () => afterSave(await adminApi('/delete', { kind: editing.kind, id: editing.id }), '삭제했습니다.'));
     if (t.id === 'stInitialSave') return act(async () => { me.initialPasswordSet = (await adminApi('/initial-password', { password: el('stInitial').value })).initialPasswordSet; render(); say('초기 비밀번호를 저장했습니다. 이미 등록한 선생님에게는 영향이 없습니다.'); });
     if (t.id === 'stClearSample') return confirm('가상의 샘플 학교 자료(교직원·업무분장·가이드·일정·교실·공용 계정)를 지울까요?') && act(async () => { data = await adminApi('/clear-sample', {}); me.sampleCount = 0; render(); say('샘플 자료를 지웠습니다.'); });
@@ -760,6 +782,7 @@
     act(async () => {
       const { preview } = await adminApi('/import', { file: b64 });
       const ok = preview.filter(p => !p.error);
+      if (!preview.length) return void (el('stXlsxOut').innerHTML = '<p class="st-error">올릴 교직원이 없습니다. 「명렬」 시트(첫 번째 시트)의 둘째 줄부터 이름을 적어 주세요.</p>');
       el('stXlsxOut').innerHTML = `<p>${ok.filter(p => p.update).length}명 수정 · ${ok.filter(p => !p.update).length}명 신규 · ${preview.length - ok.length}줄 오류</p>
         ${preview.filter(p => p.error).map(p => `<div class="st-error">${p.row}행 ${h(p.name)}: ${h(p.error)}</div>`).join('')}<button class="primary" id="stXlsxApply">반영하기</button>`;
       el('stXlsxApply').onclick = () => act(async () => { const res = await adminApi('/import', { file: b64, apply: true }); await afterSave(res, `${res.applied}명을 반영했습니다.`); });
@@ -773,6 +796,8 @@
     el('slError').textContent = '';
     el('slLogin').hidden = !!me.staff; el('slAccount').hidden = !me.staff;
     el('slTitle').textContent = me.staff ? '내 계정' : '교직원 로그인';
+    // 서버에 프로그램이 있고 Windows PC일 때만 보입니다(tray.js가 확인). 「다시 묻지 않기」를 골랐어도 여기서는 열 수 있습니다.
+    el('slTray').hidden = el('slTrayOpen').hidden = !(window.CampusTrayInfo?.available && window.CampusTrayInfo.windowsPc);
     if (me.staff) el('slMe').textContent = `${me.staff.name} 선생님(${me.staff.dept || '부서 미지정'})으로 로그인했습니다.`;
     else {
       if (!me.initialPasswordSet) el('slError').textContent = '아직 관리자가 초기 비밀번호를 정하지 않았습니다. 처음 등록은 그 뒤에 할 수 있습니다.';
@@ -819,6 +844,7 @@
     try { await staffApi('/password', { currentPassword: el('slCur').value, newPassword: el('slNext').value }); el('slCur').value = el('slNext').value = ''; el('slError').textContent = '비밀번호를 바꿨습니다.'; }
     catch (x) { el('slError').textContent = x.message; }
   };
+  el('slTrayOpen').onclick = () => { el('staffLoginDialog').close(); window.CampusTrayInfo.open(); };
   loginBtn.onclick = showLogin;
 
   // ---------------------------------------------------------------- seat card in the room plan (called by devices-map.js)

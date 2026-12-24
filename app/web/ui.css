@@ -202,3 +202,14 @@ body .mk-move{margin-top:var(--spacing-1);border-style:dashed;border-color:var(-
 
 /* 연수 이수증: 긴 취합 제목·이름이 고르는 칸을 화면보다 넓히지 않게 */
 body :is(#trPick,#trBlock select){max-width:100%;min-width:0}
+
+/* 알림 프로그램 설치 안내: 단계 번호가 눈에 보이게 */
+body .tray-steps{list-style:none;margin:var(--spacing-4) 0 0;padding:0;counter-reset:tray}
+.tray-steps>li{counter-increment:tray;position:relative;padding:var(--spacing-4) 0 var(--spacing-2) var(--spacing-10);border-top:1px solid var(--color-border)}
+.tray-steps>li::before{content:counter(tray);position:absolute;left:0;top:var(--spacing-4);width:28px;height:28px;border-radius:var(--radius-full);background:var(--color-accent);color:#fff;font-weight:700;line-height:28px;text-align:center}
+.tray-steps>li.done::before{content:'✓';background:var(--color-text-success)}
+body .tray-steps h3{margin:0;font-size:var(--font-size-lg);font-weight:600;line-height:28px}
+body .tray-steps p{margin:var(--spacing-2) 0 0}
+body .tray-guide a.ui-button.primary{background:var(--color-accent);border-color:var(--color-accent);color:#fff}
+body .tray-guide .ui-code{min-width:0}
+body .tray-ok{font-size:var(--font-size-lg);padding:var(--spacing-3) var(--spacing-4);border-radius:var(--radius-element);background:var(--color-success-muted);color:var(--color-text-success)}

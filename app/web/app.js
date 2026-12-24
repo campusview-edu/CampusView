@@ -153,14 +153,18 @@ function filtered(){const q=$('search').value.trim().toLowerCase();return camera
 function refreshMonitors(){const old=$('monitorFilter').value;const names=[...new Set(['서버실','숙직실','평가실','2학년실','교무실',...cameras.map(c=>c.monitor)])].filter(Boolean).sort();$('monitorFilter').innerHTML='<option value="all">모든 모니터</option>'+names.map(s=>`<option>${esc(s)}</option>`).join('');$('monitorFilter').value=names.includes(old)?old:'all';$('monitors').innerHTML=names.map(s=>`<option value="${esc(s)}">`).join('')}
 function layerList(){const nb=maxBasement(),top=Math.max(1,...[...BLDGS,...CONNS].filter(b=>!b.deleted).map(b=>Math.max(...b.fs)));return [['all','전체'],...Array.from({length:nb},(_,i)=>[String(i-nb),`지하${nb-i}층`]),...Array.from({length:top},(_,i)=>[String(i+1),(i+1)+'층']),[String(ROOF),'옥상'],['0','실외'],['unknown','층 미확인']]}
 function selectFloor(value){
- if(draft||layoutSession||interiorSession||siteSession)return toast('현재 편집을 먼저 저장하거나 취소해 주세요.');
+ if(draft||layoutSession&&mode!==4||interiorSession||siteSession)return toast('현재 편집을 먼저 저장하거나 취소해 주세요.');
  floor=value;
  if(+floor<0&&selectedBuilding()!=='all'&&basementsOf(selectedBuilding())< -floor){$('building').value='all';toast('이 지하층이 있는 건물을 모두 표시합니다.')}
  render();
 }
+// 3초마다 다시 그려도 내용이 같으면 DOM을 그대로 두어 포커스와 누르던 단추를 잃지 않게 합니다.
+function setHtml(el,html){if(el._html===html)return;el._html=html;el.innerHTML=html}
+// 취소·저장 실패·다른 사람의 저장으로 고른 층이 없어지면 전체를 봅니다(빈 화면 방지).
+function clampFloor(){if(!draft&&!saving&&!layerList().some(([v])=>v===floor))floor='all'}
 function floorButtons(){
  for(const id of ['floors','floorLayers']){
-  $(id).innerHTML=layerList().map(([v,t])=>`<button data-floor="${v}" class="${floor===v?'active':''}" aria-pressed="${floor===v}" ${draft||layoutSession||interiorSession||siteSession?'disabled':''}>${+v<0?`<small>B${-v}</small> `:''}${t}</button>`).join('');
+  setHtml($(id),layerList().map(([v,t])=>`<button data-floor="${v}" class="${floor===v?'active':''}" aria-pressed="${floor===v}" ${draft||layoutSession&&mode!==4||interiorSession||siteSession?'disabled':''}>${+v<0?`<small>B${-v}</small> `:''}${t}</button>`).join(''));
   $(id).querySelectorAll('button').forEach(b=>b.onclick=()=>selectFloor(b.dataset.floor));
  }
  const count=filtered().filter(c=>c.x!==null).length;
@@ -169,7 +173,7 @@ function floorButtons(){
  floor==='all'?`지상층을 함께 표시합니다. 지하 시설은 부지 아래에 있으며 지하 레이어(B1~B3)에서 확인합니다.`:
  floor==='unknown'?'층이 확인되지 않은 기록은 아래 목록에서 확인하세요.':`${floor==='0'?'실외':floorName(+floor)} 레이어 · 지도에 표시되는 CCTV ${count}개 · 다른 층은 옅게 표시 · 3D / 2D 전환 시 선택 유지`;
 }
-function render(){if(window.Map3D){if(mode===4&&!(layoutSession||interiorSession||siteSession))Map3D.open();else{if(mode===4)mode=3;Map3D.close()}}syncLayoutUI();refreshMonitors();floorButtons();$('total').textContent=cameras.length;$('placed').textContent=cameras.filter(c=>placementLabel(c)==='배치').length;$('unplaced').textContent=cameras.filter(c=>placementLabel(c)==='미배치').length;$('undo').disabled=!history.length||!!draft||!!layoutSession||!!interiorSession||!!siteSession;const arr=filtered();$('count').textContent=`${arr.length}개 · 지도 ${arr.filter(c=>c.x!==null).length}개`;$('viewLabel').textContent=(interiorSession?interiorPartName(interiorBuilding()):selectedBuilding()==='all'?'전체 캠퍼스':NAMES[selectedBuilding()])+' · '+(floor==='all'?'전체 층':floor==='unknown'?'층 미확인':floorName(+floor));$('rows').innerHTML=arr.map(c=>`<tr><td>${c.number}</td><td>${esc(c.name==='-'?'촬영범위 미기재':c.name)}<small style="color:${cameraColor(c)}">${c.installationType==='planned'?'설치 희망':'설치됨'}</small>${c.name==='-'?'<small>원본 ‘-’ · 빈 채널 여부 미확인</small>':''}${SCHOOL.floorCheck.includes(c.number)?'<small>연결통로 층 확인 필요</small>':''}</td><td>${esc(c.monitor)}<small>CH ${c.channel??'미기재'}</small></td><td>${esc(NAMES[c.b])}<small>${floorName(c.f)}</small></td><td><span class="pill ${placementLabel(c)==='미배치'?'unknown':''}">${placementLabel(c)}</span></td><td>${c.status}</td><td><button data-detail="${esc(c.id)}">${authState.authenticated?'상세·편집':'상세'}</button></td></tr>`).join('')||'<tr><td colspan="7">조건에 맞는 기록이 없습니다. 필터를 초기화해 보세요.</td></tr>';$('rows').querySelectorAll('[data-detail]').forEach(b=>b.onclick=()=>edit(b.dataset.detail));$('view3').classList.toggle('selected',mode===3);$('view3d').classList.toggle('selected',mode===4);$('view2').classList.toggle('selected',mode===2);$('editBanner').hidden=!draft;document.querySelector('.viewer').classList.toggle('editing',!!draft);$('editText').textContent=draft?`${draft.number}번 · ${draft.name} / ${esc(NAMES[draft.b])} ${floorName(draft.f)} — ${editKind==='aim'?'방향 손잡이를 끌거나 바라볼 지점을 클릭하세요.':'지도를 클릭하거나 번호를 드래그하세요.'}`:'';$('aimControls').hidden=!draft;$('saveMove').textContent='위치·방향 저장';if(draft)syncAim();$('saveMove').disabled=!draft||draft.x===null;$('hint').textContent=draft?(editKind==='aim'?'방향 손잡이 드래그 → 방향 저장':'원하는 지점 클릭 / 선택 번호 드래그 → 위치 저장'):panTool?'드래그: 화면 이동 · 휠: 마우스 위치 중심 확대':mode===3?'드래그: 회전 · Shift+드래그: 화면 이동 · 휠: 마우스 위치 중심 확대':'번호 클릭: 상세 · 상세에서 「지도에서 위치 지정」';$('sceneNote').textContent=mode===2?'위 북 · 아래 남 · 번호는 엑셀 연번과 동일합니다.':floor==='all'?'지상층 CCTV를 함께 표시합니다. 지하는 지하 레이어에서 확인하세요.':'선택한 층은 선명하게, 다른 층 구조는 투명도 60%로 표시합니다.';syncLayoutUI();syncAccessUI();if(typeof syncSiteUI==='function')syncSiteUI();draw()}
+function render(){clampFloor();if(window.Map3D){if(mode===4&&!(interiorSession||siteSession||draft))Map3D.open();else{if(mode===4)mode=3;Map3D.close()}}syncLayoutUI();refreshMonitors();floorButtons();$('total').textContent=cameras.length;$('placed').textContent=cameras.filter(c=>placementLabel(c)==='배치').length;$('unplaced').textContent=cameras.filter(c=>placementLabel(c)==='미배치').length;$('undo').disabled=!history.length||!!draft||!!layoutSession||!!interiorSession||!!siteSession;const arr=filtered();$('count').textContent=`${arr.length}개 · 지도 ${arr.filter(c=>c.x!==null).length}개`;$('viewLabel').textContent=(interiorSession?interiorPartName(interiorBuilding()):selectedBuilding()==='all'?'전체 캠퍼스':NAMES[selectedBuilding()])+' · '+(floor==='all'?'전체 층':floor==='unknown'?'층 미확인':floorName(+floor));$('rows').innerHTML=arr.map(c=>`<tr><td>${c.number}</td><td>${esc(c.name==='-'?'촬영범위 미기재':c.name)}<small style="color:${cameraColor(c)}">${c.installationType==='planned'?'설치 희망':'설치됨'}</small>${c.name==='-'?'<small>원본 ‘-’ · 빈 채널 여부 미확인</small>':''}${SCHOOL.floorCheck.includes(c.number)?'<small>연결통로 층 확인 필요</small>':''}</td><td>${esc(c.monitor)}<small>CH ${c.channel??'미기재'}</small></td><td>${esc(NAMES[c.b])}<small>${floorName(c.f)}</small></td><td><span class="pill ${placementLabel(c)==='미배치'?'unknown':''}">${placementLabel(c)}</span></td><td>${c.status}</td><td><button data-detail="${esc(c.id)}">${authState.authenticated?'상세·편집':'상세'}</button></td></tr>`).join('')||'<tr><td colspan="7">조건에 맞는 기록이 없습니다. 필터를 초기화해 보세요.</td></tr>';$('rows').querySelectorAll('[data-detail]').forEach(b=>b.onclick=()=>edit(b.dataset.detail));$('view3').classList.toggle('selected',mode===3);$('view3d').classList.toggle('selected',mode===4);$('view2').classList.toggle('selected',mode===2);$('editBanner').hidden=!draft;document.querySelector('.viewer').classList.toggle('editing',!!draft);$('editText').textContent=draft?`${draft.number}번 · ${draft.name} / ${esc(NAMES[draft.b])} ${floorName(draft.f)} — ${editKind==='aim'?'방향 손잡이를 끌거나 바라볼 지점을 클릭하세요.':'지도를 클릭하거나 번호를 드래그하세요.'}`:'';$('aimControls').hidden=!draft;$('saveMove').textContent='위치·방향 저장';if(draft)syncAim();$('saveMove').disabled=!draft||draft.x===null;$('hint').textContent=draft?(editKind==='aim'?'방향 손잡이 드래그 → 방향 저장':'원하는 지점 클릭 / 선택 번호 드래그 → 위치 저장'):panTool?'드래그: 화면 이동 · 휠: 마우스 위치 중심 확대':mode===3?'드래그: 회전 · Shift+드래그: 화면 이동 · 휠: 마우스 위치 중심 확대':'번호 클릭: 상세 · 상세에서 「지도에서 위치 지정」';$('sceneNote').textContent=mode===2?'위 북 · 아래 남 · 번호는 엑셀 연번과 동일합니다.':floor==='all'?'지상층 CCTV를 함께 표시합니다. 지하는 지하 레이어에서 확인하세요.':'선택한 층은 선명하게, 다른 층 구조는 투명도 60%로 표시합니다.';syncLayoutUI();syncAccessUI();if(typeof syncSiteUI==='function')syncSiteUI();draw()}
 // 확대 하한: 10층 이하는 0.5 그대로, 더 높은 건물은 층 수에 비례해 낮춰 20층도 화면 위가 잘리지 않게 합니다.
 function minZoom(){const top=Math.max(10,...[...BLDGS,...CONNS].filter(b=>!b.deleted).map(b=>Math.max(...b.fs))),below=Math.max(0,maxBasement());return top<=10?.5:Math.max(.1,.5*10/(top+below*.5))}
 function fitDefaultView(){
@@ -181,7 +185,7 @@ function fitDefaultView(){
  const headroom=Math.max(...[...BLDGS,...CONNS].filter(b=>!b.deleted).map(b=>Math.max(...b.fs)))>10?70:0;
  const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]),left=Math.min(...xs),right=Math.max(...xs),top=Math.min(...ys),bottom=Math.max(...ys);
  zoom=Math.max(minZoom(),Math.min(2.5,920/Math.max(1,right-left),(620-headroom)/Math.max(1,bottom-top)));
- const cy=mode===3?400:380;viewPan={x:500-(500+((left+right)/2-500)*zoom),y:405+headroom/2-(cy+((top+bottom)/2-cy)*zoom)};
+ const cy=mode===2?380:400;viewPan={x:500-(500+((left+right)/2-500)*zoom),y:405+headroom/2-(cy+((top+bottom)/2-cy)*zoom)};
 }
 function project(x,y,z=0){if(mode===2&&interiorSession){const b=interiorBuilding();return[80+(x-b.x)/b.w*840,170+(y-b.y)/b.d*420]}const pan=viewingOffset(),view=viewSite(),cx=view.x+view.w/2,cy=view.y+view.d/2,q=zoom*siteScale();if(mode===2)return[500+pan.x+(x-cx)*7.3*q,380+pan.y+(y-cy)*6.6*q];const X=(x-cx)*7.0,Y=(y-cy)*6.0;return[500+pan.x+(X*Math.cos(angle)-Y*Math.sin(angle))*q,400+pan.y+(X*Math.sin(angle)+Y*Math.cos(angle))*.63*q-z*q]}
 function elevation(c){if(c.f<0)return c.f*21+16;if(c.f===0||c.f===null)return 1;if(c.f===ROOF){const b=partById(c.b);return (b?Math.max(...b.fs):4)*21+3}return(c.f-1)*21+18}
@@ -250,8 +254,8 @@ function getDraft(){const old=cameras.find(c=>c.id===$('cid').value);const n=old
 function validateForm(c,forMap=false){if(photoBusy){$('formError').textContent='사진을 처리하는 중입니다. 잠시 기다려 주세요.';return false;}if(!$('cameraForm').reportValidity())return false;if(c.f<0&&c.positionStatus!=='미배치'&&basementsOf(c.b)< -c.f){$('formError').textContent=`${NAMES[c.b]??'이 건물'}에는 ${floorName(c.f)}이 없습니다. 층을 고치거나 구조 편집에서 지하층 수를 늘리세요.`;return false}if(!c.name||!c.monitor){$('formError').textContent='이름과 모니터를 입력하세요.';return false}if(forMap&&(c.b==='unknown'||c.f===null)){$('formError').textContent='지도에 배치할 건물·구역과 층을 먼저 지정하세요.';return false}if(c.positionStatus==='미배치'){c.x=null;c.y=null}if(forMap){if(c.x===null||c.y===null){c.x=null;c.y=null;c.positionStatus='미배치'}}if(!valid([c])){$('formError').textContent='위치가 있는 기록에는 건물·층과 X/Y 좌표가 필요합니다. 위치를 모르면 미배치를 선택하세요.';return false}return true}
 function edit(id){if(draft||layoutSession||interiorSession||siteSession)return toast('현재 편집을 저장하거나 취소해 주세요.');selected=id;const c=cameras.find(c=>c.id===id)||{id:'',number:Math.max(0,...cameras.map(c=>c.number))+1,name:'',monitor:'숙직실',channel:null,b:'unknown',f:null,x:null,y:null,angle:null,positionStatus:'미배치',status:'미확인',checkedAt:'',note:''};photoGeneration++;photoBusy=false;editorPhoto=c.photo||'';$('photoFile').value='';$('photoStatus').textContent='';renderPhoto();$('cm').innerHTML=[...new Set(['서버실','숙직실','평가실','2학년실','교무실',c.monitor])].filter(Boolean).map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('');$('cid').value=c.id;$('editTitle').textContent=c.id?`${c.number}번 · CCTV 상세${authState.authenticated?'':' (조회)'}`:'CCTV 기록 추가';const source=SEED.find(s=>s.id===id);$('original').textContent=source?`원본: 전체목록 ${source.sourceRow}행 / 연번 ${source.number}\n${source.sourceLocation}\n모니터: ${source.monitor} · 채널: ${source.channel??'미기재'}`:'사용자가 추가하는 기록입니다.';for(const [field,val]of Object.entries({cInstallation:c.installationType??'installed',cname:c.name,cm:c.monitor,cc:c.channel,cb:c.b,cf:c.f,cs:c.status,cp:placementLabel(c)==='배치'?'사용자 확인':'미배치',cx:c.x,cy:c.y,ca:c.angle,cFov:c.fov??70,cRange:c.range??6,cd:c.checkedAt,cn:c.note}))$(field).value=val??'';$('delete').hidden=!c.id;$('formError').textContent='';syncAccessUI();$('editor').showModal()}
 function upsert(c){const next=clone(cameras),i=next.findIndex(v=>v.id===c.id);if(i>=0)next[i]=c;else next.push(c);return next}
-function closeMove(){draft=null;draftOriginal=null;drag=null;$('building').disabled=false;['search','monitorFilter','positionFilter','statusFilter'].forEach(id=>$(id).disabled=false);render()}
-function beginMove(c,kind='move',options={}){if(!requireEditor())return;draftOriginal=clone(options.original??c);editKind=kind;draft=clone(c);draft.angle??=0;draft.fov??=70;draft.range??=6;if(!options.keepView){floor=String(c.f);$('building').value='all';}$('markers').checked=true;$('building').disabled=true;['search','monitorFilter','positionFilter','statusFilter'].forEach(id=>$(id).disabled=true);$('editor').close();render();document.querySelector('.viewer').scrollIntoView({behavior:'smooth',block:'start'});toast('번호를 끌어 위치를, 원형 방향 손잡이를 끌어 촬영 방향을 조절하세요. 한 번에 저장합니다.')}
+function closeMove(){draft=null;draftOriginal=null;drag=null;$('building').disabled=false;['search','monitorFilter','positionFilter','statusFilter'].forEach(id=>$(id).disabled=false);if(solidReturn){solidReturn=false;if(mode===3)mode=4}render()}
+function beginMove(c,kind='move',options={}){if(!requireEditor())return;draftOriginal=clone(options.original??c);editKind=kind;draft=clone(c);draft.angle??=0;draft.fov??=70;draft.range??=6;if(mode===4){mode=3;solidReturn=true}if(!options.keepView){floor=String(c.f);$('building').value='all';}$('markers').checked=true;$('building').disabled=true;['search','monitorFilter','positionFilter','statusFilter'].forEach(id=>$(id).disabled=true);$('editor').close();render();document.querySelector('.viewer').scrollIntoView({behavior:'smooth',block:'start'});toast('번호를 끌어 위치를, 원형 방향 손잡이를 끌어 촬영 방향을 조절하세요. 한 번에 저장합니다.')}
 function syncRecallSelection(){
  const c=cameras.find(c=>c.number===Number($('recallNumber').value));
  $('recallInfo').textContent=c?`${c.number}번 · ${c.name} · 현재 ${NAMES[c.b]} ${floorName(c.f)}`:'불러올 CCTV 번호를 입력하세요.';
@@ -304,7 +308,7 @@ $('photoFile').onchange=async e=>{
 
 $('cameraForm').onsubmit=e=>{e.preventDefault();if(!requireEditor())return;const c=getDraft();if(!validateForm(c))return;$('editor').close();commit(upsert(c))};$('pick').onclick=()=>{const c=getDraft();if(validateForm(c,true))beginMove(c)};$('saveMove').onclick=()=>{if(!draft||draft.x===null||!requireEditor())return;const c={...draft,positionStatus:draft.x!==draftOriginal?.x||draft.y!==draftOriginal?.y?'사용자 확인':draft.positionStatus,updatedAt:new Date().toISOString()};const next=upsert(c);closeMove();commit(next,'CCTV 위치와 촬영 방향을 함께 저장했습니다.')};$('cancelMove').onclick=()=>{closeMove();toast('편집을 취소했습니다.')};$('undo').onclick=()=>{if(!requireEditor()||!history.length||editBusy())return;const old=history[history.length-1];commit(old.cameras,'직전 편집을 서버에서 되돌렸습니다.',old.structure,old.interiors,{undo:true})};$('delete').onclick=()=>{if(!requireEditor())return;if(confirm('이 기록을 목록에서 삭제할까요? 편집 취소로 되돌릴 수 있습니다.')){const id=$('cid').value;$('editor').close();commit(cameras.filter(c=>c.id!==id),'기록을 삭제했습니다.')}};
 $('add').onclick=()=>edit();document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.closest('dialog').close());$('building').onchange=render;['monitorFilter','positionFilter','statusFilter'].forEach(id=>$(id).onchange=render);$('search').oninput=render;['markers','coverage','labels','numbers'].forEach(id=>$(id).onchange=draw);$('clearFilters').onclick=()=>{if(draft||layoutSession||interiorSession||siteSession)return toast('현재 편집을 먼저 저장하거나 취소하세요.');floor='all';$('building').value='all';$('search').value='';['monitorFilter','positionFilter','statusFilter'].forEach(id=>$(id).value='all');render()};
-$('view3').onclick=()=>{if(siteSession)return toast('현재 편집을 먼저 저장하거나 취소하세요.');mode=3;render()};$('view2').onclick=()=>{mode=2;render()};$('view3d').onclick=()=>{if(siteSession||layoutSession||interiorSession||draft)return toast('현재 편집을 먼저 저장하거나 취소하세요.');mode=4;render()};$('panView').onclick=()=>{panTool=!panTool;$('panView').setAttribute('aria-pressed',String(panTool));$('panView').classList.toggle('selected',panTool);render()};$('reset').onclick=()=>{if(layoutSession||interiorSession||siteSession){angle=-Math.PI/4;zoom=1;viewPan={x:0,y:0};}else fitDefaultView();draw()};$('plus').onclick=()=>scale(1.15);$('minus').onclick=()=>scale(1/1.15);$('sceneNav').onclick=()=>document.querySelector('.viewer').scrollIntoView({behavior:'smooth'});$('cameraNav').onclick=()=>document.querySelector('.list-section').scrollIntoView({behavior:'smooth'});$('planNav').onclick=()=>$('plan').showModal();$('sourceNav').onclick=()=>$('sources').showModal();
+$('view3').onclick=()=>{if(siteSession)return toast('현재 편집을 먼저 저장하거나 취소하세요.');leaveSolidEdit(3);mode=3;render()};$('view2').onclick=()=>{leaveSolidEdit(2);mode=2;render()};$('view3d').onclick=()=>{if(siteSession||interiorSession||draft)return toast('현재 편집을 먼저 저장하거나 취소하세요.');window.Map3D?.picked();mode=4;render()};$('panView').onclick=()=>{panTool=!panTool;$('panView').setAttribute('aria-pressed',String(panTool));$('panView').classList.toggle('selected',panTool);render()};$('reset').onclick=()=>{if(layoutSession||interiorSession||siteSession){angle=-Math.PI/4;zoom=1;viewPan={x:0,y:0};}else fitDefaultView();if(mode===4)window.Map3D?.refit();draw()};$('plus').onclick=()=>scale(1.15);$('minus').onclick=()=>scale(1/1.15);$('sceneNav').onclick=()=>document.querySelector('.viewer').scrollIntoView({behavior:'smooth'});$('cameraNav').onclick=()=>document.querySelector('.list-section').scrollIntoView({behavior:'smooth'});$('planNav').onclick=()=>$('plan').showModal();$('sourceNav').onclick=()=>$('sources').showModal();
 $('export').onclick=()=>{if(layoutSession||interiorSession||draft||siteSession)return toast('편집을 저장하거나 취소한 후 백업하세요.');const a=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify({schema:SCHEMA,school:SCHOOL.name,sourceDate:SCHOOL.sourceDate,exportedAt:new Date().toISOString(),cameras,structure:structure(),interiors:clone(INTERIORS)},null,2)],{type:'application/json'}));a.href=url;a.download=SCHOOL.shortName+'_CCTV_편집백업.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};$('import').onclick=()=>{if(!requireEditor())return;if(draft||layoutSession||interiorSession||siteSession)return toast('편집을 저장하거나 취소한 후 불러오세요.');$('jsonFile').click()};$('jsonFile').onchange=async e=>{if(!requireEditor())return;const f=e.target.files[0];if(!f)return;try{if(f.size>48*1024*1024)throw Error('size');const d=upgradeState(JSON.parse(await f.text()));const st=d.structure??structure();if(d.schema!==SCHEMA||(d.structure!==undefined&&!validStructure(d.structure))||!valid(d.cameras,st)||(d.interiors!==undefined&&!validInteriors(d.interiors,st)))throw Error('schema');if(confirm(`현재 목록을 백업의 ${d.cameras.length}개 기록으로 교체할까요? ${d.structure?'건물 구조도 함께 불러옵니다.':'구조 없는 이전 백업: 현재 건물 구조는 유지합니다.'}`))commit(d.cameras,'백업을 불러왔습니다.',d.structure??structure(),d.interiors??INTERIORS)}catch{toast('유효한 '+SCHOOL.shortName+' CCTV 백업 JSON이 아닙니다.')}e.target.value=''};
 window.addEventListener('beforeunload',e=>{if(draft||layoutSession||interiorSession||siteSession||$('siteDialog').open||pendingSave||saving){e.preventDefault();e.returnValue=''}});
 function deleteCorridorPreview(){
@@ -328,7 +332,7 @@ function deleteBuildingPreview(){
 function layoutDragRect(b,dir,dx,dy){let x=b.x,y=b.y,right=x+b.w,bottom=y+b.d;const clamp=(n,a,z)=>Math.max(a,Math.min(z,n));if(!dir){x=clamp(x+dx,SITE.x,SITE.x+SITE.w-b.w);y=clamp(y+dy,SITE.y,SITE.y+SITE.d-b.d);right=x+b.w;bottom=y+b.d;}else{if(dir.includes('w'))x=clamp(x+dx,SITE.x,right-1);if(dir.includes('e'))right=clamp(right+dx,x+1,SITE.x+SITE.w);if(dir.includes('n'))y=clamp(y+dy,SITE.y,bottom-1);if(dir.includes('s'))bottom=clamp(bottom+dy,y+1,SITE.y+SITE.d);}return {...b,x,y,w:right-x,d:bottom-y};}
 function layoutHandles(b){const [x,y]=project(b.x,b.y),[r,t]=project(b.x+b.w,b.y+b.d),w=r-x,h=t-y;let out='';for(const [dir,a,c,d,e] of [['n',x,y,r,y],['s',x,t,r,t],['w',x,y,x,t],['e',r,y,r,t]])out+=`<line data-layout-resize="${dir}" x1="${a}" y1="${c}" x2="${d}" y2="${e}" stroke="transparent" stroke-width="14" style="cursor:${dir==='n'||dir==='s'?'ns':'ew'}-resize"/>`;for(const [dir,a,c] of [['nw',x,y],['n',x+w/2,y],['ne',r,y],['e',r,y+h/2],['se',r,t],['s',x+w/2,t],['sw',x,t],['w',x,y+h/2]])out+=`<rect data-layout-resize="${dir}" x="${a-6}" y="${c-6}" width="12" height="12" rx="2" fill="white" stroke="#2563eb" stroke-width="2" style="cursor:${dir==='n'||dir==='s'?'ns':dir==='e'||dir==='w'?'ew':dir==='ne'||dir==='sw'?'nesw':'nwse'}-resize"><title>건물 크기 조절</title></rect>`;return out;}
 function syncLayoutUI(){
- syncInteriorUI();$('layoutPanel').hidden=!layoutSession;$('editLayout').disabled=!!draft||!!layoutSession||!!interiorSession||!!siteSession;
+ syncInteriorUI();$('layoutPanel').hidden=!layoutSession||mode===4;syncSolidUI();$('editLayout').disabled=!!draft||!!layoutSession||!!interiorSession||!!siteSession;
  if(layoutSession){$('hint').textContent=mode===2?'건물 안쪽: 이동 · 테두리·모서리: 크기 조절':'드래그: 회전 · 입력값 변경: 구조 수정';$('building').disabled=true;}
  if(siteSession)$('building').disabled=true;
 }
@@ -366,17 +370,18 @@ function moveCorridorCameras(records,moved){return records.map(c=>{
 })}
 function applyLayout(b){const entries=[...BLDGS,...CONNS],old=entries[layoutIndex],v=structure();const key=layoutIndex<BLDGS.length?'buildings':'connections',i=key==='buildings'?layoutIndex:layoutIndex-BLDGS.length;v[key][i]=b;
  let moved=[];
- if(key==='buildings'){try{moved=followCorridors(v,old,b)}catch(e){$('layoutError').textContent=e.message;return false}}
+ const reshaped=['x','y','w','d'].some(k=>old[k]!==b[k]);
+ if(key==='buildings'&&reshaped){try{moved=followCorridors(v,old,b)}catch(e){$('layoutError').textContent=e.message;return false}}
 
  if(!validStructure(v)){$('layoutError').textContent='건물과 통로는 현재 부지 안에 있어야 합니다. 크기는 1 이상, 시작층은 마지막층 이하여야 합니다.';return false}
- let next=key==='buildings'&&$('layoutFollow').checked?transformCameras(cameras,old,b):cameras;
+ let next=key==='buildings'&&reshaped&&$('layoutFollow').checked?transformCameras(cameras,old,b):cameras;
  if(key==='buildings'&&$('layoutFollow').checked)next=moveCorridorCameras(next,moved);
  if(key==='buildings'&&bfOf(b)<bfOf(old)){const lost=next.filter(c=>c.b===b.id&&c.f<-bfOf(b)&&c.x!==null);if(lost.length&&!confirm(`지하층을 줄이면 없어지는 층의 CCTV ${lost.length}개가 미배치로 바뀝니다(기록은 남습니다). 계속할까요?`))return false;next=next.map(c=>lost.includes(c)?{...c,x:null,y:null,positionStatus:'미배치',updatedAt:new Date().toISOString()}:c)}
  if(!valid(next)){$('layoutError').textContent='함께 이동하는 CCTV가 지도 밖으로 나갑니다. 이동 폭을 줄이거나 CCTV 함께 이동을 해제하세요.';return false}
  cameras=next;setStructure(v);$('layoutError').textContent='';draw();return true;
 }
 function finishLayout(save){if(!layoutSession||save&&!requireEditor())return;const before=layoutSession,next=snapshot();layoutSession=null;drag=null;restoreSnapshot(before);$('building').disabled=false;if(save)return commit(next.cameras,'건물 구조와 CCTV 위치를 저장했습니다.',next.structure,next.interiors);else{render();toast('구조 편집을 취소했습니다.')} }
-$('editLayout').onclick=()=>{if(!requireEditor())return;if(draft||layoutSession||interiorSession||siteSession)return;layoutSession=snapshot();layoutIndex=BLDGS.findIndex(b=>!b.deleted);floor='all';mode=2;zoom=1;$('building').value='all';$('layoutPart').innerHTML=[...BLDGS,...CONNS].map((b,i)=>b.deleted?'':`<option value="${i}">${esc(NAMES[b.id])}${i>=BLDGS.length?' · 구간 '+(CONNS.slice(0,i-BLDGS.length+1).filter(c=>c.id===b.id).length):''}</option>`).join('');render();syncLayoutFields();document.querySelector('.viewer').scrollIntoView({behavior:'smooth',block:'start'});};
+$('editLayout').onclick=()=>{if(!requireEditor())return;if(draft||layoutSession||interiorSession||siteSession)return;layoutSession=snapshot();layoutIndex=BLDGS.findIndex(b=>!b.deleted);floor='all';solidUndo=[];solidLink=null;$('solidError').textContent='';if(mode!==4)mode=2;zoom=1;$('building').value='all';$('layoutPart').innerHTML=[...BLDGS,...CONNS].map((b,i)=>b.deleted?'':`<option value="${i}">${esc(NAMES[b.id])}${i>=BLDGS.length?' · 구간 '+(CONNS.slice(0,i-BLDGS.length+1).filter(c=>c.id===b.id).length):''}</option>`).join('');render();syncLayoutFields();document.querySelector('.viewer').scrollIntoView({behavior:'smooth',block:'start'});if(mode===4)$('solidPanel').scrollIntoView({behavior:'smooth',block:'start'});};
 $('buildingAdd').onclick=()=>{if(!requireEditor()||!layoutSession)return;if(BLDGS.length>=LIMITS.maxBuildings)return toast(`건물은 최대 ${LIMITS.maxBuildings}개입니다.`);const name=prompt('새 건물 이름을 입력하세요.');if(!name?.trim())return;if(name.trim().length>60)return toast('이름은 60자 이내로 입력하세요.');const b={id:'custom-'+makeId(),name:name.trim(),x:SITE.x+SITE.w/2-8,y:SITE.y+SITE.d/2-5,w:16,d:10,fs:[1],fill:'#E5EFFB'};BLDGS.push(b);syncBuildingNames();layoutIndex=BLDGS.length-1;$('layoutPart').innerHTML=[...BLDGS,...CONNS].map((b,i)=>b.deleted?'':`<option value="${i}">${esc(NAMES[b.id])}${i>=BLDGS.length?' · 통로':''}</option>`).join('');syncLayoutFields();render();toast('새 건물을 끌어 배치하고 테두리로 크기를 조절한 뒤 구조 저장을 누르세요.');};
 $('buildingDelete').onclick=()=>layoutIndex>=BLDGS.length?deleteCorridorPreview():deleteBuildingPreview();
 $('layoutPart').onchange=()=>{layoutIndex=+$('layoutPart').value;syncLayoutFields();draw()};
@@ -492,7 +497,7 @@ function syncAccessUI(){
  $('view2').textContent='▦ 2D 평면도';
 }
 function validServerState(s){return s&&Number.isInteger(s.revision)&&validStructure(s.structure)&&valid(s.cameras,s.structure)&&validInteriors(s.interiors,s.structure)}
-function acceptServerState(s){if(!validServerState(s))throw new Error('서버 데이터 형식을 확인할 수 없습니다.');const firstLoad=serverRevision===0;if(s.defaultStructure&&validStructure(s.defaultStructure))DEFAULT_STRUCTURE=clone(s.defaultStructure);restoreSnapshot(s);if(firstLoad&&!editBusy())fitDefaultView();serverRevision=s.revision;serverReady=true;connectionMessage='';render()}
+function acceptServerState(s){if(!validServerState(s))throw new Error('서버 데이터 형식을 확인할 수 없습니다.');const firstLoad=serverRevision===0;if(s.defaultStructure&&validStructure(s.defaultStructure))DEFAULT_STRUCTURE=clone(s.defaultStructure);restoreSnapshot(s);if(firstLoad&&!editBusy()){fitDefaultView();window.Map3D?.refit()}serverRevision=s.revision;serverReady=true;connectionMessage='';render()}
 async function persist(next,revision){return window.CampusAPI.save(next,revision,authState.csrfToken)}
 async function sendPending(){
  if(!pendingSave||saving)return false;
@@ -564,6 +569,126 @@ $('downloadPending').onclick=()=>{if(pendingSave)downloadJSON(pendingSave.state,
 $('discardPending').onclick=async()=>{if(!pendingSave||saving)return;if(!confirm('보존 중인 미저장 편집본을 버리고 서버의 최신 자료를 불러올까요? 필요한 경우 먼저 편집본을 백업하세요.'))return;
  try{const s=await window.CampusAPI.state();if(!validServerState(s))throw Error('서버 데이터 오류');pendingSave=null;history=[];acceptServerState(s)}catch(e){toast(e.message)}
 };
+// ---------------------------------------------------------------- 입체 3D에서 구조 편집
+// 2D 구조 편집과 같은 layoutSession을 씁니다. 저장·취소는 finishLayout, 층 변경은 applyLayout의 안전장치를 그대로 탑니다.
+// 통로는 배열 번호('conn-<번호>')가 실내 자료와 이어지므로 빼거나 섞지 않습니다. 새 통로는 뒤에 붙이고 삭제는 deleted 표시입니다.
+const OPPOSITE_SIDE={n:'s',s:'n',e:'w',w:'e'},SIDE_NAMES={n:'북쪽',s:'남쪽',e:'동쪽',w:'서쪽'},LINK_WIDTH=3;
+let solidUndo=[],solidLink=null,solidReturn=false;
+// 두 벽 사이를 곧게 잇는 통로의 자리. at은 벽을 따라간 원하는 가운데 위치, others는 사이를 막으면 안 되는 다른 건물. 안 되면 이유를 던집니다.
+function linkRect(a,sideA,b,sideB,at,others=[]){
+ if(a.id===b.id)throw Error('같은 건물입니다. 다른 건물의 벽을 누르세요.');
+ if(OPPOSITE_SIDE[sideA]!==sideB)throw Error(`두 벽이 마주 보지 않습니다. 첫 벽이 ${SIDE_NAMES[sideA]}이므로 상대 건물의 ${SIDE_NAMES[OPPOSITE_SIDE[sideA]]} 벽을 누르세요.`);
+ const [G,GS,A,AS]=sideA==='e'||sideA==='w'?['x','w','y','d']:['y','d','x','w'],[near,far]=sideA==='e'||sideA==='s'?[a,b]:[b,a],start=near[G]+near[GS],gap=far[G]-start;
+ if(gap<=-.01)throw Error(`두 벽이 마주 보지 않습니다. 상대 건물이 그 벽의 ${SIDE_NAMES[sideA]} 바깥에 있지 않습니다.`);
+ if(gap<1)throw Error('두 벽이 붙어 있거나 1칸보다 가까워 통로를 놓을 자리가 없습니다.');
+ const lo=Math.max(a[A],b[A]),hi=Math.min(a[A]+a[AS],b[A]+b[AS]);
+ if(hi-lo<1)throw Error('두 벽이 겹치는 구간이 없어 곧게 이을 수 없습니다.');
+ const size=Math.min(LINK_WIDTH,hi-lo),pos=Math.max(lo,Math.min(hi-size,(Number.isFinite(at)?at:(lo+hi)/2)-size/2)),round=v=>Math.round(v*100)/100;
+ const rect={[G]:round(start),[GS]:round(gap),[A]:round(pos),[AS]:round(size)};
+ const blocked=others.find(o=>rect.x<o.x+o.w-.01&&o.x<rect.x+rect.w-.01&&rect.y<o.y+o.d-.01&&o.y<rect.y+rect.d-.01);
+ if(blocked)throw Error(`사이에 ${NAMES[blocked.id]??blocked.id} 건물이 있어 곧게 이을 수 없습니다.`);
+ return rect;
+}
+function layoutPartOptions(){$('layoutPart').innerHTML=[...BLDGS,...CONNS].map((b,i)=>b.deleted?'':`<option value="${i}">${esc(NAMES[b.id])}${i>=BLDGS.length?' · 구간 '+CONNS.slice(0,i-BLDGS.length+1).filter(c=>c.id===b.id).length:''}</option>`).join('')}
+function solidSelected(){return BLDGS[layoutIndex]&&!BLDGS[layoutIndex].deleted?BLDGS[layoutIndex]:BLDGS.find(b=>!b.deleted)}
+function solidSelect(id){const i=BLDGS.findIndex(b=>b.id===id&&!b.deleted);if(i<0)return;layoutIndex=i;syncLayoutFields();$('solidError').textContent='';render()}
+function solidError(text){$('solidError').textContent=text;return false}
+// 바꾸기 전 모습을 되돌리기 목록에 담습니다. change가 false면 아무것도 담지 않습니다.
+function solidChange(change){
+ if(!layoutSession||!requireEditor())return false;
+ const before=snapshot();$('solidError').textContent='';$('layoutError').textContent='';
+ if(change()===false)return false;
+ solidUndo.push(before);if(solidUndo.length>30)solidUndo.shift();
+ layoutPartOptions();const part=[...BLDGS,...CONNS][layoutIndex];if(!part||part.deleted)layoutIndex=BLDGS.findIndex(b=>!b.deleted);
+ syncLayoutFields();render();return true;
+}
+function solidFloors(kind,delta){
+ const b=solidSelected();if(!b)return false;
+ const next={...b,fs:[...b.fs],bf:bfOf(b)};
+ if(kind==='up'){
+  if(delta>0){const top=Math.max(...b.fs);if(top>=LIMITS.maxFloor)return false;next.fs.push(top+1)}
+  else{if(b.fs.length<=1)return false;next.fs.pop()}
+ }else{next.bf+=delta;if(next.bf<0||next.bf>LIMITS.maxBasement)return false}
+ layoutIndex=BLDGS.indexOf(b);
+ // 바뀐 것이 보이도록: 지하를 바꾸면 가장 아래 지하 단면, 지상을 바꾸면 전체 외관.
+ const view=floor;floor=kind==='down'&&next.bf?String(-next.bf):'all';
+ const done=solidChange(()=>applyLayout(next)||($('layoutError').textContent?solidError($('layoutError').textContent):false));
+ if(!done){floor=view;render()}
+ return done;
+}
+function solidUndoLast(){const before=solidUndo.pop();if(!before)return;const chosen=solidSelected()?.id;restoreSnapshot(before);layoutIndex=BLDGS.findIndex(b=>b.id===chosen&&!b.deleted);if(layoutIndex<0)layoutIndex=Math.max(0,BLDGS.findIndex(b=>!b.deleted));layoutPartOptions();syncLayoutFields();solidLink=null;$('solidError').textContent='';if(!layerList().some(([v])=>v===floor))floor='all';render()}
+const commonFloors=(a,b)=>a.fs.filter(f=>b.fs.includes(f));
+function solidLinkBuildings(){return solidLink?.to?[solidLink.from,solidLink.to].map(end=>BLDGS.find(b=>b.id===end.id&&!b.deleted)):[]}
+function solidLinkPlan(from,to){
+ const a=BLDGS.find(b=>b.id===from.id&&!b.deleted),b=BLDGS.find(b=>b.id===to.id&&!b.deleted);if(!a||!b)throw Error('건물을 다시 골라 주세요.');
+ const along=from.side==='e'||from.side==='w'?'z':'x';
+ return {a,b,floors:commonFloors(a,b),rect:linkRect(a,from.side,b,to.side,(from[along]+to[along])/2,BLDGS.filter(o=>!o.deleted&&o!==a&&o!==b))};
+}
+function solidPick(hit){
+ if(!layoutSession)return;
+ if(!solidLink)return solidSelect(hit.id);
+ $('solidError').textContent='';
+ if(!solidLink.from||solidLink.to){solidLink={from:hit};return render()}
+ try{const p=solidLinkPlan(solidLink.from,hit);if(!p.floors.length)throw Error('두 건물에 함께 있는 층이 없습니다. 층수를 먼저 맞추세요.');
+  solidLink={from:solidLink.from,to:hit,floor:p.floors.includes(2)?2:Math.max(...p.floors)};render()}
+ catch(e){solidError(e.message)}
+}
+function solidLinkFloor(delta){const [a,b]=solidLinkBuildings();if(!a||!b)return;const floors=commonFloors(a,b),i=floors.indexOf(solidLink.floor)+delta;if(i>=0&&i<floors.length){solidLink.floor=floors[i];render()}}
+function solidAddLink(){
+ if(!solidLink?.to)return false;
+ return solidChange(()=>{
+  let p;try{p=solidLinkPlan(solidLink.from,solidLink.to)}catch(e){return solidError(e.message)}
+  const f=solidLink.floor,r=p.rect;
+  if(CONNS.some(c=>!c.deleted&&c.fs.includes(f)&&r.x<c.x+c.w-.01&&c.x<r.x+r.w-.01&&r.y<c.y+c.d-.01&&c.y<r.y+r.d-.01))return solidError(`${f}층 그 자리에는 이미 통로가 있습니다.`);
+  if(CONNS.length>=LIMITS.maxConnections)return solidError(`통로는 최대 ${LIMITS.maxConnections}구간입니다(삭제한 구간 포함).`);
+  const next=structure();next.connections.push({id:'link-'+makeId(),from:p.a.id,to:p.b.id,...r,fs:[f]});
+  if(!validStructure(next))return solidError('통로를 만들 수 없습니다. 건물이 부지 안에 있는지 확인하세요.');
+  setStructure(next);solidLink=null;toast('통로를 만들었습니다. 「저장」을 눌러 확정하세요.');
+ });
+}
+function solidDeleteLink(index){const at=layoutIndex;const done=solidChange(()=>{layoutIndex=BLDGS.length+index;const gone=deleteCorridorPreview();layoutIndex=at;return gone});return done}
+function solidStepper(label,value,action,min,max){return `<span class="solid-step"><b>${label}</b><button type="button" data-solid="${action}" data-delta="-1" aria-label="${label} 줄이기" ${min?'disabled':''}>−</button><output>${value}</output><button type="button" data-solid="${action}" data-delta="1" aria-label="${label} 늘리기" ${max?'disabled':''}>＋</button></span>`}
+function syncSolidUI(){
+ const on=!!layoutSession&&mode===4;$('solidPanel').hidden=!on;document.querySelector('.viewer').classList.toggle('solid-editing',on);
+ if(!on){solidLink=null;window.Map3D?.setEditing(null,null);return}
+ const sel=solidSelected(),live=BLDGS.filter(b=>!b.deleted),top=Math.max(...sel.fs);
+ $('solidUndo').disabled=!solidUndo.length;
+ setHtml($('solidBuildings'),live.map(b=>`<button type="button" data-solid="select" data-id="${esc(b.id)}" aria-pressed="${b===sel}" class="${b===sel?'active':''}">${esc(NAMES[b.id])}</button>`).join(''));
+ const above=cameras.filter(c=>c.b===sel.id&&c.x!==null&&c.f>top&&c.f!==ROOF).length;
+ setHtml($('solidFloors'),`<strong>${esc(NAMES[sel.id])}</strong>${solidStepper('지상 층',top,'up',sel.fs.length<=1,top>=LIMITS.maxFloor)}${solidStepper('지하 층',bfOf(sel),'down',bfOf(sel)<=0,bfOf(sel)>=LIMITS.maxBasement)}${above?`<small class="solid-warn">맨 위층보다 높은 층의 CCTV ${above}개가 있습니다. 상세에서 층을 고쳐 주세요.</small>`:''}`);
+ // 층을 줄여 두 건물에 함께 있는 층이 없어지면 고른 벽을 풀고 알립니다.
+ const ends=solidLinkBuildings();if(ends[0]&&ends[1]&&!commonFloors(...ends).length){solidLink={};solidError('두 건물에 함께 있는 층이 없어 벽 선택을 해제했습니다. 층수를 맞춘 뒤 다시 골라 주세요.')}
+ const link=solidLink,[a,b]=solidLinkBuildings(),end=e=>`${esc(NAMES[e.id])} ${SIDE_NAMES[e.side]} 벽`;
+ let guide='';
+ if(link&&a&&b&&!commonFloors(a,b).includes(link.floor))link.floor=Math.max(...commonFloors(a,b));
+ if(link&&a&&b){const floors=commonFloors(a,b),i=floors.indexOf(link.floor);guide=`<span>${end(link.from)} ↔ ${end(link.to)}</span>${solidStepper('통로 층',link.floor+'층','linkFloor',i<=0,i>=floors.length-1)}<button type="button" class="primary" data-solid="linkAdd">통로 만들기</button>`}
+ else if(link)guide=link.from?`<span>① ${end(link.from)} 선택 — ② 마주 보는 다른 건물의 벽을 누르세요.</span>`:'<span>① 첫 건물의 벽면을 누르세요. 안 보이는 벽은 화면을 돌리거나 지붕에서 그 벽 가까운 쪽을 누릅니다.</span>';
+ $('solidLinkStart').textContent=link?'통로 잇기 그만두기':'＋ 통로 잇기';$('solidLinkStart').setAttribute('aria-pressed',String(!!link));
+ setHtml($('solidLinkGuide'),guide);
+ const links=CONNS.map((c,i)=>({c,i})).filter(x=>!x.c.deleted);
+ setHtml($('solidLinks'),links.map(({c,i})=>{const ends=[c.from,c.to].map(id=>BLDGS.find(b=>b.id===id&&!b.deleted)),broken=ends.every(Boolean)&&!c.fs.every(f=>ends.every(e=>e.fs.includes(f)));return `<li><span>${esc(NAMES[c.id])} · ${Math.min(...c.fs)}${c.fs.length>1?'~'+Math.max(...c.fs):''}층 · 구간 ${CONNS.slice(0,i+1).filter(x=>x.id===c.id).length}${broken?' <em>건물에 없는 층을 잇고 있습니다</em>':''}</span><button type="button" data-solid="linkDelete" data-index="${i}">삭제</button></li>`}).join('')||'<li>통로가 없습니다.</li>');
+ const preview=link&&a&&b?{...solidLinkPlan(link.from,link.to).rect,f:link.floor}:null;
+ window.Map3D?.setEditing(solidPick,{select:link?null:sel.id,walls:link?[link.from,link.to].filter(Boolean):[],preview});
+}
+$('solidPanel').onclick=e=>{
+ const b=e.target.closest('[data-solid]');if(!b||b.disabled||!layoutSession)return;const act=b.dataset.solid,delta=+b.dataset.delta;
+ if(act==='select'){solidLink=null;solidSelect(b.dataset.id)}
+ else if(act==='up'||act==='down')solidFloors(act,delta);
+ else if(act==='link'){solidLink=solidLink?null:{};if(solidLink)floor='all';$('solidError').textContent='';render()}
+ else if(act==='linkFloor')solidLinkFloor(delta);
+ else if(act==='linkAdd')solidAddLink();
+ else if(act==='linkDelete')solidDeleteLink(+b.dataset.index);
+ else if(act==='undo')solidUndoLast();
+ else if(act==='cancel')finishLayout(false);
+ else if(act==='save')finishLayout(true);
+ else if(act==='plan'){leaveSolidEdit(2);mode=2;render()}
+};
+// 2D·3D 구조도에서만 되는 일(위치 지정)을 시작할 때 입체 3D에서 내려옵니다.
+function useSvgMap(){if(mode===4){mode=3;render()}}
+// 입체 3D 편집 칸에서 2D·3D 편집 화면으로 나갈 때만: 2D에서 고친 것까지 되돌려 버리지 않게 되돌리기 목록을 비웁니다.
+// 2D 입력칸은 3D에서 바꿀 때마다 이미 맞춰 두므로 여기서 덮어쓰지 않습니다(「수치 적용」 전 입력값 유지).
+function leaveSolidEdit(next){if(!layoutSession||mode!==4||next===4)return;floor='all';solidUndo=[]}
+
 for(const form of ['layoutForm','roomForm'])$(form).onsubmit=e=>e.preventDefault();
 
 $('building').innerHTML='<option value="all">전체 캠퍼스</option>'+Object.entries(NAMES).filter(([v])=>(![...BLDGS,...CONNS].some(b=>b.id===v)||[...BLDGS,...CONNS].some(b=>b.id===v&&!b.deleted))).map(([v,t])=>`<option value="${v}">${t}</option>`).join('');$('cb').innerHTML=Object.entries(NAMES).filter(([v])=>(![...BLDGS,...CONNS].some(b=>b.id===v)||[...BLDGS,...CONNS].some(b=>b.id===v&&!b.deleted))).map(([v,t])=>`<option value="${v}">${t}</option>`).join('');refreshFloorChoices();render();if(storageError)toast('저장 데이터 형식을 읽지 못해 원본 목록을 표시합니다. 기존 저장값은 아직 덮어쓰지 않았습니다.');

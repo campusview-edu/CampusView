@@ -89,7 +89,7 @@ console.log(JSON.stringify(out));
 TALL_NODE = r"""
 const fs = require('fs');
 const window = {};
-Object.assign(globalThis, { interiorPartId: b => b.id, ROOM_TYPES: { classroom: { color: '#aabbcc' }, other: { color: '#cccccc' } },
+Object.assign(globalThis, { ROOF: 99, interiorPartId: b => b.id, ROOM_TYPES: { classroom: { color: '#aabbcc' }, other: { color: '#cccccc' } },
   roomsFor: () => [{ id: 'r1', type: 'classroom', x: 0, y: 0, w: 50, d: 50 }, { id: 'r2', type: 'other', x: 50, y: 0, w: 50, d: 50 }] });
 new Function('window', fs.readFileSync(process.argv[1], 'utf8'))(window);
 const M = window.Map3D, FH = 3.6, site = { x: 0, y: 0, w: 100, d: 100 };
@@ -207,6 +207,257 @@ class TallBuilding(unittest.TestCase):
         self.assertGreater(far['f'], 2000 - 1)
         self.assertGreater(widest['f'], 1800 + 2 * 141)               # 최대 확대 거리 + 부지 대각선
         self.assertLess(widest['f'] / widest['n'], 400)              # 깊이 정밀도: 앞뒤 비율이 예전(400) 이하
+
+
+VIEW_NODE = r"""
+const fs = require('fs');
+const window = {};
+const app = fs.readFileSync(process.argv[2], 'utf8');
+const attachedDoor = new Function(app.match(/^function attachedDoor\(r\)\{[\s\S]*?^\}/m)[0] + ';return attachedDoor;')();
+const ROOMS = {
+  'A:1': [{ id: 'c', type: 'classroom', x: 0, y: 0, w: 50, d: 67 }, { id: 'd', type: 'door', wall: 's', offset: 50, span: 10 }, { id: 'e', type: 'door', wall: 'w', offset: 50, span: 20 }],
+  'A:99': [{ id: 'p', type: 'stairs', x: 0, y: 0, w: 20, d: 50 }, { id: 'q', type: 'other', x: 80, y: 0, w: 20, d: 50 }],
+};
+const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+const A = { id: 'A', x: 10, y: 20, w: 40, d: 12, fs: range(1, 20), bf: 5 };
+Object.assign(globalThis, { ROOF: 99, attachedDoor, interiorPartId: b => b.id, roomsFor: (id, f) => ROOMS[id + ':' + f] || [],
+  ROOM_TYPES: { door: { color: '#338acb' }, classroom: { color: '#FFF0B3' }, stairs: { color: '#D8CCFF' }, other: { color: '#cccccc' } },
+  basementList: b => range(-b.bf, -1), belongsToBuilding: () => true, selectedBuilding: () => 'all', BLDGS: [A], CONNS: [] });
+new Function('window', fs.readFileSync(process.argv[1], 'utf8'))(window);
+const M = window.Map3D, S = M.stride, out = {};
+const points = a => range(0, a.length / S - 1).map(i => ({ p: a.slice(i * S, i * S + 3), n: a.slice(i * S + 3, i * S + 6) }));
+const sides = M.outline(A);
+out.outline = sides.map(s => ({ side: s.side, n: s.n, len: Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]) }));
+out.open = {};
+for (const f of [1, 2, -1]) for (const s of sides) out.open[f + s.side] = M.openings(A, f, s);
+// 벽이 실제로 뚫렸는지: 바깥면(z = 32)의 삼각형이 창·문 한가운데를 덮지 않는다.
+const covered = (a, x, y) => { const p = points(a); for (let i = 0; i < p.length; i += 3) { const t = p.slice(i, i + 3); if (!t.every(v => Math.abs(v.p[2] - 32) < 1e-6 && v.n[2] > .9)) continue; const e = [0, 1, 2].map(k => { const u = t[k].p, v = t[(k + 1) % 3].p; return (v[0] - u[0]) * (y - u[1]) - (v[1] - u[1]) * (x - u[0]); }); if (e.every(c => c >= 0) || e.every(c => c <= 0)) return true; } return false; };
+const south = M.wallGeo(A, 1, 's', false), w = out.open['1s'].find(o => !o.door), door = out.open['1s'].find(o => o.door);
+out.holes = { window: covered(south, 10 + (w.u0 + w.u1) / 2 + .5, (w.y0 + w.y1) / 2), door: covered(south, 10 + (door.u0 + door.u1) / 2 + .5, 1.2), pier: covered(south, 10 + w.u0 / 2, 1.8), sill: covered(south, 10 + (w.u0 + w.u1) / 2 + .5, .5) };
+// 비스듬한 선분도 같은 함수로 벽이 된다(곡선을 선분으로 근사하는 경우). 모든 점이 선분에서 안쪽 0.3m, 바깥 0.08m 안.
+const slant = { side: 'x', a: [0, 0], b: [8, 6], n: [-.6, .8] };
+out.slant = points(M.wallGeo(A, 2, slant, false)).reduce((r, { p }) => { const u = p[0] * .8 + p[2] * .6, v = p[0] * -.6 + p[2] * .8; return [Math.min(r[0], u), Math.max(r[1], u), Math.min(r[2], v), Math.max(r[3], v)]; }, [1e9, -1e9, 1e9, -1e9]);
+const g = M.partGeo(A, false), roofY = 20 * 3.6 + .21;
+const inRoom = (a, x0, x1, lo, hi) => points(a).some(({ p }) => p[0] >= x0 && p[0] <= x1 && p[1] >= lo - 1e-6 && p[1] <= hi + 1e-6);
+out.attic = { floors: g.floors.length, rooms: [[10, 18], [42, 50]].map(([x0, x1]) => [inRoom(g.attic.base.a, x0, x1, roofY, roofY + .1), inRoom(g.attic.full.a, x0, x1, roofY + 2.6, roofY + 2.8), inRoom(g.attic.low.a, x0, x1, roofY + 1, roofY + 1.2)]) };
+const top = a => Math.max(...points(a).map(v => v.p[1])), one = g.floors.find(f => f.f === 1);
+out.partition = { full: top(one.full.a), low: top(one.low.a) };
+out.hidden = sides.map(s => [s.side, M.wallHidden(s.n, -.5, true), M.wallHidden(s.n, -.5, false)]);
+out.follow = [M.followFloor('all'), M.followFloor('3')];
+M.setCut(false); out.follow.push(M.followFloor('3'), M.followFloor('all'), M.followFloor('-2'), M.followFloor('99'), M.followFloor('0'), M.followFloor('20'));
+out.roof = { all: M.roofShown('all', 20, false), allCut: M.roofShown('all', 20, true), roofCut: M.roofShown('99', 20, true), floor3: M.roofShown('3', 20, false), top: M.roofShown('20', 20, true) };
+window.CampusDeviceMap = { badgeGroups: () => [1, 4, 5, 12, 20, 99].map(f => ({ key: String(f), b: 'A', f, x: 20, y: 25 })) };
+out.badges = {};
+for (const f of ['all', '3', '5', '12', '20', '99']) { globalThis.floor = f; out.badges[f] = M.deviceGroups().map(x => x.f); }
+console.log(JSON.stringify(out));
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 외관·단면 시험을 건너뜁니다.')
+class ExteriorAndSection(unittest.TestCase):
+    """외관 기본, 한 층은 단면, 벽 선분과 실제 개구부, 옥상 실, 고층 장비 배지."""
+
+    @classmethod
+    def setUpClass(cls):
+        res = subprocess.run(['node', '-e', VIEW_NODE, str(WEB / 'map3d.js'), str(WEB / 'app.js')], capture_output=True, text=True, encoding='utf-8', timeout=60)
+        if res.returncode:
+            raise AssertionError(res.stderr)
+        cls.out = json.loads(res.stdout)
+
+    def test_section_is_off_by_default_and_follows_the_chosen_floor(self):
+        # 전체=외관, 한 층=단면, 직접 끈 것은 같은 층에서 유지, 지하는 단면, 옥상·실외는 외관
+        self.assertEqual(self.out['follow'], [False, True, False, False, True, False, False, True])
+        self.assertNotRegex((WEB / 'index.html').read_text(encoding='utf-8'), r'id="cut3d"[^>]*checked')
+
+    def test_outline_is_four_segments_with_outward_normals(self):
+        o = {s['side']: s for s in self.out['outline']}
+        self.assertEqual({k: v['n'] for k, v in o.items()}, {'n': [0, -1], 's': [0, 1], 'e': [1, 0], 'w': [-1, 0]})
+        self.assertEqual({k: v['len'] for k, v in o.items()}, {'n': 40, 's': 40, 'e': 12, 'w': 12})
+
+    def test_only_camera_side_walls_are_hidden_in_section(self):
+        self.assertEqual({s: (cut, whole) for s, cut, whole in self.out['hidden']},
+                         {'s': (True, False), 'w': (True, False), 'n': (False, False), 'e': (False, False)})
+
+    def test_doors_come_from_room_data_and_replace_windows(self):
+        o = self.out['open']
+        door = [x for x in o['1s'] if x.get('door')]
+        self.assertEqual(len(door), 1)
+        self.assertAlmostEqual(door[0]['u0'], 18, places=6)                 # 남쪽 40m의 가운데 10%
+        self.assertAlmostEqual(door[0]['u1'], 22, places=6)
+        self.assertEqual(len([x for x in o['1w'] if x.get('door')]), 1)
+        self.assertFalse(any(x.get('door') for k in ('1n', '1e', '2s') for x in o[k]))
+        for wall in o.values():
+            for a, b in zip(wall, wall[1:]):
+                self.assertLessEqual(a['u1'], b['u0'])                       # 개구부끼리 겹치지 않음
+        self.assertGreater(len(o['2s']), len([x for x in o['1s'] if not x.get('door')]))
+        self.assertEqual(o['-1s'], [])                                       # 지하에는 창이 없음
+
+    def test_windows_and_doors_are_real_openings_in_the_wall(self):
+        self.assertEqual(self.out['holes'], {'window': False, 'door': False, 'pier': True, 'sill': True})
+
+    def test_wall_builder_accepts_a_segment_at_any_angle(self):
+        u0, u1, v0, v1 = self.out['slant']
+        self.assertAlmostEqual(u0, 0, places=6)
+        self.assertAlmostEqual(u1, 10, places=6)
+        self.assertGreaterEqual(v0, -.3 - 1e-6)
+        self.assertLessEqual(v1, .08 + 1e-6)
+
+    def test_partitions_are_lowered_for_section(self):
+        self.assertAlmostEqual(self.out['partition']['full'], 2.9, delta=.3)
+        self.assertAlmostEqual(self.out['partition']['low'], 1.1, places=6)
+
+    def test_roof_rooms_are_built(self):
+        self.assertEqual(self.out['attic'], {'floors': 25, 'rooms': [[True] * 3, [True] * 3]})
+        r = self.out['roof']
+        self.assertEqual(r['all'], {'slab': True, 'attic': True})
+        self.assertEqual(r['roofCut'], {'slab': True, 'attic': True})
+        self.assertEqual(r['allCut'], {'slab': False, 'attic': False})
+        self.assertEqual(r['floor3'], {'slab': False, 'attic': False})
+        self.assertEqual(r['top'], {'slab': False, 'attic': False})
+
+    def test_device_badges_above_the_chosen_floor_are_hidden_up_to_floor_20(self):
+        self.assertEqual(self.out['badges'], {'all': [1, 4, 5, 12, 20, 99], '3': [1], '5': [1, 4, 5], '12': [1, 4, 5, 12],
+                                              '20': [1, 4, 5, 12, 20], '99': [1, 4, 5, 12, 20, 99]})
+
+
+CAMERA_NODE = r"""
+const fs = require('fs');
+// 그리기 호출을 적어 두는 가짜 WebGL2: 상수는 이름 문자열, 함수는 상태만 흉내 낸다.
+const state = { func: 'LESS', blend: false, alpha: 1, screen: false, vao: null }, draws = [];
+const gl = new Proxy({}, { get: (_, k) => /^[A-Z0-9_]+$/.test(k) ? k : (...a) => {
+  if (k === 'bindVertexArray') state.vao = a[0]; else if (k === 'bufferData') state.vao.data = a[1];
+  else if (k === 'depthFunc') state.func = a[0]; else if (k === 'uniform1f') state.alpha = a[1];
+  else if (k === 'bindFramebuffer') state.screen = a[1] === null;
+  else if ((k === 'enable' || k === 'disable') && a[0] === 'BLEND') state.blend = k === 'enable';
+  else if (k === 'drawArrays' && state.screen) draws.push({ func: state.func, blend: state.blend, alpha: state.alpha, data: Array.from(state.vao.data) });
+  return k === 'getShaderParameter' ? true : {};
+} });
+const el = id => ({ id, checked: true, hidden: false, dataset: {}, clientWidth: 800, clientHeight: 600, classList: { add() {}, remove() {} }, parentElement: { classList: { add() {}, remove() {} } }, addEventListener() {}, getContext: () => id === 'gl3d' ? gl : { clearRect() {}, drawImage() {} } });
+const els = {}, window = {};
+const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+const A = { id: 'A', x: 30, y: 40, w: 40, d: 14, fs: range(1, 4) };
+const CAMS = [{ id: 'roof', b: 'A', f: 99, x: 50, y: 47, angle: 90, number: 1 }, { id: 'in', b: 'A', f: 2, x: 45, y: 46, angle: 0, number: 2 }];
+Object.assign(globalThis, { ROOF: 99, BLDGS: [A], CONNS: [], SITE: { x: 0, y: 0, w: 100, d: 100 }, FACILITIES: [], INTERIORS: {}, NAMES: {}, floor: 'all', devicePixelRatio: 1,
+  document: { getElementById: id => els[id] || (els[id] = el(id)), createElement: el }, ResizeObserver: class { observe() {} }, requestAnimationFrame: () => 1, fetch: () => new Promise(() => {}),
+  interiorPartId: b => b.id, roomsFor: () => [], basementList: () => [], belongsToBuilding: () => true, selectedBuilding: () => 'all', esc: s => String(s),
+  filtered: () => CAMS.filter(c => floor === 'all' || c.f === Number(floor)) });
+new Function('window', fs.readFileSync(process.argv[1], 'utf8'))(window);
+const M = window.Map3D, S = M.stride;
+const ys = a => range(0, a.length / S - 1).map(i => a[i * S + 1]);
+const look = () => {
+  const hidden = draws.filter(d => d.func === 'GREATER'), first = draws.indexOf(hidden[0]), [marker, cone] = hidden;
+  const same = d => draws.filter(x => x.func === 'LESS' && x.data.length === d.data.length && x.data.every((v, i) => v === d.data[i])).map(x => [x.blend, x.alpha]);
+  const out = { hidden: hidden.map(d => [d.blend, d.alpha, d.data.length / S]), sceneBefore: first, solidMarker: same(marker), solidCone: same(cone), coneY: [...new Set(ys(cone.data).map(y => Math.round(y * 1000) / 1000))].sort((a, b) => a - b) };
+  draws.length = 0; return out;
+};
+const out = {};
+const step = (name, change) => { change(); if (name === 'exterior') M.open(); else { M.sync(); frames(); } out[name] = look(); };
+let tick; globalThis.requestAnimationFrame = f => { tick = f; return 1; };
+const frames = () => tick();
+step('exterior', () => {});
+step('section', () => { floor = '2'; });
+step('noCoverage', () => { floor = 'all'; els.coverage.checked = false; CAMS.push({ ...CAMS[1], id: 'x' }); });
+draws.length = 0;
+console.log(JSON.stringify(out));
+"""
+
+SMALL_NODE = r"""
+const fs = require('fs');
+const window = {};
+const app = fs.readFileSync(process.argv[2], 'utf8');
+const attachedDoor = new Function(app.match(/^function attachedDoor\(r\)\{[\s\S]*?^\}/m)[0] + ';return attachedDoor;')();
+const A = { id: 'A', x: 10, y: 20, w: 20, d: 12, fs: [1] };
+let rooms = [];
+Object.assign(globalThis, { ROOF: 99, attachedDoor, interiorPartId: b => b.id, roomsFor: () => rooms, basementList: () => [], ROOM_TYPES: { door: { color: '#338acb' }, classroom: { color: '#FFF0B3' }, stairs: { color: '#D8CCFF' }, other: { color: '#cccccc' } } });
+new Function('window', fs.readFileSync(process.argv[1], 'utf8'))(window);
+const M = window.Map3D, S = M.stride;
+const tris = a => Array.from({ length: a.length / S / 3 }, (_, t) => [0, 1, 2].map(k => ({ p: a.slice((t * 3 + k) * S, (t * 3 + k) * S + 3), n: a.slice((t * 3 + k) * S + 3, (t * 3 + k) * S + 6) })));
+// 크기가 음수인 상자는 윗면의 법선이 아래를 향한다.
+const inverted = a => { const t = tris(a), hi = Math.max(...t.flat().map(v => v.p[1])); return t.filter(v => v.every(q => Math.abs(q.p[1] - hi) < 1e-6) && v[0].n[1] < 0).length; };
+const span = (a, y) => tris(a).flat().filter(v => Math.abs(v.p[1] - y) < 1e-6).reduce((r, { p }) => [Math.min(r[0], p[0]), Math.max(r[1], p[0]), Math.min(r[2], p[2]), Math.max(r[3], p[2])], [1e9, -1e9, 1e9, -1e9]);
+const out = { small: {} };
+for (const type of ['classroom', 'stairs']) for (const pct of [1, 1.3, 2.1]) for (const [edge, r] of Object.entries({ west: { x: 0, y: 30, w: pct, d: 30 }, east: { x: 100 - pct, y: 30, w: pct, d: 30 }, north: { x: 30, y: 0, w: 30, d: pct }, south: { x: 30, y: 100 - pct, w: 30, d: pct } })) {
+  rooms = [{ id: 'r', type, ...r }];
+  const a = M.floorGeo(A, 1, false);
+  out.small[[type, pct, edge].join(' ')] = inverted(a);
+}
+rooms = [{ id: 'r', type: 'classroom', x: 0, y: 30, w: 2, d: 30 }];
+out.narrow = span(M.partGeo(A, false).floors[0].full.a, 2.9);
+out.doors = [];
+for (const door of [{ x: 30, y: 80, w: 10, d: 4 }, { x: 3, y: 40, w: 4, d: 20 }, { x: 45, y: 0, w: 12, d: 30 }]) {
+  rooms = [{ id: 'd', type: 'door', ...door }];
+  const wall = attachedDoor(rooms[0]).wall, seg = M.outline(A).find(s => s.side === wall), o = M.openings(A, 1, seg).find(x => x.door);
+  const at = u => [0, 1].map(i => seg.a[i] + (seg.b[i] - seg.a[i]) * u / Math.hypot(seg.b[0] - seg.a[0], seg.b[1] - seg.a[1]));
+  out.doors.push({ wall, open: [at(o.u0), at(o.u1)], sill: span(M.partGeo(A, false).floors[0].base.a, .07), line: seg.a });
+}
+console.log(JSON.stringify(out));
+"""
+
+
+def run_node(script, *files):
+    res = subprocess.run(['node', '-e', script, *map(str, files)], capture_output=True, text=True, encoding='utf-8', timeout=60)
+    if res.returncode:
+        raise AssertionError(res.stderr)
+    return json.loads(res.stdout)
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 CCTV 그리기 시험을 건너뜁니다.')
+class CamerasStayVisible(unittest.TestCase):
+    """벽·지붕에 가려진 CCTV 마커와 범위도 흐리게 겹쳐 그린다."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.out = run_node(CAMERA_NODE, WEB / 'map3d.js')
+
+    def test_hidden_parts_are_drawn_faded_after_the_scene_in_exterior_and_section(self):
+        for key in ('exterior', 'section'):
+            d = self.out[key]
+            (marker_blend, marker_a, marker_n), (cone_blend, cone_a, cone_n) = d['hidden']
+            self.assertTrue(marker_blend and cone_blend, key)
+            self.assertTrue(0 < cone_a < marker_a < 1, key)
+            self.assertTrue(marker_n > 0 and cone_n > 0, key)
+            self.assertGreater(d['sceneBefore'], 0, key)
+            self.assertEqual(d['solidMarker'], [[False, 1]], key)         # 보이는 부분은 예전처럼
+            self.assertEqual(d['solidCone'], [[True, .28]], key)
+
+    def test_roof_cone_lies_above_the_roof_and_floor_filter_is_kept(self):
+        self.assertEqual(len(self.out['exterior']['coneY']), 2)
+        self.assertGreater(self.out['exterior']['coneY'][1], 4 * 3.6 + .21 + .05)   # 지붕 윗면·옥상 실 바닥 위
+        self.assertEqual(self.out['section']['coneY'], [3.8])                        # 2층을 고르면 2층 것만
+
+    def test_coverage_switch_still_turns_the_range_off(self):
+        self.assertEqual(self.out['noCoverage']['hidden'][1][2], 0)
+        self.assertGreater(self.out['noCoverage']['hidden'][0][2], 0)
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 좁은 실·옛 출입문 시험을 건너뜁니다.')
+class NarrowRoomsAndOldDoors(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.out = run_node(SMALL_NODE, WEB / 'map3d.js', WEB / 'app.js')
+
+    def test_rooms_thinner_than_the_wall_make_no_inside_out_shapes(self):
+        self.assertEqual({k: v for k, v in self.out['small'].items() if v}, {})
+
+    def test_narrow_edge_room_keeps_its_east_west_partitions_inside_the_wall(self):
+        x0, x1, z0, z1 = self.out['narrow']
+        self.assertGreaterEqual(x0, 10.28 - 1e-6)
+        self.assertLessEqual(x1, 10.4 + .07 + 1e-6)
+        self.assertAlmostEqual(z0, 20 + 12 * .3 - .07, places=6)
+
+    def test_old_doors_put_the_sill_where_the_opening_is(self):
+        self.assertEqual([d['wall'] for d in self.out['doors']], ['s', 'w', 'n'])
+        for d in self.out['doors']:
+            x0, x1, z0, z1 = d['sill']
+            (ax, az), (bx, bz) = d['open']
+            if d['wall'] in 'ns':
+                self.assertAlmostEqual(x0, min(ax, bx), places=6)
+                self.assertAlmostEqual(x1, max(ax, bx), places=6)
+                self.assertLess(abs((z0 + z1) / 2 - d['line'][1]), .25)
+            else:
+                self.assertAlmostEqual(z0, min(az, bz), places=6)
+                self.assertAlmostEqual(z1, max(az, bz), places=6)
+                self.assertLess(abs((x0 + x1) / 2 - d['line'][0]), .25)
 
 
 class Floors(unittest.TestCase):

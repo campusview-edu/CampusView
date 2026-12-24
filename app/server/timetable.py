@@ -50,6 +50,7 @@ KEEP_PAST = 10
 LOG_KEEP = 2000
 EDIT_MARK = '[CampusView 편집용]'
 VIEW_MARK = '[CampusView 보기용]'
+EXPORT_SHEETS = {'class': '학급별', 'teacher': '교사별'}
 XLSX_MAX_BYTES = 8 * 1024 * 1024
 XLSX_MAX_UNZIPPED = 60 * 1024 * 1024
 MAX_ROWS, MAX_COLS, MAX_SHEETS = 3000, 200, 30
@@ -562,7 +563,13 @@ def parse_sheets(sheets, prefer=None):
     marked = [s for s in sheets if s['rows'] and s['rows'][0] and str(s['rows'][0][0]).startswith('[CampusView')]
     if marked:
         # A file CampusView exported: only the editable sheet is read, the others are views of the same lessons.
-        sheets = [s for s in marked if str(s['rows'][0][0]).startswith(EDIT_MARK)] or sheets
+        editable = [s for s in marked if str(s['rows'][0][0]).startswith(EDIT_MARK)]
+        if editable:
+            sheets = editable
+        else:
+            sheets = [s for s in sheets if not (s['rows'] and s['rows'][0] and str(s['rows'][0][0]).startswith(VIEW_MARK))]
+            if not sheets:
+                raise ValueError('보기용 시트(학급별·교사별 등)만 있는 파일은 다시 올릴 수 없습니다. NEIS 원본 파일이나 「엑셀로 내려받기」의 전체판 시트가 포함된 파일을 올려 주세요.')
     per_sheet = []
     for s in sheets:
         found = [f for f in (read_matrix(s['rows']), read_blocks(s['rows'], '학급 묶음'), read_blocks(s['rows'], '교사 묶음'),
@@ -959,12 +966,16 @@ def get(handler, db, path):
     if path == '/api/timetable/export.xlsx':
         if not can_see(db, tier):
             return handler.fail(401, '교직원 로그인 후 볼 수 있습니다.')
+        sheet = query.get('sheet', [''])[0]
+        if sheet and sheet not in EXPORT_SHEETS:
+            return handler.fail(400, '내려받을 시트 종류가 올바르지 않습니다.')
         vid = query.get('version', [''])[0]
         row = version(db, int(vid)) if vid.isdigit() else version(db, status='current')
         if not row or (row['status'] == 'draft' and not manage):
             return handler.fail(404, '내보낼 시간표가 없습니다.')
-        body = export_xlsx(db, row, s)
-        name = f'시간표_{row["base_date"] or row["created_at"][:10]}_v{row["id"]}.xlsx'
+        body = export_xlsx(db, row, s, only=sheet or None)
+        suffix = f'_{EXPORT_SHEETS[sheet]}' if sheet else ''
+        name = f'시간표{suffix}_{row["base_date"] or row["created_at"][:10]}_v{row["id"]}.xlsx'
         return handler.devices.send_file(handler, body, name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     if path == '/api/timetable/manage':
         if not manage:
@@ -1292,7 +1303,9 @@ def _label(x):
     return (f'{x["block"]}_' if x['block'] else '') + x['subject']
 
 
-def export_xlsx(db, row, s):
+def export_xlsx(db, row, s, only=None):
+    if only is not None and only not in EXPORT_SHEETS:
+        raise ValueError('내려받을 시트 종류가 올바르지 않습니다.')
     slots = slots_of(db, row['id'])
     prev = previous_of(db, row)
     changed = changed_keys(db, row)
@@ -1418,4 +1431,7 @@ def export_xlsx(db, row, s):
     widths = [10, 6, 6, 8, 14, 6, 8]
     sheets.append({'name': '표준 목록', 'rows': std, 'widths': widths, 'heights': {0: _title_height(std[0][0][0], widths)},
                    'merges': ['A1:G1'], 'freeze': (2, 0), 'page': {'fit': True, 'portrait': True, 'titles': 2}})
+    if only:
+        target = EXPORT_SHEETS[only]
+        sheets = [sh for sh in sheets if sh['name'] == target]
     return write_xlsx(sheets)
