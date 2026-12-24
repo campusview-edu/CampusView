@@ -28,7 +28,7 @@ export function buildBuilding(b, spec, mats) {
   const ds = i => .1 + .55 * i, accent = (f, i) => pal.a[(f + i) % pal.a.length];
 
   for (const fl of b.floors) {
-    const f = fl.f, g = new T.Group(); g.position.y = (f - 1) * fh; root.add(g);
+    const f = fl.f, low = f < 0, y0 = low ? f * FH : (f - 1) * fh, g = new T.Group(); g.position.y = y0; root.add(g);
     const base = new Batch(), shell = new Batch(), furn = new Batch();
     // 바닥판과 실
     base.when(0).box(W / 2, -.34, D / 2, W + .36, .34, D + .36, pal.band, M.paint, .08);
@@ -51,6 +51,8 @@ export function buildBuilding(b, spec, mats) {
     // 바깥벽
     for (const s of ['s', 'n', 'e', 'w']) {
       const lo = side(base, s), hi = side(shell, s), L = lo.L, long = s === 's' || s === 'n';
+      if (low) { // 지하층: 창 없는 콘크리트 벽
+        base.when(.1); shell.when(.1); lo.put(L / 2, 0, -.14, L, 1.3, .34, '#b9b6ae', M.stone); hi.put(L / 2, 1.3, -.14, L, FH - 1.64, .34, '#b9b6ae', M.stone); continue; }
       if (gym) { gymWall(s, lo, hi, L, f, base, shell); continue; }
       const n = long ? nb : Math.max(1, Math.round(L / 5)), w = L / n;
       const link = spec.connections.filter(c => c.fs.includes(f) && ((s === 'e' && c.dir === 'x' && Math.abs(c.x - b.x - W) < .1) || (s === 'w' && c.dir === 'x' && Math.abs(c.x + c.w - b.x) < .1) || (s === 's' && c.dir === 'z' && Math.abs(c.y - b.y - D) < .1) || (s === 'n' && c.dir === 'z' && Math.abs(c.y + c.d - b.y) < .1)));
@@ -82,9 +84,9 @@ export function buildBuilding(b, spec, mats) {
       // 옆면 큰 그림: 층마다 다른 색 띠가 이어져 무지개가 됩니다
       if (!long && L > 9) { shell.when(.8); pal.a.forEach((c, k) => { const v = L * (.10 + k * .055); hi.put(s === 'w' ? L - v : v, 0, .06, L * .038, fh - (f === top ? 1.2 + k * .5 : .02), .1, c, M.satin, .04); }); }
     }
-    if (!gym) for (const c of fl.cores) stairsAndCo(base.when(.4), c, fh, f < top);
-    for (const r of fl.rooms) furnish(furn, r, rng(b.id + f + r.name + r.x), pal);
-    const F = { f, group: g, base: mesh(base, g, 'base'), shell: mesh(shell, g, 'shell'), furn: mesh(furn, g, 'furn'), y: (f - 1) * fh, layout: fl };
+    if (!gym || low) for (const c of fl.cores) stairsAndCo(base.when(.4), c, low ? FH : fh, f < top);
+    for (const r of fl.rooms) if (!/주차|기계실|전기실|보일러|발전기|창고|문서고/.test(r.name)) furnish(furn, r, rng(b.id + f + r.name + r.x), pal);
+    const F = { f, group: g, base: mesh(base, g, 'base'), shell: mesh(shell, g, 'shell'), furn: mesh(furn, g, 'furn'), y: y0, fh: low ? FH : fh, layout: fl };
     if (F.furn) F.furn.userData.grow = 0;
     out.floors.push(F);
   }

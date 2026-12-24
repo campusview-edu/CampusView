@@ -41,6 +41,8 @@ export function parseLoose(text) {
   try { return JSON.parse(s); } catch (e) { throw new Error('JSON 문법이 맞지 않습니다: ' + e.message); }
 }
 
+// 층 번호는 본체와 같습니다. 지상 1~20, 지하 -1~-5, 옥상 99.
+export const MAX_FLOOR = 20, MAX_BASEMENT = 5, ROOF = 99, floorName = f => f < 0 ? `지하 ${-f}층` : `${f}층`;
 const overlap = (a, b, gap) => a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.d + gap && b.y < a.y + a.d + gap;
 
 export function normalize(input) {
@@ -59,36 +61,40 @@ export function normalize(input) {
     let id = String(b.id ?? 'b' + (i + 1)); if (used.has(id)) { say('fix', `건물 id "${id}"가 겹쳐서 새로 붙였습니다.`); id = id + '-' + (i + 1); }
     used.add(id); idMap[b.id] ??= id;
     const names = (raw.rooms && typeof raw.rooms === 'object' && raw.rooms[b.id]) || b.rooms || {};
-    const fromRooms = Object.keys(names).map(Number).filter(f => Number.isInteger(f) && f > 0 && f < 99);
+    const fromRooms = Object.keys(names).map(Number).filter(f => Number.isInteger(f) && f >= -MAX_BASEMENT && f <= MAX_FLOOR);
     let fs = Array.isArray(b.fs) ? b.fs.map(Number) : Number.isFinite(+b.floors) ? Array.from({ length: clamp(Math.round(+b.floors), 1, 20) }, (_, k) => k + 1) : [];
-    fs = [...new Set([...fs, ...fromRooms])].filter(f => Number.isInteger(f) && f > 0 && f <= 20);
+    const under = [...fs, ...fromRooms].filter(f => Number.isInteger(f) && f < 0), deep = clamp(Math.round(Math.max(num(b.bf, 0), ...under.map(f => -f), 0)), 0, MAX_BASEMENT);
+    fs = [...new Set([...fs, ...fromRooms])].filter(f => Number.isInteger(f) && f > 0 && f <= MAX_FLOOR);
     const top = Math.max(1, ...fs); fs = Array.from({ length: top }, (_, k) => k + 1);
-    const kind = pick(b.kind, KINDS, 'class');
+    // 이름 목록으로 배치하는 건물은 실이 들어갈 최소 크기를 지키고, 실 자리가 이미 정해진 자료는 크기를 건드리지 않습니다.
+    const kind = pick(b.kind, KINDS, 'class'), listed = Object.values(names).some(v => v?.length);
     const o = {
-      id, name: String(b.name ?? id), kind, fs,
-      x: num(b.x, NaN), y: num(b.y, NaN), w: clamp(num(b.w, 48), 8, 160), d: clamp(num(b.d, 14), 7, 60),
+      id, name: String(b.name ?? id), kind, fs, bs: Array.from({ length: deep }, (_, k) => -k - 1),
+      x: num(b.x, NaN), y: num(b.y, NaN), w: clamp(num(b.w, 48), listed ? 8 : 2, 400), d: clamp(num(b.d, 14), listed ? 7 : 2, 400),
       facade: pick(b.facade, FACADES, i % 2 ? 'panel' : 'brick'), roof: pick(b.roof, ROOFS, i % 2 ? 'garden' : 'solar'),
       corridor: pick(b.corridor, CORRIDORS, 'south'), entrance: clamp(num(b.entrance, 50), 8, 92), clock: b.clock ?? i === 0,
       stairs: clamp(Math.round(num(b.stairs, kind === 'gym' ? 0 : 2)), 0, 4), elevator: b.elevator ?? (kind !== 'gym' && top > 1), restroom: b.restroom ?? kind !== 'gym',
       rooms: {},
     };
-    for (const f of fs) {
+    for (const f of [...fs, ...o.bs]) {
       const list = names[f] ?? names[String(f)] ?? [];
       o.rooms[f] = (Array.isArray(list) ? list : [list]).map(n => String(n?.name ?? n).trim()).filter(Boolean);
     }
-    if (num(b.bf, 0) > 0) say('warn', `${o.name}: 지하층은 이 키트에서 그리지 않습니다.`);
+    const roof = [...(raw.interiors?.[`${b.id}:${ROOF}`] || []), ...(names[ROOF] || [])].map(r => String(r?.name ?? r)).filter(n => isRoom(n) && !/옥탑/.test(n));
+    if (roof.length) say('warn', `${o.name}: 옥상 실 ${roof.length}개(${roof.slice(0, 3).join(', ')})는 이 키트에서 그리지 않아 실 수에서 빠집니다.`);
     buildings.push(o);
   }
   if (!buildings.length) say('error', '건물이 하나도 없습니다. buildings에 건물을 넣어 주세요.');
 
-  // 자리가 없거나 겹친 건물은 옮깁니다. 통로로 맞닿은 건물끼리는 1m만 떨어져도 됩니다.
+  // 자리가 없거나 겹친 건물은 옮깁니다. 
+  // 맞닿은 건물은 그대로 둡니다(ㄱ자 건물은 두 동을 붙여 표현합니다).
   const placed = [];
   for (const b of buildings) {
     const auto = !Number.isFinite(b.x) || !Number.isFinite(b.y);
     if (auto) { b.x = site.x + (site.w - b.w) / 2; b.y = site.y + site.d * .2; }
     const start = { x: b.x, y: b.y };
-    for (let n = 0; n < 60 && placed.some(p => overlap(b, p, .5)); n++) {
-      const hit = placed.find(p => overlap(b, p, .5));
+    for (let n = 0; n < 60 && placed.some(p => overlap(b, p, -.05)); n++) {
+      const hit = placed.find(p => overlap(b, p, -.05));
       if (hit.x + hit.w + 8 + b.w <= site.x + site.w - 3) { b.x = hit.x + hit.w + 8; } else { b.x = start.x; b.y = hit.y + hit.d + 8; }
     }
     if (auto) say('fix', `${b.name}: 위치가 없어 자동으로 놓았습니다.`);
@@ -122,11 +128,14 @@ export function normalize(input) {
     const y1 = Math.max(l.y, r.y), y2 = Math.min(l.y + l.d, r.y + r.d), x1 = Math.max(n.x, s.x), x2 = Math.min(n.x + n.w, s.x + s.w);
     const floors = (Array.isArray(c.fs) ? c.fs : [num(c.floor, 1)]).map(Number).filter(f => a.fs.includes(f) && b.fs.includes(f));
     if (!floors.length) floors.push(1);
-    if (y2 - y1 >= 2.4 && r.x > l.x + l.w) { const d = Math.min(4, y2 - y1), y = clamp(num(c.y, (y1 + y2 - d) / 2), y1, y2 - d); connections.push({ id: String(c.id ?? 'link' + connections.length), name: String(c.name ?? '연결통로'), dir: 'x', x: l.x + l.w, y, w: r.x - l.x - l.w, d, fs: floors }); }
-    else if (x2 - x1 >= 2.4 && s.y > n.y + n.d) { const w = Math.min(4, x2 - x1), x = clamp(num(c.x, (x1 + x2 - w) / 2), x1, x2 - w); connections.push({ id: String(c.id ?? 'link' + connections.length), name: String(c.name ?? '연결통로'), dir: 'z', x, y: n.y + n.d, w, d: s.y - n.y - n.d, fs: floors }); }
+    if (y2 - y1 >= 2.4 && r.x > l.x + l.w) { const d = Math.min(clamp(num(c.d, 4), 2.4, 12), y2 - y1), y = clamp(num(c.y, (y1 + y2 - d) / 2), y1, y2 - d); connections.push({ id: String(c.id ?? 'link' + connections.length), name: String(c.name ?? '연결통로'), from: a.id, to: b.id, dir: 'x', x: l.x + l.w, y, w: r.x - l.x - l.w, d, fs: floors }); }
+    else if (x2 - x1 >= 2.4 && s.y > n.y + n.d) { const w = Math.min(clamp(num(c.w, 4), 2.4, 12), x2 - x1), x = clamp(num(c.x, (x1 + x2 - w) / 2), x1, x2 - w); connections.push({ id: String(c.id ?? 'link' + connections.length), name: String(c.name ?? '연결통로'), from: a.id, to: b.id, dir: 'z', x, y: n.y + n.d, w, d: s.y - n.y - n.d, fs: floors }); }
     else say('warn', `연결통로 "${c.name ?? c.id}": 두 건물의 벽이 마주 보지 않아 뺐습니다.`);
   }
 
+  // 통로 안에 만든 실은 그리지 않으므로 알려 줍니다.
+  const known = new Set(buildings.map(b => b.id)), lost = Object.entries(raw.interiors && typeof raw.interiors === 'object' ? raw.interiors : {}).filter(([k, v]) => Array.isArray(v) && !known.has(k.slice(0, k.lastIndexOf(':')))).flatMap(([, v]) => v).filter(r => r && !['door', 'corridor', 'stairs', 'restroom'].includes(r.type) && isRoom(String(r.name)));
+  if (lost.length) say('warn', `건물이 아닌 곳(연결통로 등)의 실 ${lost.length}개는 그리지 않아 실 수에서 빠집니다.`);
   const spec = {
     name: String(raw.name ?? '우리 학교'), site, buildings, connections, facilities, interiors: raw.interiors && typeof raw.interiors === 'object' ? raw.interiors : {},
     design: { palette, trees: pick(design.trees, TREES, 'autumn') },

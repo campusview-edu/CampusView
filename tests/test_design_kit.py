@@ -28,6 +28,13 @@ class DesignKitTest(unittest.TestCase):
         for n in (40, 24, 16, 7):
             self.assertIn(f'입력 {n} · 도면 {n} · 3D {n}실', out)
 
+    def test_campusview_backup_opens_as_is(self):
+        # 8 floors, basements, two touching blocks (L-shape), bridge, duplicate and long names
+        out = self.run_tool(KIT / 'tools/check.mjs', KIT / 'schools/campus-export.json')
+        self.assertIn('입력 10 · 도면 10 · 3D 10실', out)
+        self.assertNotIn('겹쳐', out)
+        self.assertNotIn('빠집니다', out)
+
     def test_presets_match_repository_samples(self):
         self.run_tool(KIT / 'tools/sync-presets.mjs', '--check')
 

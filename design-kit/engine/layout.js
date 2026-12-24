@@ -1,5 +1,5 @@
 // 실 배치 계산. 2D 도면(SVG·바닥 도면), 3D, 구조 JSON이 모두 이 결과 하나에서 나옵니다.
-import { isRoom } from './spec.js';
+import { isRoom, floorName } from './spec.js';
 export const FH = 3.6;
 const TYPES = [
   ['science', /과학|실험|생물|화학|물리/], ['computer', /컴퓨터|정보|전산|방송|서버/], ['music', /음악|밴드|합주/], ['art', /미술|가사|기술|목공|메이커|요리/],
@@ -7,6 +7,7 @@ const TYPES = [
   ['office', /교무|행정|교장|교감|숙직|당직|회의|연구|협의|인쇄|문서|학생회|자치/], ['class', /반$|교실|학년|돌봄|학습|다목적/],
 ];
 export const TYPE_COLOR = { class: '#ffd35c', office: '#4fc7a4', science: '#6cc4f2', computer: '#8b9cf5', music: '#ff9ec4', art: '#ff9a63', library: '#d99a5b', health: '#ff8f8f', meal: '#ffb84d', gym: '#f0b26a', other: '#c3b2f2' };
+export const TYPE_NAME = { class: '교실·학습', office: '교무·행정', science: '과학', computer: '컴퓨터·방송', music: '음악', art: '미술·만들기', library: '도서관', health: '보건·상담', meal: '급식', gym: '체육', other: '기타' };
 export const roomType = name => (TYPES.find(([, re]) => re.test(name)) || ['other'])[0];
 const coreType = name => /화장실/.test(name) ? 'restroom' : /엘리베이터|승강기/.test(name) ? 'elevator' : /계단/.test(name) ? 'stairs' : 'corridor';
 
@@ -68,14 +69,14 @@ export function layoutFloor(b, f, interiors = {}) {
 }
 
 export function layoutSchool(spec) {
-  const buildings = spec.buildings.map(b => ({ ...b, floors: b.fs.map(f => ({ f, ...layoutFloor(b, f, spec.interiors) })) }));
+  const buildings = spec.buildings.map(b => ({ ...b, floors: [...b.fs, ...b.bs].map(f => ({ f, ...layoutFloor(b, f, spec.interiors) })) }));
   return { ...spec, buildings };
 }
 export const countRooms = L => L.buildings.reduce((s, b) => s + b.floors.reduce((t, x) => t + x.rooms.length, 0), 0);
 // 입력 실 수: interiors가 있는 층은 그쪽을, 없으면 이름 목록을 셉니다.
 export function countInput(spec) {
   let n = 0;
-  for (const b of spec.buildings) for (const f of b.fs) {
+  for (const b of spec.buildings) for (const f of [...b.fs, ...b.bs]) {
     const own = spec.interiors[`${b.id}:${f}`];
     n += Array.isArray(own) ? own.filter(r => !['door', 'corridor', 'stairs', 'restroom'].includes(r.type) && isRoom(String(r.name))).length : (b.rooms[f] || []).filter(isRoom).length;
   }
@@ -92,7 +93,7 @@ export function wrapName(name, max) {
 export function planSVG(L) {
   const S = 10, gap = 34; let y = 30, W = 0, out = '';
   for (const b of L.buildings) for (const fl of b.floors) {
-    out += `<text x="20" y="${y}" font-size="15" font-weight="700" fill="#17324f">${esc(b.name)} ${fl.f}층</text>`; y += 10;
+    out += `<text x="20" y="${y}" font-size="15" font-weight="700" fill="#17324f">${esc(b.name)} ${floorName(fl.f)}</text>`; y += 10;
     const cell = (r, fill, cls) => {
       const x = 20 + r.x * S, z = y + r.z * S, w = r.w * S, d = r.d * S, size = Math.min(12, Math.max(6.5, w / 6)), lines = wrapName(r.name, Math.max(2, Math.floor(w / size)));
       return `<g ${cls}><title>${esc(r.name)}</title><rect x="${x.toFixed(1)}" y="${z.toFixed(1)}" width="${w.toFixed(1)}" height="${d.toFixed(1)}" fill="${fill}" stroke="#17324f" stroke-width="1.6"/>${lines.map((t, i) => `<text x="${(x + w / 2).toFixed(1)}" y="${(z + d / 2 + (i - (lines.length - 1) / 2) * size * 1.15 + size * .35).toFixed(1)}" text-anchor="middle" font-size="${size.toFixed(1)}" fill="#17324f">${esc(t)}</text>`).join('')}</g>`;

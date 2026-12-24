@@ -110,12 +110,13 @@ export function buildSite(L, mats, U, blds) {
   // 벤치·가로등·자전거 보관대 대신 볼라드
   for (const k of [-1, 1]) for (let i = 0; i < 6; i++) { const z = gz - 8 - i * Math.max(5, (gz - e0[1] - 16) / 6), x = gx + k * 4.6; if (z < e0[1] + 9 || !clear(x, z, .6)) continue; at(x, z); if (i % 2) { q.box(x, .42, z, .5, .1, 1.8, '#d99a5b', M.wood, .03).box(x + k * .26, .5, z, .08, .5, 1.8, '#d99a5b', M.wood, .03); for (const o of [-.7, .7]) q.box(x, 0, z + o, .4, .42, .1, '#55606e', M.satin, .02); } else { q.cyl(x, 0, z, .07, 3.2, '#4b5a6c', M.satin, 12).cyl(x, 0, z, .16, .4, '#4b5a6c', M.satin, 14).ball(x, 3.4, z, .28, '#ffe2a0', M.lamp); } }
   // 연결통로
+  const props = bind(new T.Mesh(q.geometry(), mats.main)); props.frustumCulled = false; root.add(props); const links = [];
   for (const c of L.connections) for (const f of c.fs) {
-    const y = .45 + (f - 1) * 3.6, cx = c.x + c.w / 2, cz = c.y + c.d / 2, x = c.dir === 'x'; q.when(.9); q.box(cx, y - .34, cz, c.w + .1, .36, c.d, pal.band, M.paint, .05).box(cx, y + 2.9, cz, c.w + .1, .34, c.d + .5, pal.a[1], M.satin, .1);
+    const q = new Batch(), y = .45 + (f - 1) * 3.6, cx = c.x + c.w / 2, cz = c.y + c.d / 2, x = c.dir === 'x'; q.when(.9); q.box(cx, y - .34, cz, c.w + .1, .36, c.d, pal.band, M.paint, .05).box(cx, y + 2.9, cz, c.w + .1, .34, c.d + .5, pal.a[1], M.satin, .1);
     for (const k of [-1, 1]) { x ? q.box(cx, y, c.y + c.d / 2 + k * (c.d / 2 - .1), c.w, 2.9, .06, '#ffffff', M.glass, .01) : q.box(c.x + c.w / 2 + k * (c.w / 2 - .1), y, cz, .06, 2.9, c.d, '#ffffff', M.glass, .01); const len = x ? c.w : c.d, n = Math.max(1, Math.round(len / 1.4)); for (let i = 0; i <= n; i++) { const o = -len / 2 + len * i / n; x ? q.box(cx + o, y, cz + k * (c.d / 2 - .06), .09, 2.9, .14, '#ffffff', M.satin, .02) : q.box(cx + k * (c.w / 2 - .06), y, cz + o, .14, 2.9, .09, '#ffffff', M.satin, .02); } x ? q.box(cx, y + 1, cz + k * (c.d / 2 - .04), c.w, .1, .14, pal.a[0], M.satin, .03) : q.box(cx + k * (c.w / 2 - .04), y + 1, cz, .14, .1, c.d, pal.a[0], M.satin, .03); }
     if (f > 1 && (x ? c.w : c.d) > 5) for (const k of [-1, 1]) q.cyl(cx + (x ? 0 : k * 1.2), 0, cz + (x ? k * 1.2 : 0), .22, y - .3, '#fffaf0', M.satin, 16);
+    const m = bind(new T.Mesh(q.geometry(), mats.main)); m.userData.link = { f, from: c.from, to: c.to }; links.push(m); root.add(m);
   }
-  const props = bind(new T.Mesh(q.geometry(), mats.main)); props.frustumCulled = false; root.add(props);
 
   // 나무 자리: 담장 안쪽 줄 + 건물 앞 + 바깥 동네
   const spots = [], put = (x, z, sc = 1) => { if (clear(x, z, 2.6) && Math.abs(x - gx) > 6.2 && isGrass(x, z) && !spots.some(p => Math.hypot(p.x - x, p.z - z) < 3.4) && Math.hypot(x - px - 1.6, z - pz) > 5) spots.push({ x, z, s: sc * (.85 + R() * .4), r: R() * 6.3, v: R(), dl: when(x, z) }); };
@@ -145,6 +146,6 @@ export function buildSite(L, mats, U, blds) {
     for (let j = 0; j < 17; j++) { const u = j < 5 ? (j - 2) / 3.2 : R() * 2 - 1, e = 1 - u * u, h = j < 5 ? 0 : R() * e, rr = k * (j < 5 ? .62 * e + .22 : (.26 + .32 * e) * (.7 + R() * .5)), o = u * k * 1.9, f = (R() - .5) * k * .7; cb.ball(cx + dx * o + Math.cos(a) * f, y + rr * .5 + h * k * .85, cz + dz * o + Math.sin(a) * f, rr, '#ffffff', M.cloud, .78, 1, 26); }
   }
   const clouds = bind(new T.Mesh(cb.geometry(), mats.main)); clouds.frustumCulled = false; clouds.userData.noShadow = true; root.add(clouds);
-  const growers = [props, town, signs, ...root.children.filter(o => o.isInstancedMesh)];
-  return { root, ground, rect, center: C, far, growers, gate: [gx, gz], clouds, hills, spots, flagpole: [px, pz], use() { U.uSignMap.value = signMap; U.uGroundMap.value = ground; U.uGroundRect.value.set(...rect); } };
+  const growers = [props, town, signs, ...links, ...root.children.filter(o => o.isInstancedMesh)];
+  return { root, ground, rect, center: C, far, growers, links, gate: [gx, gz], clouds, hills, spots, flagpole: [px, pz], use() { U.uSignMap.value = signMap; U.uGroundMap.value = ground; U.uGroundRect.value.set(...rect); } };
 }
