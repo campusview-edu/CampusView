@@ -27,7 +27,7 @@
     if (!M() || !M().active) return toast('끌어서 배치는 입체 3D에서 할 수 있습니다.');
     busy = true; try { await D().reload(); } catch { toast('기기 목록을 읽지 못했습니다. CCTV만 배치할 수 있습니다.'); } busy = false;
     for (const [id, v] of [['search', ''], ['monitorFilter', 'all'], ['positionFilter', 'all'], ['statusFilter', 'all']]) el(id).value = v;
-    el('markers').checked = true; S = { before: snapshot(), moved: new Map(), undo: [], tab: 'cctv', how: 'auto', sel: null, armed: false };
+    el('markers').checked = true; S = { before: snapshot(), moved: new Map(), undo: [], tab: document.body.classList.contains('no-cctv') ? 'device' : 'cctv', how: 'auto', sel: null, armed: false };
     panel.hidden = false; document.querySelector('.viewer').classList.add('placing-on'); start.disabled = true; M().setPlacing(hook); M().refit(); say(floor === 'all' && !M().getExplode() ? '실내에 놓으려면 층을 고르거나 「층 벌리기」를 켜세요.' : ''); refresh();
   }
   function end() { S = null; pins._shape = ''; drag?.stop(); panel.hidden = true; pins.innerHTML = ''; document.querySelector('.viewer').classList.remove('placing-on'); start.disabled = false; M().setPlacing(null); M().refit(); render(); }

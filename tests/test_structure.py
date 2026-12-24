@@ -364,6 +364,8 @@ const run = new Function('input', 'NAMES', code + reference + `
     const r = attempt(followCorridors, v, old, next);
     return r.error ? { error: r.error } : { link: r.v.connections[0], n: r.moved.length };
   });
+  const bent = { buildings: [{ id: 'main', x: 10, y: 10, w: 40, d: 12, fs: [1, 2] }, { id: 'annex', x: 30, y: 60, w: 40, d: 12, fs: [1, 2] }], connections: [[20, 22, 3, 21], [23, 40, 37, 3], [57, 43, 3, 17]].map(([x, y, w, d]) => ({ id: 'L', from: 'main', to: 'annex', x, y, w, d, fs: [2] })) };
+  out.bent = [follow => copy(follow), v => { v.connections = [{ ...v.connections[0], x: 35, d: 38 }]; return v; }].map(make => { const v = make(copy(bent)), was = copy(v.connections), o = v.buildings[0], next = { ...o, y: 13 }; v.buildings[0] = next; const moved = followCorridors(v, o, next).length; return [moved, JSON.stringify(v.connections) === JSON.stringify(was)]; });
   const legacy = prep(input.legacy);
   out.roof = legacy.connections.map(c => connHasRoof(c));
   out.presetRoof = prep(input.preset).connections.map(c => connHasRoof(c));
@@ -384,6 +386,10 @@ class FollowCorridorsAndRoof(unittest.TestCase):
                              capture_output=True, text=True, encoding='utf-8', timeout=60)
         assert res.returncode == 0, res.stderr
         cls.out = json.loads(res.stdout)
+
+    def test_bent_corridor_is_never_torn_apart(self):
+        # 꺾인 통로는 통째로 그대로, 곧은 통로 하나는 건물을 따라간다
+        self.assertEqual(self.out['bent'], [[0, True], [1, False]])
 
     def test_same_result_as_the_old_five_building_code(self):
         for i, m in enumerate(self.out['same']):
