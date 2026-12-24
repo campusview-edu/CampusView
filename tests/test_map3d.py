@@ -401,6 +401,51 @@ def run_node(script, *files):
     return json.loads(res.stdout)
 
 
+QUALITY_NODE = r"""
+const fs = require('fs'), src = fs.readFileSync(process.argv[1], 'utf8'), out = {};
+const A = { id: 'A', x: 10, y: 20, w: 20, d: 12, fs: [1, 2] };
+Object.assign(globalThis, { ROOF: 99, interiorPartId: b => b.id, roomsFor: () => [], basementList: () => [], ROOM_TYPES: { door: { color: '#338acb' }, other: { color: '#cccccc' } } });
+const start = store => { globalThis.localStorage = store; const window = {}; new Function('window', src)(window); return window.Map3D; };
+const box = init => { const v = { ...init }; return { getItem: k => v[k] ?? null, setItem: (k, x) => { v[k] = x; }, v }; };
+const KEY = 'campusview-map-quality', empty = box({});
+let M = start(empty); out.first = M.getQuality(); M.setQuality('low'); out.auto = [M.getQuality(), empty.v[KEY] ?? null]; M.setQuality('low', true); out.saved = empty.v[KEY];
+out.again = start(empty).getQuality(); out.broken = start(box({ [KEY]: 'x' })).getQuality(); out.blocked = start({ getItem() { throw Error('x'); }, setItem() { throw Error('x'); } }).setQuality('low', true);
+// 재질 표시는 무늬 번호의 소수 부분이다. 저품질 셰이더가 쓰는 번호(반올림)와 '무늬 없음'(-0.5 이하)이 그대로여야 한다.
+const S = M.stride, layers = a => Array.from({ length: a.length / S }, (_, i) => a[i * S + 11]), part = M.partGeo(A, false), wall = layers(part.floors[0].walls[0].geo.a), all = [...wall, ...layers(part.roof.a)];
+const paint = M.textureLayers.findIndex(l => l[1] === 'wall_paint_tile'); out.rounded = [...new Set(all.map(v => v < -.5 ? -1 : Math.round(v)))].sort((a, b) => a - b); out.expected = [-1, paint].sort((a, b) => a - b);
+out.materials = [...new Set(all.map(v => (v - Math.floor(v)) * 16))].sort(); out.edge = Math.max(...all.filter(v => v < 0));
+console.log(JSON.stringify(out));
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 화면 품질 시험을 건너뜁니다.')
+class Quality(unittest.TestCase):
+    """화면 품질(고품질·저품질)은 이 컴퓨터에만 기억하고, 저품질의 모습은 바뀌지 않는다."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.out = run_node(QUALITY_NODE, WEB / 'map3d.js')
+
+    def test_only_a_choice_made_by_the_user_is_remembered(self):
+        self.assertEqual(self.out['first'], 'high')
+        self.assertEqual(self.out['auto'], ['low', None])
+        self.assertEqual((self.out['saved'], self.out['again']), ('low', 'low'))
+
+    def test_broken_or_blocked_storage_does_not_stop_the_map(self):
+        self.assertEqual((self.out['broken'], self.out['blocked']), ('high', 'low'))
+
+    def test_material_marks_do_not_change_the_low_quality_texture(self):
+        self.assertEqual(self.out['rounded'], self.out['expected'])
+        self.assertLess(self.out['edge'], -.5)
+        self.assertEqual(self.out['materials'], [0, 1, 2, 3])
+
+    def test_setting_is_on_the_map_toolbar(self):
+        index = (WEB / 'index.html').read_text(encoding='utf-8')
+        bar = index[index.index('id="bar3d"'):index.index('id="stage3d"')]
+        for needle in ('id="quality3d"', 'value="high"', 'value="low"'):
+            self.assertIn(needle, bar)
+
+
 @unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 CCTV 그리기 시험을 건너뜁니다.')
 class CamerasStayVisible(unittest.TestCase):
     """벽·지붕에 가려진 CCTV 마커와 범위도 흐리게 겹쳐 그린다."""

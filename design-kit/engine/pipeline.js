@@ -58,7 +58,7 @@ export class Pipeline {
     for (const t of this.targets || []) t.dispose();
     const o = { type: T.HalfFloatType, minFilter: T.LinearFilter, magFilter: T.LinearFilter, depthBuffer: false }, rt = (a, b, x) => new T.WebGLRenderTarget(Math.max(2, a | 0), Math.max(2, b | 0), { ...o, ...x });
     const dt = new T.DepthTexture(w, h, T.UnsignedIntType); dt.minFilter = dt.magFilter = T.NearestFilter;
-    this.rt = rt(w, h, { depthBuffer: true, depthTexture: dt, samples: this.samples }); this.ao = rt(w / 2, h / 2); this.cmp = rt(w, h); this.pre = rt(w, h); this.acc = rt(w, h, { type: T.FloatType, minFilter: T.NearestFilter, magFilter: T.NearestFilter });
+    this.rt = rt(w, h, { depthBuffer: true, depthTexture: dt, samples: this.fast ? 0 : this.samples }); this.ao = rt(w / 2, h / 2); this.cmp = rt(w, h); this.pre = rt(w, h); this.acc = rt(w, h, { type: T.FloatType, minFilter: T.NearestFilter, magFilter: T.NearestFilter });
     this.bl = [2, 4, 8, 16, 32, 64].map(k => rt(w / k, h / k)); this.bu = this.bl.map(b => rt(b.width, b.height)); this.targets = [this.rt, this.ao, this.pre, this.cmp, this.acc, ...this.bl, ...this.bu];
   }
   pass(m, set, target) { const u = m.uniforms; for (const k in set) { const v = set[k]; if (Array.isArray(v)) u[k].value.fromArray(v); else u[k].value = v; } this.tri.material = m; this.r.setRenderTarget(target); this.r.render(this.qs, this.qc); }
@@ -77,7 +77,8 @@ export class Pipeline {
     const { r, cam, q, w, h } = this, L = this.look; this.U.uJit.value = jit;
     r.setRenderTarget(this.rt); r.clear(); r.render(this.scene, cam);
     const tD = this.rt.depthTexture, base = { uNear: cam.near, uFar: cam.far, uJit: jit };
-    this.pass(q.ao, { tD, uInv: cam.projectionMatrixInverse, uRes: [w / 2, h / 2], uProj: cam.projectionMatrix.elements[5] * .5, ...base }, this.ao);
+    if (this.fast) { r.setRenderTarget(this.ao); r.setClearColor(0xffffff, 1); r.clear(); r.setClearColor(0, 0); } // 저품질: 구석 음영 없음
+    else this.pass(q.ao, { tD, uInv: cam.projectionMatrixInverse, uRes: [w / 2, h / 2], uProj: cam.projectionMatrix.elements[5] * .5, ...base }, this.ao);
     this.pass(q.comp, { tC: this.rt.texture, tD, tA: this.ao.texture, uRes: [w, h], uAoCol: L.aoCol, uFocus: L.focus, uAper: L.aper, ...base }, this.pre);
     this.pass(q.fill, { tC: this.pre.texture, uRes: [w, h] }, this.cmp);
   }

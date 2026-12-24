@@ -130,7 +130,7 @@ export function buildSite(L, mats, U, blds) {
   const bl = []; for (const b of L.buildings) for (let x = b.x + 1; x < b.x + b.w - 1; x += 1.75) { const e = blds.find(k => k.b.id === b.id).entrance; if (Math.abs(x - e[0]) > 7) bl.push({ x, z: b.y + b.d + 1.15, s: .8 + R() * .3, r: (R() - .5) * .5, v: R(), dl: when(x, b.y + b.d) }); } if (bl.length) root.add(instanced(bush.geometry(), mats.main, bl));
   const tuft = new Batch(); for (let i = 0; i < 5; i++) { const a = i * 1.3, x = Math.cos(a) * .07, z = Math.sin(a) * .07, h = .16 + (i % 3) * .05, w = .018, c = mix('#5da23a', '#a6d95a', i / 5), dx = Math.cos(a) * .07, dz = Math.sin(a) * .07, o = tuft.p.length / 3; for (const [X, Y, Z] of [[x - w * dz * 14, 0, z + w * dx * 14], [x + w * dz * 14, 0, z - w * dx * 14], [x + dx, h, z + dz]]) tuft._v(X, Y, Z, 0, 1, 0, c.map((v, k) => v), M.grass, [0, 0, 0]); tuft.i.push(o, o + 1, o + 2); }
   const gl = []; for (let i = 0; i < 90000 && gl.length < 26000; i++) { const x = s.x + R() * s.w, z = s.y + R() * s.d; if (isGrass(x, z) && !L.facilities.some(f => f.type === 'field' && x > f.x && x < f.x + f.w && z > f.y && z < f.y + f.d)) gl.push({ x, z, s: .8 + R() * .9, r: R() * 6.3, v: R(), dl: Math.min(.98, when(x, z)) }); }
-  if (gl.length) { const m = instanced(tuft.geometry(), mats.main, gl, { noShadow: true }); root.add(m); }
+  if (gl.length) { const m = instanced(tuft.geometry(), mats.main, gl, { noShadow: true }); m.userData.tuft = true; root.add(m); }
 
   // 동네: 낮은 집, 먼 아파트, 산, 구름
   const t = new Batch(), hood = ['#ffe0b8', '#ffd0bf', '#cfe8dc', '#fff0d8', '#d7e3f4']; const free = [];

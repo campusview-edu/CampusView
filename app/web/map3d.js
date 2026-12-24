@@ -12,10 +12,15 @@ window.Map3D = (() => {
     base: '#cfc8bb', conn: '#a9cbe8', pole: '#e5e9ef' }).map(([k, v]) => [k, rgb(v)]));
   const ROOT = () => document.getElementById('stage3d');
   let picker = null, marks = null, needFit = false, auto = false, focus = null, seen = '', watcher = null;
-  let gl, cv, labels, main, depth, shadowTex, shadowFb, texArr, ok = null, active = false, dirty = true, raf = 0, sig = '', parts = [], ground = null, VP = null, cones = null, markers = [], cutFloor = null;
+  let gl, cv, labels, main, depth, shadowTex, shadowFb, texArr, fine = null, shadowSeen = null, ok = null, active = false, dirty = true, raf = 0, sig = '', parts = [], ground = null, VP = null, cones = null, markers = [], cutFloor = null;
   const view = { cut: false, explode: 0, yaw: -0.5, pitch: 0.55, dist: 150, tx: 50, ty: 0, tz: 50 };
   const EXPLODE_MAX = 3, EXPLODE_STEP = 4;
-  const SM = 2048;
+  // 화면 품질: 'high'(부드러운 그림자·벽돌·유리·음영) 또는 'low'(예전 모습, 빠름). 이 PC의 브라우저에만 기억합니다.
+  const QUALITY_KEY = 'campusview-map-quality', SHADOW = { high: 4096, low: 2048 }, MAX_RATIO = { high: 2, low: 1 };
+  const savedQuality = () => { try { const v = localStorage.getItem(QUALITY_KEY); return v === 'high' || v === 'low' ? v : null; } catch { return null; } };
+  let quality = savedQuality() || 'high', chosen = savedQuality() !== null;
+  // 돌리는 동안 느리면 해상도를 낮추고(moving) 멈추면 원래대로 한 번 더 그립니다. pace는 이어서 그린 화면 사이 시간의 평균(ms)입니다.
+  let moving = 1, pace = 16, drawnAt = 0, lowRes = false;
 
   // 꼭짓점 하나 = 위치3·법선3·색3·무늬 좌표2·무늬 번호1(-1이면 무늬 없음, 100 이상이면 투명한 곳을 뚫는 바닥 그림).
   const STRIDE = 12, Z4 = [[0, 0], [0, 0], [0, 0], [0, 0]], NOTEX = {};
@@ -50,6 +55,16 @@ window.Map3D = (() => {
       return this;
     }
     ball(x, y, z, r, c) { const N = 8, M = 5, P = (i, j) => { const a = i / N * 6.283, b = j / M * 3.1416; return [x + r * Math.sin(b) * Math.cos(a), y + r * .92 * Math.cos(b), z + r * Math.sin(b) * Math.sin(a)]; }; for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) this.quad(P(i, j), P(i + 1, j), P(i + 1, j + 1), P(i, j + 1), c); }
+    // 고품질 나무: 둥근 잎 덩어리 여러 개(부드러운 법선, 울퉁불퉁한 겉면).
+    crown(x, y, z, r, seed) {
+      const rnd = k => { const v = Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v); }, N = 12, M = 8, hue = rnd(99) * .5;
+      for (let q = 0; q < 7; q++) {
+        const a = q * 2.4 + seed, e = q ? .62 : 0, R = r * (q ? .52 + rnd(q) * .2 : .86), ox = x + Math.cos(a) * r * e, oy = y + (q ? (rnd(q + 20) - .3) * r * .9 : 0), oz = z + Math.sin(a) * r * e, m = Math.min(1, hue + rnd(q + 40) * .5), c = C.leaf.map((v, i) => v + (C.leaf2[i] - v) * m);
+        const P = (i, j) => { const u = i % N / N * 6.2832, w = j / M * 3.1416, n = [Math.sin(w) * Math.cos(u), Math.cos(w), Math.sin(w) * Math.sin(u)], k = R * (1 + .08 * Math.sin(n[0] * 9 + q) * Math.sin(n[1] * 8 + seed) * Math.cos(n[2] * 9)); return [ox + n[0] * k, oy + n[1] * k * .9, oz + n[2] * k, ...n, ...c, 0, 0, MAT.leaf - 1]; };
+        for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) { const p = P(i, j), b = P(i + 1, j), d = P(i + 1, j + 1), f = P(i, j + 1); this.a.push(...p, ...b, ...d, ...p, ...d, ...f); }
+      }
+      return this;
+    }
     // 가구처럼 제자리에서 만든 모양을 돌려(0·90·180·270°, 위에서 볼 때 시계 방향) 옮겨 붙입니다.
     put(g, ox, oy, oz, deg) {
       const a = deg * Math.PI / 180, co = Math.round(Math.cos(a) * 1e6) / 1e6, si = Math.round(Math.sin(a) * 1e6) / 1e6, v = g.a;
@@ -166,6 +181,10 @@ window.Map3D = (() => {
   // 바닥 무늬와 되풀이 간격(m): 교실은 비닐 타일, 교무·행정실은 나무 널, 복도는 테라조.
   const FLOOR_TEX = { classroom: ['floor_class_tile', 1.2], office: ['floor_office_tile', 1], corridor: ['floor_corridor_tile', 2] };
   const PAINT = { side: LAYER.wall_paint_tile, k: 2 };
+  // 고품질에서만 쓰는 재질 표시: 무늬 번호의 소수 부분(1/16 단위)에 넣습니다. 저품질 셰이더는 번호를 반올림하므로 모습이 그대로입니다.
+  // 외벽 재질은 모든 건물이 기본값(벽돌) 하나를 씁니다.
+  const MAT = Object.fromEntries(['brick', 'glass', 'roof', 'grass', 'leaf'].map((k, i) => [k, (i + 1) / 16])), only = m => ({ side: MAT[m] - 1, top: MAT[m] - 1 });
+  const EXTERIOR = { ...PAINT, s: PAINT.side + MAT.brick }, GLASS = only('glass'), ROOFING = only('roof'), GRASS = only('grass'), PARAPET = { side: MAT.brick - 1 };
   // 실 배치도에서 놓은 가구(실 크기에 대한 %, 90°씩 회전). 놓은 가구가 있으면 자동으로 채우는 책상 대신 그것을 그립니다.
   function furnitureIn(b, f, r) { const rooms = window.CampusFurniture?.rooms; return (rooms && rooms[`${partId(b)}|${f}|${r.id}`]) || []; }
   function putFurniture(g, it, q, y) {
@@ -199,7 +218,7 @@ window.Map3D = (() => {
   }
   // 벽 하나: 개구부 사이의 기둥, 개구부 아래·위의 벽으로 나눠 만들고, 개구부 안쪽에 창틀·유리(불투명)나 문짝을 넣습니다.
   function wallGeo(b, f, seg, conn) {
-    const g = new Geo(), L = segLength(seg), H = FH - .35, col = conn ? rgb('#d6e8f6') : C.wall, tex = conn ? NOTEX : PAINT;
+    const g = new Geo(), L = segLength(seg), H = FH - .35, col = conn ? rgb('#d6e8f6') : C.wall, tex = conn ? NOTEX : EXTERIOR;
     // u: 벽을 따라, y: 높이, v: 바깥면(0)에서의 거리(안쪽이 음수)
     const put = (u0, u1, y0, y1, v0, v1, c, t = NOTEX) => { if (u1 - u0 > 1e-6 && y1 - y0 > 1e-6) g.box((u0 + u1) / 2, y0, (v0 + v1) / 2, u1 - u0, y1 - y0, v1 - v0, c, t); };
     const wall = (u0, u1, y0, y1) => put(u0, u1, y0, y1, -WALL, 0, col, tex);
@@ -207,7 +226,7 @@ window.Map3D = (() => {
     for (const o of openings(b, f, seg)) {
       const { u0, u1, y0, y1 } = o, m = (u0 + u1) / 2, t = .08;
       wall(u, u0, 0, H); wall(u0, u1, 0, y0); wall(u0, u1, y1, H); u = u1;
-      put(u0, u1, y0, y1, -.2, -.16, o.door ? rgb(ROOM_TYPES.door.color) : C.glass);
+      put(u0, u1, y0, y1, -.2, -.16, o.door ? rgb(ROOM_TYPES.door.color) : C.glass, o.door ? NOTEX : GLASS);
       for (const [p, q] of [[u0, u0 + t], [m - t / 2, m + t / 2], [u1 - t, u1]]) put(p, q, y0, y1, -.16, -.1, C.frame);
       put(u0, u1, y1 - t, y1, -.16, -.1, C.frame);
       if (!o.door) { put(u0, u1, y0, y0 + t, -.16, -.1, C.frame); put(u0 - .06, u1 + .06, y0 - .08, y0, -.05, .08, C.frame); }
@@ -256,8 +275,8 @@ window.Map3D = (() => {
   }
   function roofGeo(b, top) {
     const g = new Geo(), y = floorY(top + 1) - .35, cx = b.x + b.w / 2, cz = b.y + b.d / 2;
-    g.box(cx, y, cz, b.w + .6, .5, b.d + .6, C.wall); g.box(cx, y + .5, cz, b.w, .06, b.d, C.roof);
-    for (const [x, z, w, d] of [[cx, b.y - .25, b.w + .6, .3], [cx, b.y + b.d + .25, b.w + .6, .3], [b.x - .25, cz, .3, b.d + .6], [b.x + b.w + .25, cz, .3, b.d + .6]]) g.box(x, y + .5, z, w, .8, d, C.wall);
+    g.box(cx, y, cz, b.w + .6, .5, b.d + .6, C.wall); g.box(cx, y + .5, cz, b.w, .06, b.d, C.roof, ROOFING);
+    for (const [x, z, w, d] of [[cx, b.y - .25, b.w + .6, .3], [cx, b.y + b.d + .25, b.w + .6, .3], [b.x - .25, cz, .3, b.d + .6], [b.x + b.w + .25, cz, .3, b.d + .6]]) g.box(x, y + .5, z, w, .8, d, C.wall, PARAPET);
     return g;
   }
   // 건물·통로 하나의 모양 전부: 층마다 실과 벽 선분, 지붕과 그 위의 옥상 실.
@@ -266,17 +285,17 @@ window.Map3D = (() => {
     const floors = fs.map(f => ({ f, ...floorGeo(b, f, conn), walls: outline(b).map(s => ({ n: s.n, geo: wallGeo(b, f, s, conn) })) }));
     return { top, floors, attic: floorGeo(b, ROOF, conn), roof: roofGeo(b, top) };
   }
-  function groundGeo() {
+  function groundGeo(fine = false) {
     const rnd = (i => () => (i = (i * 16807) % 2147483647) / 2147483647)(11);   // 다시 만들어도 나무는 같은 자리
     const g = new Geo(), S = SITE, cx = S.x + S.w / 2, cz = S.y + S.d / 2;
-    g.box(cx, -1.3, cz, S.w, 1.26, S.d, C.soil); g.box(cx, -.04, cz, S.w, .04, S.d, C.grass);
+    g.box(cx, -1.3, cz, S.w, 1.26, S.d, C.soil); g.box(cx, -.04, cz, S.w, .04, S.d, C.grass, GRASS);
     for (const f of FACILITIES) {
       if (f.deleted) continue; const col = rgb((FACILITY_TYPES[f.type] || { color: '#cccccc' }).color), x = f.x + f.w / 2, z = f.y + f.d / 2;
       if (f.type === 'stands') for (let i = 0; i < 3; i++) g.box(x, 0, f.y + f.d * (i + .5) / 3, f.w, .5 * (i + 1), f.d / 3, i % 2 ? C.stand : C.white);
       else if (f.type === 'gate') { for (const s of [-1, 1]) g.box(f.x + (s < 0 ? .7 : f.w - .7), 0, z, 1.2, 4, 1.2, C.wall); g.box(x, 3.4, z, f.w, .6, 1.2, C.wall); }
-      else g.box(x, 0, z, f.w, f.type === 'field' || f.type === 'green' ? .03 : .06, f.d, col);
+      else g.box(x, 0, z, f.w, f.type === 'field' || f.type === 'green' ? .03 : .06, f.d, col, f.type === 'field' || f.type === 'green' ? GRASS : NOTEX);
     }
-    for (let i = 0; i < 34; i++) { const x = S.x + 2 + rnd() * (S.w - 4), z = S.y + 2 + rnd() * (S.d - 4), r = 1.2 + rnd() * 1.2; if ([...BLDGS, ...CONNS].some(b => live(b) && x > b.x - 3 && x < b.x + b.w + 3 && z > b.y - 3 && z < b.y + b.d + 3) || FACILITIES.some(f => !f.deleted && x > f.x - 1 && x < f.x + f.w + 1 && z > f.y - 1 && z < f.y + f.d + 1)) continue; g.box(x, 0, z, .35, 2, .35, C.trunk); g.ball(x, 1.8 + r, z, r, C.leaf); g.ball(x + r * .4, 1.6 + r * 1.7, z, r * .65, C.leaf2); }
+    for (let i = 0; i < 34; i++) { const x = S.x + 2 + rnd() * (S.w - 4), z = S.y + 2 + rnd() * (S.d - 4), r = 1.2 + rnd() * 1.2; if ([...BLDGS, ...CONNS].some(b => live(b) && x > b.x - 3 && x < b.x + b.w + 3 && z > b.y - 3 && z < b.y + b.d + 3) || FACILITIES.some(f => !f.deleted && x > f.x - 1 && x < f.x + f.w + 1 && z > f.y - 1 && z < f.y + f.d + 1)) continue; g.box(x, 0, z, .35, 2, .35, C.trunk); if (fine) { g.crown(x, 1.5 + r, z, r, i); continue; } g.ball(x, 1.8 + r, z, r, C.leaf); g.ball(x + r * .4, 1.6 + r * 1.7, z, r * .65, C.leaf2); }
     return g;
   }
 
@@ -285,7 +304,7 @@ window.Map3D = (() => {
     const delRooms = r => [r.base, r.full, r.low].forEach(del);
     for (const p of parts) { p.floors.forEach(f => { delRooms(f); f.walls.forEach(w => del(w.mesh)); }); delRooms(p.attic); del(p.roof); del(p.pad); }
     del(ground); parts = [];
-    ground = mesh(groundGeo());
+    ground = mesh(groundGeo(quality === 'high'));
     for (const [list, conn] of [[BLDGS, false], [CONNS, true]]) for (const b of list) {
       if (!live(b)) continue;
       const g = partGeo(b, conn), rooms = r => ({ base: mesh(r.base), full: mesh(r.full), low: mesh(r.low) });
@@ -346,6 +365,36 @@ precision highp float;precision highp sampler2DShadow;precision mediump sampler2
 void main(){vec3 col=K;bool cut=U.z>99.5;vec4 m=texture(X,vec3(U.xy,max(cut?U.z-100.:U.z,0.)));if(U.z>-.5){if(cut&&m.a<.4)discard;col=K*(1.-m.a)+m.rgb;}
 vec3 n=normalize(N);float d=max(dot(n,D),0.);vec3 h=H.xyz*.5+.5;float s=0.;for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++)s+=texture(T,vec3(h.xy+vec2(i,j)*1.4/2048.,h.z-.0015));s/=9.;
 if(h.x<0.||h.x>1.||h.y<0.||h.y>1.)s=1.;vec3 amb=mix(vec3(.50,.48,.47),vec3(.66,.70,.76),n.y*.5+.5);o=vec4(col*(amb+vec3(.52,.48,.41)*d*s)*A,A);}`;
+  // 고품질: 같은 꼭짓점 자료에 재질·하늘빛·부드러운 그림자·구석 음영(O)을 더합니다. 무늬는 멀어지면(fwidth) 옅어져 점이 튀지 않습니다.
+  const VH = VS.replace('out vec4 H;', 'out vec4 H;out vec3 P;').replace('N=n;', 'N=n;P=p;');
+  const FH3 = `#version 300 es
+precision highp float;precision highp sampler2DShadow;precision mediump sampler2DArray;in vec3 N,K,U,P;in vec4 H;uniform mat4 L;uniform sampler2DShadow T;uniform sampler2DArray X;uniform sampler2D O;uniform vec3 D,E;uniform vec2 S;out vec4 o;
+float h2(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y);}
+vec3 sky(vec3 d){return mix(vec3(.80,.86,.92),vec3(.22,.42,.74),smoothstep(0.,.75,d.y))*smoothstep(-.35,.05,d.y)+vec3(.16,.18,.15)*smoothstep(.05,-.35,d.y);}
+void main(){float q=floor(fract(U.z)*16.+.5);if(q>15.5)q=0.;float ly=floor(U.z-q/16.+.5);vec3 col=K;bool cut=ly>99.5;vec4 m=texture(X,vec3(U.xy,max(cut?ly-100.:ly,0.)));if(ly>-.5&&q<.5){if(cut&&m.a<.4)discard;col=K*(1.-m.a)+m.rgb;}
+vec3 n=normalize(N),V=normalize(E-P),a=pow(col,vec3(2.2));float gloss=0.;
+if(q==1.&&abs(n.y)<.5){vec2 b=vec2(dot(P.xz,vec2(n.z,-n.x)),P.y)/vec2(.46,.16),w=fwidth(b);b.x+=.5*mod(floor(b.y),2.);vec2 f=abs(fract(b)-.5),e=smoothstep(.5-vec2(.045,.11)-w,.5-vec2(.045,.11)+w,f)*clamp(1.25-w*2.2,0.,1.);
+ float near=clamp(1.2-w.y*1.8,0.,1.);vec3 br=mix(vec3(.42,.125,.070),vec3(.31,.085,.050),h2(floor(b))*near+.5*(1.-near));br*=.88+.24*ns(P.xz*.35+P.y*.5);a=mix(br,vec3(.56,.47,.38),max(e.x,e.y)*.75+.11*(1.-near));}
+else if(q==2.){float fr=pow(1.-max(dot(n,V),0.),4.);a=mix(vec3(.030,.050,.066),sky(reflect(-V,n)),.42+.5*fr);gloss=1.;}
+else if(q==3.){vec2 b=P.xz/1.2,w=fwidth(b),f=abs(fract(b)-.5);a=vec3(.150,.215,.190)*(.86+.28*ns(P.xz*.5));a*=1.-.22*max(smoothstep(.47-w.x,.47+w.x,f.x)*clamp(1.-w.x*3.,0.,1.),smoothstep(.47-w.y,.47+w.y,f.y)*clamp(1.-w.y*3.,0.,1.));}
+else if(q==4.){float w=fwidth(P.x)+fwidth(P.z);a=pow(a,vec3(1.28))*vec3(.62,.56,.62);a*=.80+.22*ns(P.xz*.13)+.20*ns(P.xz*.9)*clamp(1.4-w,0.,1.)+.22*(ns(P.xz*7.)-.3)*clamp(1.-w*4.,0.,1.);}
+else if(q==5.){a=pow(a,vec3(1.18))*vec3(1.,.88,1.)*(.55+.75*ns(P.xz*2.6+P.y*3.1));}
+vec4 hh=L*vec4(P+n*.07,1.);vec3 h=hh.xyz*.5+.5;float s=0.,r=2.6/float(textureSize(T,0).x);for(int i=0;i<16;i++){float t=float(i)*2.39996;s+=texture(T,vec3(h.xy+vec2(cos(t),sin(t))*sqrt((float(i)+.5)/16.)*r,h.z-.0006));}s/=16.;
+if(h.x<0.||h.x>1.||h.y<0.||h.y>1.)s=1.;float d=max(dot(n,D),0.);if(q==5.)d=d*.75+.2;
+vec2 px=1./vec2(textureSize(O,0)),uv=gl_FragCoord.xy/S;float ao=0.;for(int i=-1;i<=2;i++)for(int j=-1;j<=2;j++)ao+=texture(O,uv+(vec2(i,j)-.5)*px).r;ao/=16.;
+vec3 amb=mix(vec3(.60,.52,.44),vec3(.70,.84,1.06),n.y*.5+.5)*.40*mix(vec3(.30,.29,.40),vec3(1.),ao);
+vec3 c=gloss>.5?a*(.55+.40*s):a*(amb+vec3(1.42,1.24,.96)*d*s*mix(.8,1.,ao));if(gloss>.5)c+=vec3(1.,.9,.7)*pow(max(dot(reflect(-V,n),D),0.),180.)*s*2.;
+float g=dot(c,vec3(.2126,.7152,.0722));c=max(mix(vec3(g),c,1.03),0.);c=clamp((c*(2.35*c+.10))/(c*(2.2*c+.60)+.15),0.,1.);o=vec4(pow(c,vec3(1./2.2)),1.);}`;
+  // 구석 음영: 반 크기 깊이 그림에서 가까운 벽·바닥이 하늘을 가리는 정도를 셉니다. C = (near, far, tan·비율, tan).
+  const AV = `#version 300 es
+void main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(p,0.,1.);}`, AF = `#version 300 es
+precision highp float;uniform highp sampler2D G;uniform vec4 C;out vec4 o;
+vec3 vp(vec2 u){float d=texture(G,u).r*2.-1.,z=2.*C.x*C.y/(C.y+C.x-d*(C.y-C.x));return vec3((u*2.-1.)*C.zw*z,-z);}
+void main(){vec2 e=1./vec2(textureSize(G,0)),u=gl_FragCoord.xy*e;if(texture(G,u).r>=.99999){o=vec4(1.);return;}vec3 p=vp(u),r=vp(u+vec2(e.x,0.))-p,l=p-vp(u-vec2(e.x,0.)),t=vp(u+vec2(0.,e.y))-p,b=p-vp(u-vec2(0.,e.y));
+vec3 n=normalize(cross(abs(r.z)<abs(l.z)?r:l,abs(t.z)<abs(b.z)?t:b));float a=fract(52.9829189*fract(dot(mod(gl_FragCoord.xy,4.),vec2(.7548,.5698))))*6.2832,s=0.;
+for(int j=0;j<2;j++){float R=j==0?.8:3.,k=clamp(R/(C.w*-p.z)*.5,1.5*e.y,.2),c=0.;for(int i=0;i<8;i++){float q=(float(i)+.6)/8.,g=a+float(i)*2.39996;vec3 v=vp(u+vec2(cos(g)*C.w/C.z,sin(g))*q*k)-p;float vv=dot(v,v),vn=dot(v,n)+p.z*.0012;c+=max(0.,vn)/sqrt(vv+1e-3)*smoothstep(R*R*2.,0.,vv);}s+=c/8.*1.25;}
+o=vec4(clamp(1.-s,0.,1.));}`;
   const DS = `#version 300 es
 layout(location=0) in vec3 p;uniform mat4 L;void main(){gl_Position=L*vec4(p,1.);}`, DF = `#version 300 es
 precision mediump float;void main(){}`;
@@ -466,13 +515,35 @@ precision mediump float;void main(){}`;
       }).catch(e => console.warn('입체 3D 무늬를 읽지 못해 단색으로 그립니다:', name, e && e.message));
     });
   }
+  function shadowTarget() {
+    const n = SHADOW[quality]; if (shadowTex) gl.deleteTexture(shadowTex); shadowSeen = null;
+    shadowTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, shadowTex); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, n, n);
+    for (const [k, v] of [[gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadowTex, 0); gl.drawBuffers([gl.NONE]); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+  // 고품질용 준비물. 만들지 못하는 그래픽이면 저품질로 돌아갑니다.
+  function fineReady(w, h) {
+    try {
+      fine ??= { main: prog(VH, FH3, ['V', 'L', 'T', 'X', 'D', 'E', 'O', 'S']), ao: prog(AV, AF, ['G', 'C']), vao: gl.createVertexArray(), w: 0, h: 0 };
+      const aw = Math.max(2, w >> 1), ah = Math.max(2, h >> 1); if (fine.w === aw && fine.h === ah) return true;
+      for (const k of ['zTex', 'aoTex']) if (fine[k]) gl.deleteTexture(fine[k]); for (const k of ['zFb', 'aoFb']) if (fine[k]) gl.deleteFramebuffer(fine[k]);
+      const target = (format, attach, filter) => { const t = gl.createTexture(), fb = gl.createFramebuffer(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, format, aw, ah); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, filter], [gl.TEXTURE_MAG_FILTER, filter], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, attach, gl.TEXTURE_2D, t, 0); return [t, fb]; };
+      [fine.zTex, fine.zFb] = target(gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT, gl.NEAREST); gl.drawBuffers([gl.NONE]);
+      [fine.aoTex, fine.aoFb] = target(gl.R8, gl.COLOR_ATTACHMENT0, gl.LINEAR); fine.w = aw; fine.h = ah; gl.bindFramebuffer(gl.FRAMEBUFFER, null); return true;
+    } catch (err) { console.warn('고품질을 쓸 수 없어 저품질로 그립니다:', err && err.message); setQuality('low'); return false; }
+  }
+  // user: 사용자가 직접 골랐는가. 직접 고른 값은 기억하고, 느려도 저절로 바꾸지 않습니다.
+  function setQuality(v, user = false) {
+    const next = v === 'low' ? 'low' : 'high', changed = next !== quality; quality = next; moving = 1; pace = 16;
+    if (user) { chosen = true; try { localStorage.setItem(QUALITY_KEY, next); } catch { /* 저장이 막힌 브라우저에서는 이번에만 씁니다 */ } }
+    syncQualityUI(); if (changed && gl) { shadowTarget(); if (active) { sig = ''; sync(); } dirty = true; } return quality;
+  }
+  function syncQualityUI() { if (typeof document === 'undefined') return; const el = document.getElementById('quality3d'); if (el) el.value = quality; }
   function init() {
     cv = document.getElementById('gl3d'); labels = document.getElementById('labels3d');
     gl = cv.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: true }); if (!gl) throw Error('webgl2');
-    main = prog(VS, FS, ['V', 'L', 'T', 'X', 'D', 'A']); depth = prog(DS, DF, ['L']);
-    shadowTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, shadowTex); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, SM, SM);
-    for (const [k, v] of [[gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
-    shadowFb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadowTex, 0); gl.drawBuffers([gl.NONE]); gl.enable(gl.DEPTH_TEST);
+    main = prog(VS, FS, ['V', 'L', 'T', 'X', 'D', 'A']); fine = null; depth = prog(DS, DF, ['L']);
+    shadowFb = gl.createFramebuffer(); gl.enable(gl.DEPTH_TEST); shadowTarget();
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     texArr = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D_ARRAY, texArr); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, Math.log2(TEX) + 1, gl.RGBA8, TEX, TEX, LAYERS.length);
     for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.REPEAT], [gl.TEXTURE_WRAP_T, gl.REPEAT]]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, v);
@@ -481,20 +552,35 @@ precision mediump float;void main(){}`;
   }
   function eye() { const c = Math.cos(view.pitch); return [view.tx + view.dist * c * Math.sin(view.yaw), view.ty + view.dist * Math.sin(view.pitch), view.tz + view.dist * c * Math.cos(view.yaw)]; }
   let camMesh = null, coneMesh = null;
-  function frame() {
+  function frame(now = 0) {
     raf = requestAnimationFrame(frame); if (!active) return;
-    const r = Math.min(2, devicePixelRatio || 1), w = Math.round(cv.clientWidth * r), h = Math.round(cv.clientHeight * r); if (!w || !h) return;
+    // running: 바로 앞 몇 차례 안에도 그렸는가(돌리거나 옮기는 중). 멈추면 낮췄던 해상도를 되돌려 한 번 더 그립니다.
+    const running = ++idle < 4; if (!dirty && lowRes && now - drawnAt > 160) { dirty = true; lowRes = false; } else if (dirty) lowRes = running && moving < 1;
+    const r = Math.min(MAX_RATIO[quality], devicePixelRatio || 1) * (lowRes ? moving : 1), w = Math.round(cv.clientWidth * r), h = Math.round(cv.clientHeight * r); if (!w || !h) return;
     if (needFit) { const keep = needFit === 'focus'; needFit = false; fit(keep); dirty = true; }
-    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; dirty = true; } if (!dirty) return; dirty = false;
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; dirty = true; } if (!dirty) return; dirty = false; keepPace(now, running); idle = 0;
+    const hi = quality === 'high' && fineReady(w, h);
     del(camMesh); del(coneMesh); const [cg, kg] = cameraGeo(visibleCameras()); camMesh = mesh(cg); coneMesh = mesh(kg);
     const list = items(), ce = [SITE.x + SITE.w / 2, 0, SITE.y + SITE.d / 2], sh = shadowFor(SITE, heightOf([...BLDGS, ...CONNS])), R = sh.R, lv = look(ce.map((v, i) => v + SUN[i] * sh.dist), ce);
     const L = mul(new Float32Array([1 / R, 0, 0, 0, 0, 1 / R, 0, 0, 0, 0, -2 / sh.span, 0, 0, 0, -1, 1]), lv);
     const pass = (pr, set) => { for (const [m] of set) { gl.bindVertexArray(m.vao); gl.drawArrays(gl.TRIANGLES, 0, m.n); } };
-    gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFb); gl.viewport(0, 0, SM, SM); gl.clear(gl.DEPTH_BUFFER_BIT); gl.useProgram(depth.p); gl.uniformMatrix4fv(depth.u.L, false, L); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 3); pass(depth, [...list, [camMesh]]); gl.disable(gl.POLYGON_OFFSET_FILL);
+    // 그림자는 보이는 것과 CCTV 자리가 바뀐 때에만 다시 그립니다(돌리기만 할 때는 그대로).
+    const cast = [...list.map(x => x[0]), sh.R, JSON.stringify(markers.map(m => m.p))];
+    if (!shadowSeen || cast.length !== shadowSeen.length || cast.some((x, i) => x !== shadowSeen[i])) {
+      shadowSeen = cast; gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFb); gl.viewport(0, 0, SHADOW[quality], SHADOW[quality]); gl.clear(gl.DEPTH_BUFFER_BIT); gl.useProgram(depth.p); gl.uniformMatrix4fv(depth.u.L, false, L); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 3); pass(depth, [...list, [camMesh]]); gl.disable(gl.POLYGON_OFFSET_FILL);
+    }
     const { n, f } = clipFor(view.dist, heightOf([...BLDGS, ...CONNS])), t = 1 / Math.tan(FOV), asp = w / h;
     VP = mul(new Float32Array([t / asp, 0, 0, 0, 0, t, 0, 0, 0, 0, -(f + n) / (f - n), -1, 0, 0, -2 * f * n / (f - n), 0]), look(eye(), [view.tx, view.ty, view.tz]));
+    if (hi) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fine.zFb); gl.viewport(0, 0, fine.w, fine.h); gl.clear(gl.DEPTH_BUFFER_BIT); gl.useProgram(depth.p); gl.uniformMatrix4fv(depth.u.L, false, VP); pass(depth, list);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fine.aoFb); gl.disable(gl.DEPTH_TEST); gl.useProgram(fine.ao.p); gl.uniform1i(fine.ao.u.G, 0); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, fine.zTex); gl.uniform4f(fine.ao.u.C, n, f, asp / t, 1 / t); gl.bindVertexArray(fine.vao); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.enable(gl.DEPTH_TEST);
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.useProgram(main.p); gl.uniformMatrix4fv(main.u.V, false, VP); gl.uniformMatrix4fv(main.u.L, false, L); gl.uniform3fv(main.u.D, SUN); gl.uniform1i(main.u.T, 0); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, shadowTex); gl.uniform1i(main.u.X, 1); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, texArr); gl.activeTexture(gl.TEXTURE0); gl.uniform1f(main.u.A, 1); pass(main, list);
+    gl.useProgram(main.p); gl.uniformMatrix4fv(main.u.V, false, VP); gl.uniformMatrix4fv(main.u.L, false, L); gl.uniform3fv(main.u.D, SUN); gl.uniform1i(main.u.T, 0); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, shadowTex); gl.uniform1i(main.u.X, 1); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, texArr); gl.activeTexture(gl.TEXTURE0); gl.uniform1f(main.u.A, 1);
+    if (hi) {
+      const u = fine.main.u; gl.useProgram(fine.main.p); gl.uniformMatrix4fv(u.V, false, VP); gl.uniformMatrix4fv(u.L, false, L); gl.uniform3fv(u.D, SUN); gl.uniform3fv(u.E, eye()); gl.uniform2f(u.S, w, h); gl.uniform1i(u.T, 0); gl.uniform1i(u.X, 1); gl.uniform1i(u.O, 2); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, fine.aoTex); gl.activeTexture(gl.TEXTURE0);
+      pass(fine.main, list); gl.useProgram(main.p);   // CCTV·범위·편집 표시는 색이 달라지지 않게 늘 같은 셰이더로 그립니다
+    } else pass(main, list);
     // CCTV 현황판이므로 벽·지붕·옥탑에 가려진 마커와 범위도 흐리게 보입니다(깊이 비교를 뒤집어 가려진 곳만). 마커를 깊이에 쓰기 전에 그려야 자기 뒷면이 겹치지 않습니다.
     const faded = (m, a) => { gl.uniform1f(main.u.A, a); pass(main, [[m]]); };
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.depthFunc(gl.GREATER); faded(camMesh, .45); faded(coneMesh, .16);
@@ -647,6 +733,7 @@ precision mediump float;void main(){}`;
     labels.addEventListener('click', e => { const room = e.target.closest('[data-room3d]'); if (room && !draft && !layoutSession && !interiorSession && !siteSession) return window.CampusDeviceMap?.openRoom(room.dataset.room3d); const dv = e.target.closest('[data-dev]'); if (dv && !draft && !layoutSession && !interiorSession && !siteSession) return window.CampusDeviceMap?.openSpot(dv.dataset.dev); const b = e.target.closest('[data-cam]'); if (b && typeof edit === 'function' && !draft && !layoutSession && !interiorSession && !siteSession) edit(b.dataset.cam); });
     document.getElementById('cut3d').addEventListener('change', e => { view.cut = e.target.checked; dirty = true; });
     document.getElementById('explode3d')?.addEventListener('input', e => { setExplode(e.target.value); });
+    document.getElementById('quality3d')?.addEventListener('change', e => { setQuality(e.target.value, true); }); syncQualityUI();
     document.getElementById('reset3d').addEventListener('click', () => { fit(); dirty = true; });
     document.getElementById('labels').addEventListener('change', () => { dirty = true; });
     for (const id of ['markers', 'coverage', 'numbers']) document.getElementById(id).addEventListener('change', () => { dirty = true; });
@@ -675,6 +762,14 @@ precision mediump float;void main(){}`;
   const bar = () => document.getElementById('bar3d');
 
   // 첫 화면에서 저절로 여는 경우(auto)에는 안 되면 말없이 3D 구조도를 씁니다. 직접 「입체 3D」를 누르면 이유를 알립니다.
+  // 이어서 그리는 동안의 속도를 재어, 느리면 움직이는 동안만 해상도를 낮춥니다. 그래도 느리고 직접 고른 적이 없으면 저품질로 바꿉니다.
+  function keepPace(now, running) {
+    const dt = Math.min((now - drawnAt) / idle, 400); drawnAt = now; if (!running) { slowSince = 0; return; }
+    pace = pace * .85 + dt * .15; if (pace < 34) { slowSince = 0; return; }
+    if (moving > .5) { moving = Math.max(.5, moving * .8); pace = 24; return; }
+    slowSince ||= now; if (quality === 'high' && !chosen && now - slowSince > 1200) { setQuality('low'); toast('지도가 느려 저품질로 바꿨습니다. 지도 위 「화면 품질」에서 다시 고를 수 있습니다.'); }
+  }
+  let slowSince = 0, idle = 9;   // idle: 마지막으로 그린 뒤 지나간 차례 수
   function unavailable() {
     const root = ROOT(); ok = false; root.hidden = true; bar().hidden = true; root.parentElement.classList.remove('is3d');
     if (!auto) toast('이 PC에서는 입체 3D를 쓸 수 없습니다(WebGL2 필요). 2D·3D 구조도를 이용하세요.'); mode = 3; render();
@@ -728,6 +823,6 @@ precision mediump float;void main(){}`;
   }
   // furnitureGeo·textureLayers는 자동 시험(tests/test_map3d.py)이 가구 모양을 확인할 때 씁니다.
   return { open, close, sync, start, supported, picked: () => { auto = false; }, refit: () => { needFit = 'home'; dirty = true; }, setEditing, focusPoints, frameView, hitPart, placeLabels, get active() { return active; }, furnitureGeo: (kind, w, d) => furnitureGeo(kind, w, d).a, placeFurniture: (it, q) => { const g = new Geo(); putFurniture(g, it, q, 0); return g.a; }, textureLayers: LAYERS, stride: STRIDE, heightOf, shadowFor, viewFor, clipFor, maxDist, floorY, floorGeo: (b, f, c) => { const g = floorGeo(b, f, c); return g.base.a.concat(g.full.a, g.low.a); }, wallGeo: (b, f, side, c) => wallGeo(b, f, typeof side === 'string' ? outline(b).find(s => s.side === side) : side, c).a,
-    outline, openings, wallHidden, roofShown, followFloor, setCut: v => { view.cut = v; }, setExplode, getExplode: () => view.explode, explodeGap, floorTag, floorLabels, roomLabels, camPoint, visibleCameras, partGeo, deviceGroups, getView: () => ({ ...view }) };
+    outline, openings, wallHidden, roofShown, followFloor, setCut: v => { view.cut = v; }, setQuality, getQuality: () => quality, setExplode, getExplode: () => view.explode, explodeGap, floorTag, floorLabels, roomLabels, camPoint, visibleCameras, partGeo, deviceGroups, getView: () => ({ ...view }) };
 })();
 window.Map3D.start();
