@@ -297,7 +297,7 @@
       out.push(t.rows.length ? `오늘 수업 ${t.rows.length}시간` : '오늘은 수업이 없습니다');
       if (next) out.push(`다음은 ${next.p}교시(${h(next.time)}) ${h(`${next.classes} ${next.subjects}`.trim())}`);
     }
-    const html = out.join(' · ') + (swaps ? ` · <button type="button" class="ui-link" data-hm-swaps>답하거나 승인할 교체 요청 ${swaps}건</button>` : '');
+    const html = out.join(' · ') + (swaps ? `<span class="hm-sep"> · </span><button type="button" class="ui-link" data-hm-swaps>답하거나 승인할 교체 요청 ${swaps}건</button>` : '');
     if (el('hmNow').dataset.was !== html) { el('hmNow').dataset.was = html; el('hmNow').innerHTML = html; }
     // 시간표 띠에서 지난 교시는 흐리게, 지금 교시는 굵은 줄로. 끝나는 시각은 모르므로 다음 교시가 시작할 때 넘어갑니다.
     const times = t?.times || [], at = times.filter(x => x && x <= clock()).length;
