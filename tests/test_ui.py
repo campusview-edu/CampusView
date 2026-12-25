@@ -42,8 +42,8 @@ class UiRules(unittest.TestCase):
         ui, css = ((WEB / n).read_text(encoding='utf-8') for n in ('ui.js', 'ui.css'))
         self.assertIn("if (e.target.closest('.nav')) { spread(false); reveal(); }", ui)
         self.assertIn('#navAll,#mapToolsAll{display:none}', css)
-        # 접힌 「자리 찾기」는 바로 가기로 갈 때 펼쳐진다
-        self.assertIn("spreadTools(true); el('seatSearch')?.focus()", (WEB / 'home.js').read_text(encoding='utf-8'))
+        # 「자리 찾기」는 접히는 곳이 아니라 지도 바로 위에 있어, 바로 가기로 가면 지도와 함께 보인다
+        self.assertIn("document.querySelector('.map-state').insertAdjacentHTML('beforeend', '<label class=\"map-seat\">", (WEB / 'devices-map.js').read_text(encoding='utf-8'))
         for name in ('home.js', 'staff.js'):
             self.assertIn('seatFind', (WEB / name).read_text(encoding='utf-8'))
 

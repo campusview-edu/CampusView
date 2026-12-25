@@ -242,8 +242,9 @@
   (el('printerNav') || el('planNav') || el('cameraNav')).after(nav);
   el('numbers').closest('label').insertAdjacentHTML('afterend', `
     <label class="toggle"><span>정보화기기·프린터</span><input id="dvLayerToggle" type="checkbox" checked></label>
-    <label class="toggle"><span>선생님 자리</span><input id="seatLayerToggle" type="checkbox" checked></label>
-    <label class="field">자리 찾기<input id="seatSearch" list="seatNames" maxlength="40" placeholder="선생님 이름 입력 후 Enter"></label><datalist id="seatNames"></datalist>`);
+    <label class="toggle"><span>선생님 자리</span><input id="seatLayerToggle" type="checkbox" checked></label>`);
+  // 메뉴가 길어도 지도와 함께 보이게, 지도 바로 위 줄에 둡니다.
+  document.querySelector('.map-state').insertAdjacentHTML('beforeend', '<label class="map-seat">자리 찾기<input id="seatSearch" type="search" list="seatNames" maxlength="40" placeholder="선생님 이름 입력 후 Enter"></label><datalist id="seatNames"></datalist>');
   document.querySelector('.canvas-wrap').insertAdjacentHTML('beforeend', `<div id="dvPickBar" hidden><span id="dvPickText"></span><button id="dvPickCancel">취소</button></div>`);
 
   document.body.insertAdjacentHTML('beforeend', `
@@ -808,7 +809,7 @@
     for (const [key, seats] of Object.entries(seatRooms)) for (const s of seats) if (s.name && (s.name.toLowerCase().includes(q) || s.note.toLowerCase().includes(q))) hits.push({ key, s, exact: s.name.toLowerCase() === q });
     hits.sort((a, b) => b.exact - a.exact);
     const hit = hits.find(x => roomFromKey(x.key));
-    if (!hit) return note(`'${q}' 자리를 찾지 못했습니다.`);
+    if (!hit) return note(`실 배치도에 '${q}' 자리가 없습니다. 내선과 근무 장소는 홈에서 이름으로 찾아보세요.`);
     const r = roomFromKey(hit.key);
     if (!session()) { if (!belongsToBuilding(r.part.id, selectedBuilding())) el('building').value = 'all'; el('seatLayerToggle').checked = true; if (floor !== String(r.f)) selectFloor(String(r.f)); }
     openRoom(hit.key, hit.s.id);

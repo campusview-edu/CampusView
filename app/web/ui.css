@@ -215,7 +215,7 @@ body .stats{display:flex;flex-wrap:wrap;gap:var(--spacing-1) var(--spacing-6);ma
 body .stats>div{display:flex;align-items:baseline;gap:var(--spacing-2);padding:0;border:0;background:none}body .stats strong{font-size:var(--font-size-base);font-weight:600}body .stats :is(span,small){color:var(--color-text-secondary)}body .stats small{display:none}
 /* 지도 위는 한 줄: 보는 방식 · 층 · 보기 단추. 편집 단추는 「편집 모드」를 켤 때만 다음 줄에 나옵니다 */
 .map-state{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--spacing-1) var(--spacing-6);margin:0 0 var(--spacing-3);font-size:var(--font-size-sm);color:var(--color-text-secondary)}
-.map-state #viewLabel{color:var(--color-text-primary);font-weight:600}.map-state #layerSummary{margin:0}body .map-state .stats{margin:0}
+.map-state #viewLabel{color:var(--color-text-primary);font-weight:600}.map-state #layerSummary{margin:0}body .map-state .stats{margin:0}body .map-seat{display:flex;align-items:center;gap:var(--spacing-2);margin:0 0 0 auto;white-space:nowrap}body .map-seat input{width:220px;min-height:var(--size-element);margin:0;padding:0 var(--spacing-3)}
 body .viewer-bar{position:relative;z-index:8;flex-wrap:wrap;justify-content:flex-start;gap:var(--spacing-2) var(--spacing-3);padding:var(--spacing-2) var(--spacing-3)}
 .viewer-bar .floor-layers{flex:1 1 0;min-width:min(100%,320px);gap:var(--spacing-1)}body .floor-layers button{min-width:0}
 .map-tools,body .viewer-bar .edit-tools{display:flex;align-items:center;gap:var(--spacing-1)}.map-tools{margin-left:auto}
@@ -304,6 +304,7 @@ body .mk-move{margin-top:var(--spacing-1);border-style:dashed;border-color:var(-
   :is(#assetDialog>.dv-scroll,#printerDialog>.dv-scroll,.list-section>.table-wrap) tr{display:flex;flex-wrap:wrap;gap:var(--spacing-1) var(--spacing-4);padding:var(--spacing-3);border-top:1px solid var(--color-border)}
   body :is(#assetDialog>.dv-scroll,#printerDialog>.dv-scroll,.list-section>.table-wrap) td{display:block;padding:0;border:0}body :is(#assetDialog>.dv-scroll,#printerDialog>.dv-scroll,.list-section>.table-wrap) td:not([data-l]){flex:1 0 100%}body :is(#assetDialog>.dv-scroll,#printerDialog>.dv-scroll,.list-section>.table-wrap) td:last-child:not(:only-child){margin-top:var(--spacing-2);text-align:left}
   :is(#assetDialog>.dv-scroll,#printerDialog>.dv-scroll,.list-section>.table-wrap) td[data-l]:empty{display:none}:is(#assetDialog>.dv-scroll,#printerDialog>.dv-scroll,.list-section>.table-wrap) td[data-l]::before{content:attr(data-l) ' ';color:var(--color-text-secondary)}
+  body .map-seat{flex:1 0 100%}body .map-seat input{flex:1;width:auto;min-width:0}
   body .list-section>.table-wrap{max-height:none}body .list-section #rows td:not([data-l]):first-child:not(:only-child){flex:none;font-weight:600}body .list-section #rows td:nth-child(2){flex:1 0 80%;font-weight:600}.list-section>.table-wrap td[data-l] small{display:inline;margin-left:var(--spacing-1)}
   body #homeView :is(.ui-link,.hm-links button,.hm-links a){min-height:var(--size-element)}
   .hm-day{display:block}.hm-day .free{display:none}.hm-day li{display:grid;grid-template-columns:88px minmax(0,1fr) auto;gap:var(--spacing-2);align-items:baseline;min-height:0;border-left:2px solid transparent;border-top:0}.hm-day li~li{border-top:1px solid var(--color-border)}.hm-day b{margin:0}.hm-day .now{border-left-color:var(--color-accent)}

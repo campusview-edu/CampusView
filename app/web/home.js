@@ -76,7 +76,7 @@
   const sidebar = document.querySelector('.sidebar');
   const navTitle = sidebar.querySelector('.nav-title');
   const mkNav = (id, text, attrs = '') => { navTitle.insertAdjacentHTML('afterend', `<button class="nav" id="${id}" ${attrs}>${text}</button>`); return el(id); };
-  // 지도 전용 칸(공간 선택·표시 레이어·자리 찾기)은 지도 화면에서만 보입니다.
+  // 지도 전용 칸(공간 선택·표시 레이어)은 지도 화면에서만 보입니다.
   const mapTools = document.createElement('div'); mapTools.id = 'mapSideTools';
   const firstTool = sidebar.querySelector('.section-title');
   if (firstTool) {
@@ -85,9 +85,9 @@
     while (n && !(n.classList && n.classList.contains('sidebar-bottom'))) { const next = n.nextSibling; mapTools.append(n); n = next; }
   }
   // 휴대폰에서는 접어 두어 지도가 바로 보이게 합니다. 넓은 화면에서는 이 단추가 없습니다.
-  mapTools.insertAdjacentHTML('afterbegin', '<button type="button" id="mapToolsAll" aria-expanded="false">건물·표시·자리 찾기</button>');
+  mapTools.insertAdjacentHTML('afterbegin', '<button type="button" id="mapToolsAll" aria-expanded="false">건물·표시 고르기</button>');
   const spreadTools = on => { mapTools.classList.toggle('open', on); el('mapToolsAll').setAttribute('aria-expanded', String(on)); };
-  const seatFind = () => { spreadTools(true); el('seatSearch')?.focus(); };
+  const seatFind = () => el('seatSearch')?.focus();
   el('mapToolsAll').onclick = () => spreadTools(!mapTools.classList.contains('open'));
   ['markers', 'coverage', 'numbers'].forEach(id => el(id)?.closest('label')?.classList.add('hm-cctv'));
   ['seatLayerToggle', 'seatSearch'].forEach(id => el(id)?.closest('label')?.classList.add('hm-seat'));

@@ -48,7 +48,7 @@ window.CampusLoans = (function () {
   }
   function items() {
     const all = free?.items || [], q = el('lfFind').value.replace(/\s/g, '').toLowerCase();
-    if (!all.some(x => x.id === picked && x.left)) picked = '';
+    if (!all.some(x => x.id === picked && x.left)) picked = all.length === 1 && all[0].left ? all[0].id : '';      // 하나뿐이면 골라 둡니다
     const hits = all.filter(x => x.id === picked || [x.name, x.kind, x.model, x.mgmt, x.place].join(' ').replace(/\s/g, '').toLowerCase().includes(q));
     el('lfFind').hidden = all.length < 9;
     el('lfItems').innerHTML = hits.slice(0, 60).map(x => `<label><input type="radio" name="lfItem" value="${h(x.id)}" ${x.id === picked ? 'checked' : ''} ${x.left ? '' : 'disabled'}><span><b>${h(x.name)}</b><small>${h([x.kind !== x.name && x.kind, x.place, x.mgmt].filter(Boolean).join(' · '))}</small></span><span class="ui-pill ${x.left ? 'good' : x.problem ? 'warn' : ''}">${x.problem ? h(x.problem) : !x.left ? '모두 빌려 감' : x.qty > 1 ? `${x.left}대 남음` : '빌릴 수 있음'}</span></label>`).join('')
