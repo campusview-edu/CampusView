@@ -471,6 +471,8 @@ window.Map3D = (() => {
     const spots = [], plant = (x, z, k) => { if (occupied(x, z, 3.4) || [...places, ...roads].some(f => within(f, x, z, 1.6)) || spots.some(p => Math.hypot(p[0] - x, p[1] - z) < 3.6)) return; spots.push([x, z, k * (.8 + rnd() * .35)]); };
     const gap = Math.max(6.4, (S.w + S.d) / 34); for (let x = S.x + 3; x < S.x + S.w - 2; x += gap) { plant(x + rnd(), S.y + 2.6, 1); plant(x + rnd(), S.y + S.d - 2.6, 1); } for (let z = S.y + 8; z < S.y + S.d - 6; z += gap) { plant(S.x + 2.6, z + rnd(), 1); plant(S.x + S.w - 2.6, z + rnd(), 1); }
     for (let i = 0; i < 40; i++) plant(S.x + 3 + rnd() * (S.w - 6), S.y + 3 + rnd() * (S.d - 6), .9);
+    // 넓은 빈터에는 두세 그루씩 모아 심습니다. 넓이에 맞추고 많아도 여덟 무리입니다.
+    for (let i = 0, n = Math.min(8, Math.round(S.w * S.d / 1500)); i < n; i++) { const x = S.x + 8 + rnd() * (S.w - 16), z = S.y + 8 + rnd() * (S.d - 16); if (spots.some(p => Math.hypot(p[0] - x, p[1] - z) < 13)) continue; for (let k = 0; k < 3; k++) plant(x + Math.cos(k * 2.1 + i) * 2.6, z + Math.sin(k * 2.1 + i) * 2.6, [1.05, .85, .7][k]); }
     const inner = spots.length; for (let i = 0; i < 330; i++) { const a = rnd() * 6.2832, r = .54 + rnd() * .8, x = cx + Math.cos(a) * S.w * r * 1.25, z = cz + Math.sin(a) * S.d * r * 1.25; if (!within(S, x, z, 5) && Math.sin(x * .061 + 2) + Math.sin(z * .053 + x * .02) > -.35) plant(x, z, 1.15); }
     spots.forEach(([x, z, k], i) => { const near = i < inner || within(S, x, z, 16), kind = [0, 1, 2, 0, 1][Math.floor(rnd() * 5)]; g.stamp(treeModel(kind, fine && near, !near), x, 0, z, k, rnd() * 6.28, .9 + rnd() * .2); });
     return g;
@@ -727,7 +729,8 @@ else if(q==2.){float id=floor(U.x+.001),rn=h2(vec2(id*7.3+floor(P.y/3.6)*3.1,id+
  vec3 rm=mix(vec3(.020,.032,.042),vec3(.060,.080,.090),1.-g.y);float bl=.18+.5*fract(rn*7.);rm=mix(rm,vec3(.46,.42,.34),step(.55,rn)*smoothstep(bl+.02,bl,g.y));rm+=vec3(.40,.22,.07)*step(rn,.22)*(1.-.5*g.y);
  a=mix(rm,sky(reflect(-V,n)),.20+.6*fr);gloss=1.;if(abs(n.y)<.5){float e=max(smoothstep(.009+w.x,.009,abs(abs(g.x-.5)-.25)),smoothstep(.016+w.y,.016,abs(g.y-.30)));a=mix(a,vec3(.62,.58,.50),e*.9);gloss=1.-e;}}
 else if(q==3.){vec2 b=P.xz/1.2,w=fwidth(b),f=abs(fract(b)-.5);a=vec3(.165,.205,.170)*(.70+.35*ns(P.xz*.5)+.25*ns(P.xz*.11));a*=1.-.22*max(smoothstep(.47-w.x,.47+w.x,f.x)*clamp(1.-w.x*3.,0.,1.),smoothstep(.47-w.y,.47+w.y,f.y)*clamp(1.-w.y*3.,0.,1.));}
-else if(q==4.){float w=fwidth(P.x)+fwidth(P.z);a=pow(a,vec3(1.3))*vec3(.52,.50,.46);a*=.80+.22*ns(P.xz*.13)+.20*ns(P.xz*.9)*clamp(1.4-w,0.,1.)+.24*(ns(P.xz*7.)-.3)*clamp(1.-w*4.,0.,1.)+.30*(ns(P.xz*vec2(31.,23.))-.5)*clamp(1.-w*14.,0.,1.);}
+else if(q==4.){float w=fwidth(P.x)+fwidth(P.z),big=ns(P.xz*.045),mid=ns(P.xz*.21+7.);a=pow(a,vec3(1.3))*mix(vec3(.34,.44,.25),vec3(.50,.50,.33),smoothstep(.45,.95,big*.65+mid*.35));a*=.74+.24*mid+.20*ns(P.xz*.9)*clamp(1.4-w,0.,1.);
+ float tuft=ns(P.xz*3.1),k=clamp(1.2-w*5.,0.,1.);a*=1.+.34*(tuft-.5)*clamp(1.4-w*2.4,0.,1.);a*=1.+.62*(ns(P.xz*vec2(33.,19.)+tuft*4.)-.5)*k+.30*(ns(P.xz*vec2(15.,41.))-.5)*k;a+=vec3(.10,.10,.02)*smoothstep(.80,.92,ns(P.xz*5.3+3.))*smoothstep(.55,.8,big)*k;}
 else if(q==5.){if(U.x>.5){vec2 t=(U.xy-1.)*2.2,w=fwidth(t),k=fract(t+vec2(.5*floor(t.y),0.))-.5;float l=length(k*vec2(1.15,1.5));if(max(w.x,w.y)<.30&&l>.63)discard;a*=1.-.22*smoothstep(.10,.0,abs(k.x))*clamp(1.-w.x*6.,0.,1.);}else{float w=fwidth(P.x)+fwidth(P.y)+fwidth(P.z);a*=mix(1.,.45+.95*ns(P.xz*5.+vec2(P.y*4.,-P.y*3.)),clamp(1.3-w*4.,0.,1.));}
  a=pow(a,vec3(1.22))*vec3(.84,.78,.74)*(.60+.56*ns(P.xz*1.9+P.y*2.3));}
 else if(q<.5&&ly<-.5)a*=.86+.10*ns(P.xz*.8+P.y*.6)+.10*ns(vec2((P.x+P.z)*2.1,P.y*.3));

@@ -115,7 +115,7 @@ def get(handler, db, path):
         handler.send_response(200);handler.headers_common();handler.send_header('Content-Type',row['mime']);handler.send_header('Content-Length',str(len(row['body'])));handler.end_headers();handler.wfile.write(row['body']);return
 
     if path=='/api/plans':
-        return handler.reply(200,{'files':[dict(r) for r in db.execute('SELECT id,name,mime,length(body) AS size FROM plans ORDER BY rowid')]})
+        return handler.reply(200,{'files':[dict(r) for r in db.execute('SELECT id,name,mime,length(body) AS size FROM plans ORDER BY rowid')],'original':not handler.store.blank})
     if path.startswith('/api/plans/file/'):
         row=db.execute('SELECT * FROM plans WHERE id=?',(path.rsplit('/',1)[1],)).fetchone()
         if not row:return handler.fail(404,'파일이 없습니다.')

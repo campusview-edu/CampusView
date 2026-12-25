@@ -100,6 +100,7 @@ class Trial(Base):
         self.assertEqual((state['cameras'], len(state['structure']['buildings'])), ([], 1))
         self.assertNotIn('샘플고'.encode(), b.get('/school.js')[1])
         self.assertIsNone(b.get('/api/plans/branding')[1]['logo'])
+        self.assertEqual(b.get('/api/plans')[1], {'files': [], 'original': False})     # no plan is offered as if it were theirs
         with self.server.store.connect() as db:
             self.assertGreater(db.execute("SELECT COUNT(*) FROM staff_records WHERE kind='onboarding'").fetchone()[0], 3)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM staff_records WHERE kind<>'onboarding'").fetchone()[0], 0)
@@ -131,6 +132,7 @@ class Trial(Base):
         b.enter('admin')
         self.assertTrue(b.get('/api/session')[1]['authenticated'])
         self.assertIsNone(b.get('/api/staff/session')[1]['staff'])
+        self.assertTrue(b.get('/api/plans')[1]['original'])
         self.assertEqual(len(b.get('/api/devices/assets')[1]['assets']), 12)
         b.enter('guest')
         self.assertFalse(b.get('/api/session')[1]['authenticated'])
