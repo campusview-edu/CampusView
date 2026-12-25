@@ -28,6 +28,7 @@
   body.no-timetable :is(#timetableNav,#hoursNav,#makerNav,[data-feature=timetable]),
   body.no-reminders :is(#remindersNav,[data-feature=reminders]),
   body.no-booking [data-feature=booking],
+  body.no-faults [data-feature=faults],
   body.no-printers :is(#printerNav,[data-feature=printers]),
   body.no-assets :is(#assetNav,[data-feature=assets]),
   body.no-seats :is(.hm-seat,[data-feature=seats]),
@@ -179,6 +180,7 @@
     body.classList.toggle('no-timetable', f.timetable === 'off');
     body.classList.toggle('no-reminders', f.reminders === 'off');
     body.classList.toggle('no-booking', f.booking === 'off');
+    body.classList.toggle('no-faults', f.faults === 'off');
     body.classList.toggle('no-printers', f.printers === 'off');
     body.classList.toggle('no-assets', f.assets === 'off');
     body.classList.toggle('no-seats', f.seats === 'off');
@@ -303,6 +305,7 @@
       ['CCTV 목록', 'cameraNav', 'cctv'], ['학교 도면 원본', 'planNav'], ['자료 기준 및 확인사항', 'sourceNav']]
       .filter(([, id, f]) => el(id) && (!f || on(f)) && getComputedStyle(el(id)).display !== 'none' && !(adminOnly() && id === 'remindersNav')).forEach(([t, id]) => out.push({ k: '메뉴', t, d: '', q: t, go: () => el(id).click() }));
     if (window.CampusBookings?.usable()) out.push({ k: '메뉴', t: '특별실 예약', d: '교실별 빈 교시와 내 예약', q: '특별실 예약 교실 빌리기 빈 교실', go: () => window.CampusBookings.open() });
+    if (window.CampusFaults?.usable()) out.push({ k: '메뉴', t: '기기 고장 신고', d: '고장 신고하기', q: '기기 고장 신고 수리 접수 기사', go: () => window.CampusFaults.report() }, { k: '메뉴', t: '고장 접수 목록', d: '진행 중인 접수와 끝난 접수', q: '고장 접수 목록 수리 기사', go: () => window.CampusFaults.open() });
     if (isAdmin()) [['학교 설정', () => openSettings()], ['관리 화면', () => show('admin')]].forEach(([t, go]) => out.push({ k: '메뉴', t, d: '', q: t + ' 설정 관리', go }));
     return out;
   }
@@ -414,6 +417,7 @@
     ['staff', '학교 생활 안내', '교직원 연락처, 업무분장, 업무 가이드, 학사 일정, 교직원 로그인'],
     ['timetable', '시간표', '학급·교사·교실 시간표, NEIS 엑셀 가져오기·내보내기'],
     ['booking', '특별실 예약', '선생님이 과학실·체육관 같은 교실의 빈 교시를 예약합니다.'],
+    ['faults', '기기 고장 접수', '선생님이 고장을 신고하고, 담당 선생님이나 학교 밖의 기사님이 처리 내용을 적습니다.'],
     ['printers', '프린터', '프린터 위치와 드라이버 안내'],
     ['assets', '정보화기기·보관', '노트북·태블릿 등 기기 목록과 위치'],
   ];

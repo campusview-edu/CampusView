@@ -18,6 +18,7 @@ CHOICES = {
     'timetable': ('on', 'off'),      # 시간표
     'reminders': ('on', 'off'),      # 기한 알림
     'booking': ('on', 'off'),        # 특별실 예약
+    'faults': ('on', 'off'),         # 기기 고장 접수
 }
 
 

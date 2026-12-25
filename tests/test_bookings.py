@@ -109,7 +109,7 @@ class BookingTests(SwapBase):
         c = self.teacher('T001')
         p = self.free(c)[0][1]
         for more in ({'date': '2027-03-05'}, {'date': '2028-03-06'}, {'date': 'x'}, {'periods': []}, {'periods': [99]}, {'periods': [True]}, {'periods': 'all'},
-                     {'purpose': ' '}, {'purpose': 'x' * 61}, {'room': self.rooms['행정실']['id']}, {'room': None}, {'until': '2027-03-01'}, {'date': '2027-03-13'}):
+                     {'purpose': ' '}, {'purpose': 'x' * 61}, {'room': self.rooms['행정실']['id']}, {'room': None}, {'until': '2027-03-01'}, {'date': '2027-03-14'}):
             self.assertEqual(c.post('/api/bookings/book', {'room': self.lab, 'date': MON, 'periods': [p], 'purpose': '실험', **more})[0], 400, more)
 
     def test_settings_choose_rooms_and_limits(self):
@@ -175,6 +175,50 @@ class BookingTests(SwapBase):
 
     def key(self, name):
         return next(p['id'] for p in self.ok(self.client().get('/api/staff/data'))['staff'] if p['name'] == name)
+
+    def event(self, admin, **item):
+        return self.ok(admin.post('/api/staff/admin/save', {'kind': 'event', 'item': {'end': '', **item}}))
+
+    def test_after_school_saturday_and_vacation(self):
+        c, admin = self.teacher('T001'), self.admin()
+        sat = '2027-03-13'
+        cells = {x['label']: x for x in self.board(c, MON)}
+        self.assertEqual(cells['방과 후 1']['lessons'], [])
+        self.assertEqual(self.ok(self.book(c, MON, [101]))['booked'][0]['period'], 101)
+        self.assertEqual(self.ok(c.get('/api/bookings/mine'))['mine'][0]['label'], '방과 후 1')
+        self.ok(self.book(c, sat, [1, 102]))
+        self.assertEqual(self.book(c, '2027-03-14', [101])[0], 400)
+        # a vacation: the periods with lessons are empty; a holiday inside it is closed and a repeat jumps over it
+        try:
+            self.event(admin, title='봄방학', category='방학', start='2027-03-15', end='2027-03-26')
+            self.event(admin, title='개교기념일', category='휴업일', start='2027-03-22')
+            self.event(admin, title='3학년 휴업', category='휴업일', start='2027-03-10', note='대상: 3학년')
+            busy = next(x['p'] for x in self.board(c, MON) if x['lessons'])
+            self.assertEqual([x for x in self.board(c, '2027-03-15') if x['lessons']], [])
+            out = self.ok(self.book(c, '2027-03-15', [busy], until='2027-03-29'))
+            self.assertEqual([x['date'] for x in out['booked']], ['2027-03-15'])
+            self.assertIn('개교기념일', out['skipped'][0]['text'])
+            self.assertIn('수업', out['skipped'][1]['text'])
+            day = self.ok(c.get(f'/api/bookings/board?date=2027-03-22&room={self.lab}'))
+            self.assertEqual((day['closed'], day['canBook']), ('개교기념일', False))
+            self.assertEqual(self.ok(c.get('/api/bookings/board?date=2027-03-10'))['off'], '')
+            # the vacation is called off: the lesson is back under the booking and its owner is told
+            spring = next(e for e in self.ok(c.get('/api/staff/data'))['events'] if e['title'] == '봄방학')
+            self.assertEqual([n for n in self.news('T001') if '수업이 생겼습니다' in n[0]], [])
+            self.ok(admin.post('/api/staff/admin/delete', {'kind': 'event', 'id': spring['id']}))
+            self.assertEqual(len([n for n in self.news('T001') if '수업이 생겼습니다' in n[0]]), 1)
+        finally:
+            for e in self.ok(c.get('/api/staff/data'))['events']:
+                if e['title'] in ('봄방학', '개교기념일', '3학년 휴업'):
+                    self.ok(admin.post('/api/staff/admin/delete', {'kind': 'event', 'id': e['id']}))
+        # settings: a slot in use stays, a new one gets its own number, Saturday can be closed
+        post = lambda **s: admin.post('/api/bookings/settings', {'settings': s})
+        self.assertEqual(post(after=[])[0], 400)
+        self.assertEqual(post(after=[{'name': '방과 후', 'time': '25:00'}])[0], 400)
+        got = self.ok(post(saturday=False, after=[{'id': 101, 'name': '동아리', 'time': '17:30'}, {'id': 102, 'name': '방과 후 2', 'time': ''}, {'id': 0, 'name': '저녁', 'time': ''}]))
+        self.assertEqual([a['id'] for a in got['settings']['after']], [101, 102, 103])
+        self.assertEqual(self.ok(c.get(f'/api/bookings/board?date={sat}'))['closed'], '토요일')
+        self.assertEqual({x['label'] for x in self.board(c, MON) if x['booking']}, {'동아리'})
 
     def test_feature_off_and_a_teacher_who_leaves(self):
         a, admin = self.teacher('T016'), self.admin()

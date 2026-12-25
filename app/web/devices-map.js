@@ -360,7 +360,7 @@
       <td><b>${h(a.name)}</b>${a.mgmtNo ? `<br><span class="dv-muted">${h(a.mgmtNo)}</span>` : ''}${a.model || a.acquired ? `<br><span class="dv-muted">${h([a.model, a.acquired && a.acquired + ' 도입'].filter(Boolean).join(' · '))}</span>` : ''}${a.note ? `<br><span class="dv-muted">${h(a.note)}</span>` : ''}</td>
       <td>${a.qty}</td><td>${h(where(a))}${a.ip ? `<br><span class="dv-muted">${h(a.ip)}</span>` : ''}</td><td>${h(a.owner)}</td>
       <td><span class="dv-pill ${a.status === '보관' ? 'store' : ''}">${h(a.status)}</span></td>
-      <td>${placed(a) ? `<button data-locate="${h(a.id)}">지도</button>` : ''} ${admin() ? `<button data-edit="${h(a.id)}">수정</button>` : ''}</td></tr>`).join('')
+      <td>${placed(a) ? `<button data-locate="${h(a.id)}">지도</button>` : ''} ${window.CampusFaults?.usable() ? `<button type="button" data-fx-report="${h(a.id)}">고장 신고</button>` : ''} ${admin() ? `<button data-edit="${h(a.id)}">수정</button>` : ''}</td></tr>`).join('')
       : `<tr><td colspan="7" class="dv-muted">${assets.length ? '조건에 맞는 기기가 없습니다.' : '등록된 기기가 없습니다. 관리자로 로그인한 뒤 [기기 등록]을 누르세요.'}</td></tr>`;
   }
   el('asRows').onclick = e => {

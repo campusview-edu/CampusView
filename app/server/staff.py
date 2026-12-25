@@ -761,7 +761,7 @@ def mutate(handler, db, path, data):
     return handler.fail(404, '요청한 기능이 없습니다.')
 
 
-grants = None        # set by server.py
+grants = bookings = None        # set by server.py
 
 
 def forget_person(handler, db, by, sid):
@@ -795,6 +795,8 @@ def release(db, sid, name=None):
     # 교실 예약: 앞으로 쓸 것은 비우고, 지난 것은 이름만 남깁니다.
     db.execute('DELETE FROM rb_bookings WHERE staff_id=? AND date>=?', (sid, date.today().isoformat()))
     db.execute('UPDATE rb_bookings SET staff_id=? WHERE staff_id=?', (kept, sid))
+    # 고장 신고는 학교 기록이라 이름만 남깁니다.
+    db.execute('UPDATE fx_tickets SET by_id=? WHERE by_id=?', (kept, sid))
     db.execute("UPDATE pc_devices SET staff_id='' WHERE staff_id=?", (sid,))      # PC는 학교 것이라 기록은 남고 이름만 떨어집니다
 
     # 시간표 담당, 학사일정 알림 수신자
@@ -935,6 +937,8 @@ def _save(handler, db, box, by, data):
                (kind, rid, _dump(pub), box.encrypt(_dump(sec)) if sec else None, now(), by))
     log_change(db, by, kind, rid, '수정' if old else '등록', {**(json.loads(old['payload']) if old else {}), **old_sec},
                {**pub, **(sec or {})}, secret_fields)
+    if kind == 'event' and bookings:
+        bookings.refresh(db)        # a moved vacation may put lessons back under a booking
     db.commit()
     return handler.reply(200, {'id': rid, **public_data(db)})
 
@@ -958,5 +962,7 @@ def _delete(handler, db, by, data):
     else:
         return handler.fail(400, '알 수 없는 종류입니다.')
     log_change(db, by, kind, rid, '삭제', json.loads(old['payload']), None)
+    if kind == 'event' and bookings:
+        bookings.refresh(db)
     db.commit()
     return handler.reply(200, public_data(db))

@@ -46,24 +46,28 @@ window.CampusRooms = (function () {
     if (!shown('timetable')) return '';
     const { rec, map, iso } = now, cls = classOf(rec?.name) || classOf(rec?.use) || classOf(map?.name), [y, m, d] = iso.split('-').map(Number);
     let r; try { r = await T().roomDay(rec?.id || '', cls, iso); } catch { r = { state: 'error' }; }
-    const say = { error: '시간표를 불러오지 못했습니다.', hidden: '시간표는 교직원 로그인을 하면 보입니다.', none: '확정된 시간표가 아직 없습니다.', off: '수업이 없는 요일입니다.' }[r.state];
+    let say = { error: '시간표를 불러오지 못했습니다.', hidden: '시간표는 교직원 로그인을 하면 보입니다.', none: '확정된 시간표가 아직 없습니다.', off: '수업이 없는 요일입니다.' }[r.state];
     // 예약: 로그인했고 교실 목록에 있는 교실이면, 빈 교시에 예약한 사람이나 [예약] 단추를 보입니다.
     const BK = window.CampusBookings; now.room = null;
-    if (!say && rec && BK?.usable()) { try { const b = await BK.board(rec.id, iso); now.board = b; now.room = b.rooms[0]; } catch { /* 예약 없이 수업만 보입니다 */ } }
+    if (rec && !['hidden', 'error'].includes(r.state) && BK?.usable()) { try { const b = await BK.board(rec.id, iso); now.board = b; now.room = b.rooms[0]; } catch { /* 예약 없이 수업만 보입니다 */ } }
     const booked = p => {
       const c = now.room?.cells.find(x => x.p === p), b = c?.booking;
       if (b) return `<div class="ri-book"><span class="ui-pill ${b.clash ? 'bad' : b.waiting ? 'warn' : 'accent'}">${b.clash ? '예약과 겹침' : b.waiting ? '예약 확인 중' : '예약'}</span> ${h(b.name)} · ${h(b.purpose)}${b.mine || b.runs ? ` <button type="button" data-ri-drop="${p}">취소</button>` : ''}</div>`;
       return c && !c.lessons.length && now.room.open && now.board.canBook ? `<button type="button" data-ri-book="${p}">예약</button>` : '';
     };
+    // 방과 후 줄과, 토요일·방학처럼 시간표가 비는 날의 줄은 예약표에서 가져옵니다.
+    const own = now.room && (now.room.open || now.room.cells.some(c => c.booking)), extra = own ? now.room.cells.map(c => ({ p: c.p, label: c.label, time: c.time, list: c.lessons })) : [];
+    if (own && (say || now.board.off)) { say = ''; r = { rows: extra }; } else if (own) r.rows = [...r.rows, ...extra.filter(x => !r.rows.some(y => y.p === x.p))];
     const nothing = !say && !r.rows.some(x => x.list.length);
-    const rows = say ? `<p class="ui-note">${say}</p>` : `<table><tbody>${r.rows.map(x => `<tr class="${iso === today() && x.now ? 'on' : ''}"><th>${x.p}교시${x.time ? ` <small>${h(x.time)}</small>` : ''}</th><td>${x.list.length ? x.list.map(v => `${h(v.c)} ${h(v.s)} <span>${h(v.t)}</span>${v.swp ? ' <small>바뀐 수업</small>' : ''}`).join('<br>') + (clash(x.list) ? '<br><small>다른 반 수업이 겹칩니다</small>' : '') : '<span class="ui-empty">비어 있음</span>'} ${booked(x.p)}</td></tr>`).join('')}</tbody></table>
+    const rows = say ? `<p class="ui-note">${say}</p>` : `<table><tbody>${r.rows.map(x => `<tr class="${iso === today() && x.now ? 'on' : ''}"><th>${x.label ? h(x.label) : `${x.p}교시`}${x.time ? ` <small>${h(x.time)}</small>` : ''}</th><td>${x.list.length ? x.list.map(v => `${h(v.c)} ${h(v.s)} <span>${h(v.t)}</span>${v.swp ? ' <small>바뀐 수업</small>' : ''}`).join('<br>') + (clash(x.list) ? '<br><small>다른 반 수업이 겹칩니다</small>' : '') : '<span class="ui-empty">비어 있음</span>'} ${booked(x.p)}</td></tr>`).join('')}</tbody></table>
       ${nothing && !now.room?.open ? '<p class="ui-note">이 교실에 잡힌 수업이 없습니다. 특별실이면 시간표의 「관리 → 과목별 교실」에 과목을 적어야 여기에 나옵니다.</p>' : ''}`;
-    return `<section data-feature="timetable"><div class="ri-day"><h2>${m}월 ${d}일(${DAYS[(new Date(y, m - 1, d).getDay() + 6) % 7]}) 수업</h2><button type="button" data-ri-day="-1" aria-label="앞날">‹</button><button type="button" data-ri-day="0">오늘</button><button type="button" data-ri-day="1" aria-label="다음 날">›</button></div>${rows}</section>`;
+    const why = own && (now.board.closed ? `예약을 받지 않는 날입니다(${now.board.closed}).` : now.board.off ? `${now.board.off}(학사일정)에는 수업이 없습니다.` : '');
+    return `<section data-feature="timetable"><div class="ri-day"><h2>${m}월 ${d}일(${DAYS[(new Date(y, m - 1, d).getDay() + 6) % 7]}) 수업</h2><button type="button" data-ri-day="-1" aria-label="앞날">‹</button><button type="button" data-ri-day="0">오늘</button><button type="button" data-ri-day="1" aria-label="다음 날">›</button></div>${why ? `<p class="ui-note">${h(why)}</p>` : ''}${rows}</section>`;
   }
   function devices() {
     const { map } = now; if (!map || !shown('assets') && !shown('printers')) return '';
     const all = D().devicesIn(map.key).filter(d => shown(d.type === 'printer' ? 'printers' : 'assets'));
-    return `<section><h2>기기 <small>${all.length}대</small></h2>${all.length ? `<ul class="ri-list">${all.map(d => `<li><span><b>${h(d.name)}</b> <small>${h([d.kind, d.qty > 1 && d.qty + '대', d.status !== '사용' && d.status].filter(Boolean).join(' · '))}</small></span>${d.type === 'printer' ? `<button type="button" data-ri-print="${h(d.id)}">연결 방법</button>` : ''}</li>`).join('')}</ul>` : '<p class="ui-empty">지도에서 이 실에 놓은 기기가 없습니다.</p>'}</section>`;
+    return `<section><h2>기기 <small>${all.length}대</small></h2>${all.length ? `<ul class="ri-list">${all.map(d => `<li><span><b>${h(d.name)}</b> <small>${h([d.kind, d.qty > 1 && d.qty + '대', d.status !== '사용' && d.status].filter(Boolean).join(' · '))}</small></span>${d.type === 'printer' ? `<button type="button" data-ri-print="${h(d.id)}">연결 방법</button>` : ''}${window.CampusFaults?.usable() ? (window.CampusFaults.reported(d.id) && !(d.qty > 1) ? '<span class="ui-pill warn">고장 접수됨</span>' : `<button type="button" data-fx-report="${h(d.id)}">고장 신고</button>`) : ''}</li>`).join('')}</ul>` : '<p class="ui-empty">지도에서 이 실에 놓은 기기가 없습니다.</p>'}</section>`;
   }
   async function draw() {
     const at = now, { rec, map, many } = now, mine = ++turn, table = await lessons(); if (mine !== turn || at !== now) return;
@@ -86,7 +90,7 @@ window.CampusRooms = (function () {
     else if (d.ri === 'plan') { close(); D().openRoom(map.key); }
     else if (d.ri === 'week') { close(); T().open('room:' + rec.id); }
   };
-  window.addEventListener('campus-bookings-changed', () => { if (el('roomDialog').open && now) draw(); });
+  for (const name of ['campus-bookings-changed', 'campus-faults-changed']) window.addEventListener(name, () => { if (el('roomDialog').open && now) draw(); });
   // 다른 화면의 [교실 정보] 단추: data-room-id(교실 목록) 또는 data-room-name
   document.addEventListener('click', e => { const b = e.target.closest('[data-room-id],[data-room-name]'); if (!b) return; e.preventDefault(); open(b.dataset.roomId ? { id: b.dataset.roomId, iso: b.dataset.roomDate } : { name: b.dataset.roomName }); });
 

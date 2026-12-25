@@ -644,6 +644,8 @@ def _neis(handler, db, ctx, path, data):
         tt.log(db, ctx['label'], 'NEIS 학사일정 가져오기',
                f'{lo.isoformat()}~{hi.isoformat()} 새 일정 {result["added"]}, 바뀜 {result["updated"]}, 빠짐 {result["removed"]}, '
                f'사람이 고쳐 그대로 둠 {result["kept"]}')
+        if staff.bookings:
+            staff.bookings.refresh(db)
         db.commit()
         return handler.reply(200, {'result': result, 'neis': neis_info(db, box)})
     return handler.fail(404, '요청한 기능이 없습니다.')

@@ -122,7 +122,7 @@ if ($Test) {
         if (-not $trial.available -or $trial.on) { $ok = $false }
         $staffData = Invoke-RestMethod "http://127.0.0.1:$port/api/staff/data" -UseBasicParsing
         if ($null -eq $staffData.onboarding) { $ok = $false }
-        foreach ($asset in 'app.js', 'plans.js', 'ai-school.js', 'place.js', 'guide.js', 'grants.js', 'devices-printer.js', 'devices-map.js', 'access.js', 'staff.js', 'home.js', 'timetable.js', 'swaps.js', 'alerts.js', 'ui.js', 'ui.css', 'trial.js', 'welcome.html', 'welcome.js', 'reminders.js', 'tray.js', 'hours.js', 'curriculum.js', 'rooms.js', 'bookings.js', 'maker.js', 'setup.js', 'map3d.js', 'CampusTray.exe', 'lock.html', 'lock.js', 'site-editor.js', 'sync.js', 'props/icons/top/sink.svg', 'school.js', 'school-ui.js', 'data.js', 'style.css', 'school-logo.png', 'school-plan.png') {
+        foreach ($asset in 'app.js', 'plans.js', 'ai-school.js', 'place.js', 'guide.js', 'grants.js', 'devices-printer.js', 'devices-map.js', 'access.js', 'staff.js', 'home.js', 'timetable.js', 'swaps.js', 'alerts.js', 'ui.js', 'ui.css', 'trial.js', 'welcome.html', 'welcome.js', 'reminders.js', 'tray.js', 'hours.js', 'curriculum.js', 'rooms.js', 'bookings.js', 'faults.js', 'maker.js', 'setup.js', 'map3d.js', 'CampusTray.exe', 'lock.html', 'lock.js', 'site-editor.js', 'sync.js', 'props/icons/top/sink.svg', 'school.js', 'school-ui.js', 'data.js', 'style.css', 'school-logo.png', 'school-plan.png') {
           $r = Invoke-WebRequest "http://127.0.0.1:$port/$asset" -UseBasicParsing
           if ($r.StatusCode -ne 200) { $ok = $false }
         }

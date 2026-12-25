@@ -200,6 +200,16 @@ def fill(store, ask, data):
     _swaps(store, ask, data['swaps'], today)
     for b in data.get('bookings', []):
         _booking(store, ask, b, today)
+    f = data.get('faults', {})
+    for t in f.get('techs', []):
+        ask(store, admin, '/api/faults/tech', {'do': 'save', **t})
+    for t in f.get('tickets', []):
+        with store.connect() as db:
+            target = next(r['id'] for r in db.execute('SELECT id, payload FROM assets') if json.loads(r['payload'])['mgmtNo'] == t['mgmtNo'])
+        made = ask(store, t['by'], '/api/faults/report', {'target': target, 'what': t['what']})['tickets']
+        mine = next(x for x in made if x['target'] == target)
+        for n in t.get('notes', []):
+            ask(store, admin, '/api/faults/note', {'id': mine['id'], **{k: v for k, v in n.items() if k != 'visitIn'}, **({'visit': _shift(n['visitIn'])} if 'visitIn' in n else {})})
     return data['roles']
 
 

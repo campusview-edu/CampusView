@@ -29,7 +29,7 @@ window.CampusBookings = (function () {
   function form(room, data, period) {
     F = { room, data };
     el('bfTitle').textContent = `${room.name} 예약`; el('bfDay').textContent = nice(data.date) + (data.approval === 'manager' ? ' · 관리 선생님이 있는 교실은 확인을 받습니다' : '');
-    el('bfPeriods').innerHTML = room.cells.filter(c => !c.lessons.length && !c.booking).map(c => `<label><input type="checkbox" value="${c.p}" ${c.p === period ? 'checked' : ''}> ${c.p}교시</label>`).join('');
+    el('bfPeriods').innerHTML = room.cells.filter(c => !c.lessons.length && !c.booking).map(c => `<label><input type="checkbox" value="${c.p}" ${c.p === period ? 'checked' : ''}> ${h(c.label)}${c.time ? ` <small>${h(c.time)}</small>` : ''}</label>`).join('');
     el('bfWhat').value = ''; el('bfUntil').value = ''; el('bfUntil').min = move(data.date, 7); el('bfUntil').max = data.last; el('bfUntil').disabled = move(data.date, 7) > data.last;
     note('bfSay', ''); el('bkForm').showModal(); el('bfWhat').focus();
   }
@@ -53,7 +53,7 @@ window.CampusBookings = (function () {
   async function drop(b) {
     if (!b) return;
     const whole = b.series && confirm(`매주 반복하는 예약입니다.\n${nice(b.date)}부터 남은 것을 모두 취소할까요?\n\n[확인] 모두 취소, [취소] 이 날만 고르기`);
-    if (!whole && !confirm(`${b.roomName} ${nice(b.date)} ${b.period}교시 예약을 취소할까요?${b.mine ? '' : `\n${b.name} 선생님께 알립니다.`}`)) return;
+    if (!whole && !confirm(`${b.roomName} ${nice(b.date)} ${b.label} 예약을 취소할까요?${b.mine ? '' : `\n${b.name} 선생님께 알립니다.`}`)) return;
     try { const out = await post('/cancel', { id: b.id, series: whole }); flash(`${out.count}건을 취소했습니다.`); } catch (e) { alert(e.message); }
     tellAll();
   }
@@ -64,15 +64,16 @@ window.CampusBookings = (function () {
     const mine = ++turn; el('bbDay').textContent = nice(date); el('bbDate').value = date;
     let r; try { r = await get('/board?date=' + date); } catch (e) { if (mine === turn) { B = null; el('bbBody').innerHTML = ''; note('bbSay', e.message, true); } return; }
     if (mine !== turn) return; B = r;
-    const n = r.rooms[0]?.cells.length || 0;
-    note('bbSay', !r.rooms.length ? '예약을 받는 교실이 없습니다. 관리자가 학교 설정의 「특별실 예약」에서 고를 수 있습니다.' : !n ? '수업이 없는 요일입니다.' : !r.canBook ? (date < today() ? '지난 날짜입니다.' : `${nice(r.last)}까지 예약할 수 있습니다.`) : '');
-    el('bbBody').innerHTML = !n ? '' : `<div class="ui-scroll"><table class="bk-board"><thead><tr><th>교실</th>${r.rooms[0].cells.map(c => `<th>${c.p}교시${r.times[c.p - 1] ? `<br><small>${h(r.times[c.p - 1])}</small>` : ''}</th>`).join('')}</tr></thead><tbody>${r.rooms.map((room, i) => `<tr><th><button type="button" class="bk-room" data-room-id="${h(room.id)}" data-room-date="${h(date)}">${h(room.name)}</button></th>${room.cells.map(c => `<td>${cell(room, c, i, r.canBook)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    // 쉬는 날이라도 이미 잡힌 예약이 있으면 표를 보여 취소할 수 있게 합니다.
+    const cols = r.rooms[0]?.cells || [], n = r.closed && !r.rooms.some(x => x.cells.some(c => c.booking)) ? 0 : cols.length;
+    note('bbSay', !r.rooms.length ? '예약을 받는 교실이 없습니다. 관리자가 학교 설정의 「특별실 예약」에서 고를 수 있습니다.' : r.closed ? `예약을 받지 않는 날입니다(${r.closed}).` : !r.canBook ? (date < today() ? '지난 날짜입니다.' : `${nice(r.last)}까지 예약할 수 있습니다.`) : r.off ? `${r.off}(학사일정)에는 수업이 없습니다. 예약은 할 수 있습니다.` : '');
+    el('bbBody').innerHTML = !n ? '' : `<div class="ui-scroll"><table class="bk-board"><thead><tr><th>교실</th>${cols.map(c => `<th>${h(c.label)}${c.time ? `<br><small>${h(c.time)}</small>` : ''}</th>`).join('')}</tr></thead><tbody>${r.rooms.map((room, i) => `<tr><th><button type="button" class="bk-room" data-room-id="${h(room.id)}" data-room-date="${h(date)}">${h(room.name)}</button></th>${room.cells.map(c => `<td>${cell(room, c, i, r.canBook)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   }
   function cell(room, c, i, can) {
     const b = c.booking, lesson = c.lessons.map(x => `${h(x.c)} ${h(x.s)}`).join('<br>');
     if (b) return `<button type="button" class="bk-on ${b.clash ? 'bad' : ''}" data-bk-cell="${i}:${c.p}" title="${h(b.purpose)}"${b.mine || b.runs ? '' : ' disabled'}><b>${h(b.name)}</b><small>${b.clash ? `수업과 겹침: ${lesson}` : b.waiting ? '확인 기다림' : h(b.purpose)}</small></button>`;
     if (c.lessons.length) return `<span class="bk-lesson">${lesson}</span>`;
-    return can ? `<button type="button" class="bk-free" data-bk-cell="${i}:${c.p}" aria-label="${h(room.name)} ${c.p}교시 예약">＋</button>` : '';
+    return can ? `<button type="button" class="bk-free" data-bk-cell="${i}:${c.p}" aria-label="${h(room.name)} ${h(c.label)} 예약">＋</button>` : '';
   }
   async function open(iso) { if (!usable()) return; date = iso || today(); if (!el('bkBoard').open) el('bkBoard').showModal(); await draw(); }
   el('bbDate').onchange = e => { if (e.target.value) { date = e.target.value; draw(); } };
@@ -91,7 +92,7 @@ window.CampusBookings = (function () {
   async function refresh() {
     card.hidden = !usable(); if (card.hidden) return;
     try { my = await get('/mine'); } catch { card.hidden = true; return; }
-    const line = (b, i, kind) => `<li><span class="ui-pill">${b.period}교시</span><span><b>${h(b.roomName)}</b> ${kind === 'ask' ? `${h(b.name)} · ` : ''}${h(b.purpose)}${b.clash ? ' <span class="ui-pill bad">수업과 겹침</span>' : b.waiting && kind !== 'ask' ? ' <span class="ui-pill warn">확인 기다림</span>' : ''}<small class="bk-when">${nice(b.date)}</small></span><span class="ui-actions">${kind === 'ask' ? `<button type="button" data-bk-yes="${i}">확인</button>` : ''}<button type="button" data-bk-no="${kind}:${i}">${kind === 'ask' ? '거절' : '취소'}</button></span></li>`;
+    const line = (b, i, kind) => `<li><span class="ui-pill">${h(b.label)}</span><span><b>${h(b.roomName)}</b> ${kind === 'ask' ? `${h(b.name)} · ` : ''}${h(b.purpose)}${b.clash ? ' <span class="ui-pill bad">수업과 겹침</span>' : b.waiting && kind !== 'ask' ? ' <span class="ui-pill warn">확인 기다림</span>' : ''}<small class="bk-when">${nice(b.date)}</small></span><span class="ui-actions">${kind === 'ask' ? `<button type="button" data-bk-yes="${i}">확인</button>` : ''}<button type="button" data-bk-no="${kind}:${i}">${kind === 'ask' ? '거절' : '취소'}</button></span></li>`;
     card.innerHTML = `<h2>내 교실 예약${my.mine.length > 4 ? `<small>모두 ${my.mine.length}건</small>` : ''}</h2>
       ${my.waiting.length ? `<p class="ui-note">내가 관리하는 교실의 예약 신청입니다.</p><ul class="hm-lessons">${my.waiting.slice(0, 5).map((b, i) => line(b, i, 'ask')).join('')}</ul>` : ''}
       ${my.mine.length ? `<ul class="hm-lessons">${my.mine.slice(0, 4).map((b, i) => line(b, i, 'mine')).join('')}</ul>` : my.waiting.length ? '' : `<p class="hm-empty">${my.rooms ? '앞으로 쓸 예약이 없습니다.' : '예약을 받는 교실이 아직 없습니다.'}</p>`}
@@ -122,13 +123,19 @@ window.CampusBookings = (function () {
       <div class="ui-fields"><label class="ui-field">며칠 앞까지<input type="number" name="ahead" min="1" max="200" value="${s.ahead}" required></label>
       <label class="ui-field">한 사람이 한 주에 몇 번 <small>0이면 제한 없음</small><input type="number" name="weekly" min="0" max="50" value="${s.weekly}" required></label></div>
       <label class="ui-field">예약 확인<select name="approval"><option value="off">바로 예약됨</option><option value="manager" ${s.approval === 'manager' ? 'selected' : ''}>교실의 관리 선생님이 확인</option></select><small>관리 선생님이 없는 교실은 언제나 바로 예약됩니다.</small></label>
+      <fieldset><legend>방과 후 시간</legend><div id="bsAfter"></div><button type="button" data-bs-add>＋ 시간 추가</button><p class="ui-note">시간표의 마지막 교시 뒤에 이 이름으로 나옵니다. 시작 시각은 비워 두어도 됩니다.</p></fieldset>
+      <fieldset><legend>수업이 없는 날의 예약</legend><div class="bk-rooms">${[['saturday', '토요일'], ['vacation', '방학'], ['holiday', '공휴일·휴업일']].map(([k, t]) => `<label><input type="checkbox" name="${k}" ${s[k] ? 'checked' : ''}> ${t}</label>`).join('')}</div><p class="ui-note">방학과 공휴일은 학사일정에 넣은 날짜를 따릅니다. 일요일은 받지 않습니다.</p></fieldset>
       <p class="ui-status" role="status"></p><div class="ui-actions"><button class="primary">예약 설정 저장</button></div></form>`;
     const f = box.querySelector('form'), say = f.querySelector('.ui-status');
+    const slot = a => el('bsAfter').insertAdjacentHTML('beforeend', `<div class="bk-slot" data-id="${a.id || ''}"><input name="an" maxlength="12" value="${h(a.name)}" aria-label="방과 후 시간 이름" required><input type="time" name="at" value="${h(a.time)}" aria-label="시작 시각"><button type="button" data-bs-del>빼기</button></div>`);
+    s.after.forEach(slot);
+    f.onclick = e => { if (e.target.closest('[data-bs-del]')) e.target.closest('.bk-slot').remove(); else if (e.target.closest('[data-bs-add]')) { if (el('bsAfter').children.length < 8) slot({ name: `방과 후 ${el('bsAfter').children.length + 1}`, time: '' }); } };
     f.onsubmit = async e => {
       e.preventDefault(); const picked = [...f.querySelectorAll('.bk-rooms input:checked')].map(i => i.value), before = r.rooms.filter(x => x.on).map(x => x.id);
       // 고른 교실이 그대로면 「종류로 정하기」를 유지해 나중에 추가한 특별실도 저절로 들어갑니다.
       const same = picked.length === before.length && picked.every(x => before.includes(x));
-      try { r = { ...r, ...await post('/settings', { settings: { ahead: +f.ahead.value, weekly: +f.weekly.value, approval: f.approval.value, ...(same ? {} : { rooms: picked }) } }), rooms: r.rooms.map(x => ({ ...x, on: picked.includes(x.id) })) }; say.classList.remove('bad'); say.textContent = '저장했습니다.'; tellAll(); }
+      try { r = { ...r, ...await post('/settings', { settings: { ahead: +f.ahead.value, weekly: +f.weekly.value, approval: f.approval.value, saturday: f.saturday.checked, vacation: f.vacation.checked, holiday: f.holiday.checked,
+        after: [...el('bsAfter').children].map(x => ({ id: +x.dataset.id || 0, name: x.querySelector('[name=an]').value, time: x.querySelector('[name=at]').value })), ...(same ? {} : { rooms: picked }) } }), rooms: r.rooms.map(x => ({ ...x, on: picked.includes(x.id) })) }; await settingsBox(); box.querySelector('.ui-status').textContent = '저장했습니다.'; tellAll(); }
       catch (err) { say.classList.add('bad'); say.textContent = err.message; }
     };
   }

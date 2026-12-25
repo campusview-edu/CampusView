@@ -71,7 +71,8 @@ hours = _module('hours')
 hours.bind(timetable, staff, swaps)
 bookings = _module('bookings')
 bookings.bind(timetable, staff, swaps, reminders, features)
-swaps.bookings = timetable.bookings = bookings          # a changed timetable may land on a booked room
+bookings.hours = hours
+swaps.bookings = timetable.bookings = staff.bookings = bookings          # a changed timetable may land on a booked room
 maker = _module('maker')
 curriculum = _module('curriculum')
 curriculum.bind(timetable, staff, maker)
@@ -88,6 +89,8 @@ demo = _module('demo')
 setup = _module('setup')
 setup.bind(timetable, grants)
 grants.bind(staff, timetable, features)
+faults = _module('faults')
+faults.bind(staff, devices, reminders, features, grants, _module('relay'), pcs, timetable)
 staff.grants = features.grants = timetable.grants = grants
 SCHEMA = 'campusview-v3'
 # 예전(v2) 백업·저장본을 알아보기 위한 식별자 값이다. 학교 이름(지명)과 무관하며, 값을 바꾸면 옛 백업을 못 읽는다.
@@ -424,6 +427,7 @@ class Store:
             timetable.initialize(db, None if self.blank else seeds / 'timetable-seed.json')
             swaps.initialize(db)
             bookings.initialize(db)
+            faults.initialize(db)
             alerts.initialize(db)
             reminders.initialize(db)
             pcs.initialize(db)
@@ -849,6 +853,8 @@ class Handler(BaseHTTPRequestHandler):
                     return reminders.get(self, db, path)
                 if path.startswith('/api/bookings/'):
                     return bookings.get(self, db, path)
+                if path.startswith('/api/faults/'):
+                    return faults.get(self, db, path)
                 if path.startswith('/api/hours/'):
                     return hours.get(self, db, path)
                 if path.startswith('/api/maker/'):
@@ -909,7 +915,7 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r'/props/((?:icons/(?:top|device)|textures)/[a-z0-9_]{1,40}\.svg)', path)
         if m:
             return self.send_static('props/' + m[1]) if (ROOT / 'dist/props' / m[1]).is_file() else self.fail(404, '파일이 없습니다.')
-        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/trial.js': 'trial.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/place.js': 'place.js', '/ai-school.js': 'ai-school.js', '/guide.js': 'guide.js', '/grants.js': 'grants.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/reminders.js': 'reminders.js', '/tray.js': 'tray.js', '/hours.js': 'hours.js', '/curriculum.js': 'curriculum.js', '/rooms.js': 'rooms.js', '/bookings.js': 'bookings.js', '/maker.js': 'maker.js', '/setup.js': 'setup.js', '/map3d.js': 'map3d.js', '/ui.js': 'ui.js', '/ui.css': 'ui.css', '/CampusTray.exe': 'CampusTray.exe', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/welcome.html': 'welcome.html', '/welcome.js': 'welcome.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
+        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/trial.js': 'trial.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/place.js': 'place.js', '/ai-school.js': 'ai-school.js', '/guide.js': 'guide.js', '/grants.js': 'grants.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/reminders.js': 'reminders.js', '/tray.js': 'tray.js', '/hours.js': 'hours.js', '/curriculum.js': 'curriculum.js', '/rooms.js': 'rooms.js', '/bookings.js': 'bookings.js', '/faults.js': 'faults.js', '/maker.js': 'maker.js', '/setup.js': 'setup.js', '/map3d.js': 'map3d.js', '/ui.js': 'ui.js', '/ui.css': 'ui.css', '/CampusTray.exe': 'CampusTray.exe', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/welcome.html': 'welcome.html', '/welcome.js': 'welcome.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
         if path not in allowed or (path == '/CampusTray.exe' and not (ROOT / 'dist/CampusTray.exe').exists()):
             return self.fail(404, '파일이 없습니다.')
         if path in ('/', '/index.html') or path in LOCKED_FILES:
@@ -1044,7 +1050,7 @@ class Handler(BaseHTTPRequestHandler):
             # 학사일정 알림 (staff, timetable officers) and the NEIS import (administrator). Authorised in alerts.py.
             with self.store.connect() as db:
                 return alerts.mutate(self, db, path, data)
-        for prefix, module in (('/api/reminders/', reminders), ('/api/bookings/', bookings), ('/api/hours/', hours), ('/api/maker/', maker), ('/api/training/', training),
+        for prefix, module in (('/api/reminders/', reminders), ('/api/bookings/', bookings), ('/api/faults/', faults), ('/api/hours/', hours), ('/api/maker/', maker), ('/api/training/', training),
                                ('/api/roster/', roster)):
             if path.startswith(prefix) and self.command == 'POST':
                 # Deadlines (teachers), 시수 점검 and 시간표 만들기 (timetable officers) authorise themselves.
@@ -1223,7 +1229,7 @@ class Inside(Handler):
         (bookings if path.startswith('/api/bookings/') else swaps).get(self, db, path)
 
     def ask_post(self, db, path, data):
-        for prefix, module in (('/api/reminders/', reminders), ('/api/training/', training), ('/api/swaps/', swaps), ('/api/bookings/', bookings), ('/api/staff/', staff)):
+        for prefix, module in (('/api/reminders/', reminders), ('/api/training/', training), ('/api/swaps/', swaps), ('/api/bookings/', bookings), ('/api/faults/', faults), ('/api/staff/', staff)):
             if path.startswith(prefix):
                 return module.mutate(self, db, path, data)
         session = self.require_admin(db, mutation=True)
@@ -1272,6 +1278,7 @@ def main():
     print(f'CampusView {version}: {"https" if server.tls else "http"}://localhost:{server.server_port} (bind={args.host})', flush=True)
     print('First administrator: open the administrator menu on this server via localhost.', flush=True)
     threading.Thread(target=backups.run_daily, args=(server.store.path, backups.folder_for(server.store.path, ROOT)), daemon=True).start()
+    threading.Thread(target=faults.run, args=(server.store,), daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
