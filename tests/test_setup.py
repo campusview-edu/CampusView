@@ -58,6 +58,22 @@ class SetupSteps(Base):
         self.assertEqual(self.client().get('/api/setup-steps')[0], 401)
         self.assertEqual(self.client().post('/api/setup-steps', {'hidden': True}, csrf='')[0], 401)
 
+    def test_rooms_are_counted_as_the_draft_counts_them(self):
+        spec = (REPO / 'design-kit/engine/spec.js').read_text(encoding='utf8')
+        self.assertIn('const NONROOM = /' + self.server_mod.setup.NOT_A_ROOM.pattern + '/;', spec, 'one rule on both sides')
+        names = [('classroom', '1-1'), ('other', '도서관'), ('office', '행정실'), ('other', '승강기'), ('restroom', '화장실 2'), ('stairs', '계단'), ('corridor', '복도'), ('door', '문')]
+        a = self.admin()
+        with self.httpd.store.connect() as db:
+            was = tuple(db.execute('SELECT revision, payload FROM state WHERE id=1').fetchone())
+            state = {**json.loads(was[1]), 'interiors': {'x:1': [{'type': t, 'name': n} for t, n in names]}}
+            db.execute('UPDATE state SET revision=9, payload=? WHERE id=1', (json.dumps(state),))
+            db.commit()
+            try:
+                self.assertTrue(a.get('/api/setup-steps')[1]['facts']['map'].endswith('실 3개'))
+            finally:
+                db.execute('UPDATE state SET revision=?, payload=? WHERE id=1', was)
+                db.commit()
+
     def test_auto_and_marked_steps(self):
         a = self.admin()
         status, out = a.get('/api/setup-steps')

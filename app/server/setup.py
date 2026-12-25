@@ -5,6 +5,7 @@ What can be seen in the data counts as done by itself; the rest the administrato
 """
 import ipaddress
 import json
+import re
 
 KEY = 'setupSteps'
 #        step        the feature it belongs to (features.py), or None
@@ -12,6 +13,9 @@ STEPS = {'admin': None, 'brand': None, 'features': None, 'map': None, 'staff': '
          'calendar': 'staff', 'devices': 'assets', 'grants': 'staff', 'lock': None, 'lan': None, 'notice': None}
 
 timetable = grants = None
+
+# 초안을 만들 때와 같은 규칙(design-kit/engine/spec.js의 NONROOM). 두 화면의 실 수가 같아야 합니다.
+NOT_A_ROOM = re.compile(r'(^|[\s·(])(계단실?|엘리베이터|승강기|복도|화장실|현관|통로)(\s*\d+)?\)?$')
 
 
 def bind(timetable_module, grants_module):
@@ -44,7 +48,8 @@ def facts(handler, db):
     if revision > 1:
         state = json.loads(payload)
         buildings = [b for b in state['structure']['buildings'] if not b.get('deleted')]
-        rooms = sum(1 for items in state['interiors'].values() for r in items if r['type'] not in ('stairs', 'corridor', 'door'))
+        rooms = sum(1 for items in state['interiors'].values() for r in items
+                    if r['type'] not in ('stairs', 'corridor', 'door', 'restroom') and not NOT_A_ROOM.search(str(r.get('name', ''))))
         out['map'] = f'건물 {len(buildings)}동' + (f' · 실 {rooms}개' if rooms else '')
     sample = set((_setting(db, 'staffSeeded') or {}).get('staff', []))
     people = sum(1 for r in db.execute('SELECT id FROM staff') if r['id'] not in sample)

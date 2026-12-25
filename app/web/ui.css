@@ -487,3 +487,6 @@ body .du-board{min-width:0}body .du-board th:first-child{width:128px}body .du-bo
 #clEdit .ui-checks label{flex-wrap:wrap}#clEdit .ui-checks small{flex:1 0 100%;padding-left:var(--spacing-6)}
 .cl-warn{margin:0;padding:var(--spacing-3);border-radius:var(--radius-inner);background:var(--color-warning-muted);color:var(--color-text-warning)}#clReopen{align-items:flex-end;margin-bottom:var(--spacing-3)}body #clAdd{margin:var(--spacing-2) 0;width:100%}
 .ui-form .ui-field .ui-button{margin-top:var(--spacing-2)}
+/* 도면 화면은 길어서 맨 아래 상태 글이 보이지 않습니다. 할 말이 있을 때만 화면 아래에 붙여 둡니다 */
+#plan #planStatus:not(:empty){position:sticky;bottom:var(--spacing-4);z-index:5;margin:var(--spacing-3) 0;padding:var(--spacing-3) var(--spacing-4);border:1px solid var(--color-border);border-radius:var(--radius-container);background:var(--color-background-surface);box-shadow:var(--shadow-med)}
+body:has(.su-back:not([hidden])) #plan #planStatus{bottom:calc(var(--spacing-8) * 3)}
