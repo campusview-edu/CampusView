@@ -315,7 +315,7 @@
   // 수업이 없는 요일이거나 오늘 마지막 수업이 끝났으면(시작하고 한 시간 뒤) 다음 수업일을 보여 줍니다.
   const over = t => { const last = t?.state === 'ok' && t.schoolDay ? t.rows.at(-1) : null; return t?.state === 'ok' && (!t.schoolDay || !!last?.time && clock() >= plus(last.time, 60)); };
   function paintToday() {
-    const ahead = over(today) && today.next.rows.length ? today.next : null;
+    const ahead = over(today) ? today.next : null;
     const t = today, box = el('hmToday'), note = text => `<p class="hm-empty">${text}</p>`, out = t && (t.state === 'signin' || t.state === 'hidden');
     // 로그인 전 안내는 「할 일」 칸이 이미 하고, 관리자 로그인에는 자기 수업이 없습니다.
     box.hidden = !!out && (adminOnly() || on('reminders'));
@@ -324,7 +324,8 @@
       : out ? note('교직원 로그인을 하면 오늘 수업이 보입니다.') + '<button type="button" data-hm-login>교직원 로그인</button>'
       : t.state === 'nolessons' ? note('확정된 시간표에 선생님 수업이 없습니다.')
       : t.state === 'error' ? note('시간표를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.')
-      : ahead ? dayStrip(ahead)
+      : ahead ? (t.off ? note(`오늘은 쉬는 날입니다(${h(t.off)}).`) : '') + dayStrip(ahead)
+      : t.off ? note(`오늘은 쉬는 날입니다(${h(t.off)}).`)
       : !t.schoolDay ? note('오늘은 수업이 없는 요일입니다.')
       : t.rows.length || t.gone.length ? dayStrip(t) : note('오늘은 수업이 없습니다.');
     box.innerHTML = `<h2>${ahead ? h(`${+ahead.date.slice(5, 7)}월 ${+ahead.date.slice(8)}일 ${'일월화수목금토'[new Date(ahead.date + 'T00:00').getDay()]}요일 내 수업`) : '오늘 내 수업'}${t?.state === 'ok' ? `<small>${h(t.name)} 선생님${t.live ? '' : ' (이 PC에서 마지막으로 로그인)'}</small><span class="ui-fill"></span><button type="button" class="ui-link" data-hm-week>이번 주 시간표</button>` : ''}</h2>${inside}`;

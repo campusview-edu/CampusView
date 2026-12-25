@@ -9,7 +9,7 @@ import json
 import tempfile
 import unittest
 import zipfile
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from xml.dom import minidom
 
@@ -81,6 +81,14 @@ class Requests(SwapBase):
         partners = [p for p in out['swaps'] if p['teacherId'] and (p['sameDay'] or not same_day)]
         self.assertTrue(partners, out)
         return partners[0]
+
+    def test_the_week_names_its_days_off(self):
+        friday = (date.fromisoformat(MON) + timedelta(days=4)).isoformat()
+        boss = self.admin()
+        save = lambda **item: self.assertEqual(boss.post('/api/staff/admin/save', {'kind': 'event', 'item': item})[0], 200)
+        save(title='가상 기념일', start=friday, category='공휴일')
+        save(title='1학년 가상 휴업', start=MON, category='휴업일', note="대상: 1학년")
+        self.assertEqual(self.week()['off'], {friday: '가상 기념일'})        # only some grades: still a school day
 
     def test_clash_is_refused_on_the_practice_timetable(self):
         c = self.teacher('T004')

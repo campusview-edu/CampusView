@@ -627,7 +627,8 @@ def get(handler, db, path):
             return handler.fail(400, str(e))
         dates = [(first + timedelta(days=k)).isoformat() for k in range(7)]
         _, applied, stale = build_plan(db, dates)
-        return handler.reply(200, {'dates': dates, 'changes': [{**c, 'day': date.fromisoformat(c['date']).weekday()} for c in applied],
+        off = {iso: title for iso, (_, title) in bookings.off_days(db, dates).items()} if bookings else {}
+        return handler.reply(200, {'dates': dates, 'off': off, 'changes': [{**c, 'day': date.fromisoformat(c['date']).weekday()} for c in applied],
                                    'stale': len(stale) if ctx['manage'] else 0})
     if ctx['tier'] == 'public':
         return handler.fail(401, '교직원 로그인이 필요합니다.')
