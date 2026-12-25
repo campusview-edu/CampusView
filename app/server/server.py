@@ -175,6 +175,10 @@ OPEN_PATHS = {'/api/session', '/api/plans/branding', '/api/plans/logo', '/api/ve
 SCHOOL_FILES = {'school.js', 'data.js', 'school-plan.png', 'school-logo.png'}      # 학교마다 다른 화면 자료
 SAMPLE_FILES = {'staff.xlsx': '예시_교직원명렬.xlsx', 'timetable.xlsx': '예시_시간표.xlsx', 'assets.xlsx': '예시_정보화기기_관리대장.xlsx',
                 'hours.xlsx': '예시_시수표.xlsx', 'curriculum.xlsx': '예시_교육과정_편제표.xlsx'}
+# 아침에 모두가 한꺼번에 열면 요청이 파이썬 실행권을 두고 다투느라 계산보다 기다림이 훨씬 길어집니다(20명이 열 때 55초).
+# 그래서 조회는 한 번에 TURNS개씩만 계산하고, 답을 보내기 전에 차례를 넘깁니다. 밖에 연결하거나 큰 묶음을 만드는 조회는 줄을 서지 않습니다.
+TURNS, TURN_WAIT = 2, 10
+OWN_PACE = re.compile(r'/api/(?:update|server-names|server-backup|devices/networks|collect/.*\.zip)')
 LOCKED_FILES = {'/data.js', '/school-plan.png'}
 GUEST_COOKIE = 'campusview_guest'   # 「로그인 없이 보기」를 고른 브라우저(로그인 창을 건너뜀)
 TYPES = {'classroom', 'stairs', 'corridor', 'restroom', 'office', 'other', 'door'}
@@ -398,6 +402,24 @@ def sample_package():
 
 
 # 빈 학교의 화면 자료: 가상 학교의 교실 이름·교표·안내도가 실제 학교 화면에 보이지 않게 한다.
+# 화면 파일(50개, 약 1MB)은 내용으로 만든 표식을 주소에 붙여 내보냅니다. 그 주소는 브라우저가 간직해 두고 다시 묻지 않습니다.
+# 업데이트로 내용이 바뀌면 표식과 주소가 함께 바뀌므로 옛 화면이 남지 않습니다. 학교마다 다른 파일(SCHOOL_FILES)은 해당하지 않습니다.
+VERSIONED = re.compile(r'((?<=["/])([a-z0-9-]+\.(?:js|css))\?v=\d+)(?=")')
+_marks = {}
+
+
+def file_mark(name):
+    file = ROOT / 'dist' / name
+    try:
+        stat = file.stat()
+        seen = _marks.get(name)
+        if not seen or seen[0] != (stat.st_mtime_ns, stat.st_size):
+            seen = _marks[name] = ((stat.st_mtime_ns, stat.st_size), hashlib.sha256(file.read_bytes()).hexdigest()[:12])
+        return seen[1]
+    except OSError:
+        return ''
+
+
 BLANK_FILES = {
     '/school.js': ('text/javascript; charset=utf-8', b'window.CAMPUS_SCHOOL={"blank":true};\n'),
     '/data.js': ('text/javascript; charset=utf-8', b'window.CAMPUS_SEED = [];\n'),
@@ -600,8 +622,8 @@ class Handler(BaseHTTPRequestHandler):
         """체험의 로그인은 다른 이름으로 둔다. 체험을 끝내면 원래 로그인이 그대로 남아 있다."""
         return name + '_trial' if self.trial else name
 
-    def headers_common(self):
-        self.send_header('Cache-Control', 'no-store')
+    def headers_common(self, cache='no-store'):
+        self.send_header('Cache-Control', cache)
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('X-Frame-Options', 'DENY')
         self.send_header('Referrer-Policy', 'same-origin')
@@ -742,8 +764,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_static(self, name, cookies=()):
         file = (self.trial['store'].package if self.trial and name in SCHOOL_FILES else ROOT / 'dist') / name
-        body = file.read_bytes()
-        self.send_response(200); self.headers_common()
+        body, cache = file.read_bytes(), 'no-store'
+        if file.suffix == '.html':
+            body = VERSIONED.sub(lambda m: f'{m[1]}.{file_mark(m[2])}', body.decode()).encode()
+        elif file.suffix in ('.js', '.css') and name not in SCHOOL_FILES:
+            asked = parse_qs(urlsplit(self.path).query).get('v', [''])[0].partition('.')[2]
+            if asked and asked == hashlib.sha256(body).hexdigest()[:12]:
+                cache = 'private, max-age=31536000, immutable'
+        self.send_response(200); self.headers_common(cache)
         self.send_header('Content-Type', (mimetypes.guess_type(file.name)[0] or 'application/octet-stream') + ('; charset=utf-8' if file.suffix in ('.html', '.js', '.css') else ''))
         for value in cookies:
             self.send_header('Set-Cookie', value)
@@ -836,7 +864,26 @@ class Handler(BaseHTTPRequestHandler):
             db.commit()
         return self.reply(200, {'role': role}, self.trial_cookies(token) + [admin, teacher])
 
+    turn = False        # 차례를 쥐고 있는지. 요청마다 Handler가 새로 생긴다
+
+    def give_turn(self):
+        if self.turn:
+            self.turn = False
+            self.server.turns.release()
+
+    def end_headers(self):
+        self.give_turn()        # the answer is ready: a slow phone must not keep the others waiting while it is sent
+        super().end_headers()
+
     def do_GET(self):
+        if not OWN_PACE.fullmatch(urlsplit(self.path).path):
+            self.turn = self.server.turns.acquire(timeout=TURN_WAIT)       # after that long, go ahead without one
+        try:
+            return self.answer()
+        finally:
+            self.give_turn()
+
+    def answer(self):
         if self.host() is None:
             return self.fail(403, '서버의 IP 주소, localhost 또는 관리자가 등록한 서버 이름으로 접속하세요.')
         path = urlsplit(self.path).path
@@ -1210,6 +1257,11 @@ class Server(ThreadingHTTPServer):
     # Windows의 SO_REUSEADDR는 이미 다른 프로그램이 쓰는 포트에도 붙게 해, 예전 현황판이 계속 답하는 일이 생깁니다.
     # Windows에서는 포트를 혼자 쓰게(SO_EXCLUSIVEADDRUSE) 묶고, 이미 쓰는 중이면 시작하지 않습니다.
     allow_reuse_address = os.name != 'nt'
+    request_queue_size = 128        # 기본값 5로는 여럿이 함께 열 때 넘친 연결이 몇 초씩 쉬었다가 다시 옵니다
+
+    def __init__(self, *args, **kwargs):
+        self.turns = threading.BoundedSemaphore(TURNS)
+        super().__init__(*args, **kwargs)
 
     def server_bind(self):
         if os.name == 'nt' and hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):

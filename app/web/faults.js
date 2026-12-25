@@ -69,7 +69,7 @@ window.CampusFaults = (function () {
   function one(t) {
     const line = n => `<li><div><b>${h(n.name)}</b>${n.side === 'tech' ? ' <span class="ui-pill">기사님</span>' : ''} <small>${nice(n.at)} ${n.at.slice(11, 16)}${n.status ? ` · ${h(n.status)}` : ''}${n.visit ? ` · ${nice(n.visit)} 방문` : ''}</small>${n.text ? `<p class="fx-text">${h(n.text)}</p>` : ''}</div></li>`;
     el('flBody').innerHTML = `<div class="fx-head"><h2>${h(t.place || '위치 미지정')} ${h(t.name)}</h2>${pill(t)}</div><p class="ui-note">${h([t.kind !== t.name && t.kind, t.model, t.mgmt].filter(Boolean).join(' · '))}</p><p class="fx-what fx-text">${h(t.what)}</p>
-      <p class="ui-note">${nice(t.at)} ${h(t.by)} 신고${t.access ? ` · 비밀번호: ${h(t.access)}` : ''}${t.techName ? ` · ${h(t.techName)} 담당` : ''}${t.visit && t.open ? ` · ${nice(t.visit)} 방문 예정` : ''}</p>${t.notes.length ? `<ul class="ri-list">${t.notes.map(line).join('')}</ul>` : ''}
+      <p class="ui-note">${nice(t.at)} ${h(t.by)} 신고${t.access ? ` · 비밀번호: ${h(t.access.replace('비밀번호 ', ''))}` : ''}${t.techName ? ` · ${h(t.techName)} 담당` : ''}${t.visit && t.open ? ` · ${nice(t.visit)} 방문 예정` : ''}</p>${t.notes.length ? `<ul class="ri-list">${t.notes.map(line).join('')}</ul>` : ''}
       ${data.runs ? `<form class="ui-form" data-fx-form><div class="ui-fields"><label class="ui-field">진행 상태<select name="status"><option value="">그대로 두기</option>${data.statuses.filter(s => s !== t.status).map(s => `<option>${h(s)}</option>`).join('')}</select></label><label class="ui-field">방문할 날<input type="date" name="visit"></label></div>
         <label class="ui-field">적을 내용<textarea name="text" rows="2" maxlength="500" placeholder="${t.tech && data.linked ? '기사님에게도 보입니다' : '신고한 선생님에게 보입니다'}"></textarea></label>
         ${data.techs.length ? `<label class="ui-field">기사님<select name="tech"><option value="">맡기지 않음 (학교 안에서 처리)</option>${data.techs.map(x => `<option value="${h(x.id)}" ${x.id === t.tech ? 'selected' : ''}>${h(x.name)}</option>`).join('')}</select></label>` : ''}
@@ -77,7 +77,7 @@ window.CampusFaults = (function () {
       : `<form class="ui-form" data-fx-form><label class="ui-field">덧붙일 내용<textarea name="text" rows="2" maxlength="500"></textarea></label><div class="ui-actions">${t.open ? '<button type="button" data-fx-status="취소">신고 취소</button>' : '<button type="button" data-fx-status="접수">아직 안 돼요. 다시 신고</button>'}<button class="primary">덧붙이기</button></div></form>`}`;
   }
   const act = async (fn, done) => { note('flSay', ''); try { got(await fn()); if (done) note('flSay', done); D()?.reload?.(); } catch (e) { note('flSay', e.message, true); } };
-  const sms = t => [`[기기 고장] 접수 ${t.no}번`, `위치: ${t.place || '미지정'}`, `기기: ${[t.kind, t.model, t.mgmt].filter(Boolean).join(' / ')}`, `증상: ${t.what}`, `신청자: ${t.by}`, t.access && `비밀번호: ${t.access}`, data.contact && `연락: ${data.contact}`].filter(Boolean).join('\n');
+  const sms = t => [`[기기 고장] 접수 ${t.no}번`, `위치: ${t.place || '미지정'}`, `기기: ${[t.kind, t.model, t.mgmt].filter(Boolean).join(' / ')}`, `증상: ${t.what}`, `신청자: ${t.by}`, t.access && `비밀번호: ${t.access.replace('비밀번호 ', '')}`, data.contact && `연락: ${data.contact}`].filter(Boolean).join('\n');
   async function copy(text, done, say) { try { await navigator.clipboard.writeText(text); say(done); } catch { prompt('아래 내용을 복사하세요(Ctrl+C).', text); } }
   el('fxList').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return; const t = data.tickets.find(x => x.id === shown);

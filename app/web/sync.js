@@ -1,4 +1,20 @@
 'use strict';
+// 화면을 열 때 여러 칸이 같은 자료를 거의 동시에 부릅니다. 아직 답이 오지 않은 같은 조회는 답 하나를 나눠 씁니다.
+// 무엇이든 저장하는 요청이 시작되거나 끝나면 나눠 쓰기를 끊어, 저장하기 전의 답을 새 자료로 착각하지 않게 합니다.
+(function(){
+ const send=window.fetch.bind(window),live=new Map(),KEEP=10000;
+ window.fetch=(url,opt={})=>{
+  if((opt.method||'GET').toUpperCase()!=='GET'){live.clear();return send(url,opt).finally(()=>live.clear())}
+  if(typeof url!=='string'||!url.startsWith('/api/'))return send(url,opt);
+  const key=url+JSON.stringify(opt.headers||{}),{signal,...rest}=opt;
+  let one=live.get(key);const first=!one||Date.now()-one.at>KEEP;
+  if(first){one={at:Date.now(),answer:send(url,rest)};live.set(key,one);const drop=()=>{if(live.get(key)===one)live.delete(key)};one.answer.then(drop,drop)}
+  // 파일 내려받기는 두 벌로 나누지 않습니다. 먼저 부른 쪽이 받고 나머지는 따로 받습니다.
+  const mine=one.answer.then(r=>(r.headers.get('content-type')||'').startsWith('application/json')||r.status===204?r.clone():first?r:send(url,rest));
+  if(!signal)return mine;
+  return new Promise((ok,no)=>{const stop=()=>no(new DOMException('stopped','AbortError'));if(signal.aborted)return stop();signal.addEventListener('abort',stop,{once:true});mine.then(ok,no)});
+ };
+})();
 window.CampusAPI={
  async request(path,options={}){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);

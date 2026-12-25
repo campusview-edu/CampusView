@@ -29,6 +29,7 @@ import base64
 import binascii
 import hmac
 import io
+import functools
 import json
 import re
 import zipfile
@@ -755,6 +756,7 @@ def _staff_list(db):
     return [s for s in staff.staff_public(db) if s.get('active') is not False]
 
 
+@functools.lru_cache(maxsize=4096)        # the same few subjects, thousands of times a request
 def _subject_match(a, b):
     a, b = norm(a), norm(b)
     return bool(a and b and (a.startswith(b) or b.startswith(a)))

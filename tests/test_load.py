@@ -1,0 +1,147 @@
+"""Many people opening the screen at the same moment: turns, kept screen files, shared requests.
+
+Standard library only:  python -m unittest discover -s tests -v
+"""
+import http.client
+import json
+import re
+import shutil
+import subprocess
+import threading
+import time
+import unittest
+
+from test_staff import REPO, Base
+
+SHARE_NODE = r'''
+let sent=0;const reply=(b,t)=>new Response(b,{headers:{'content-type':t}});
+globalThis.window=globalThis;
+globalThis.fetch=u=>{const k=++sent;return new Promise((ok,no)=>setTimeout(()=>u.includes('bad')?no(new TypeError('x')):ok(u.includes('file')?reply('bytes','application/zip'):reply(JSON.stringify({k}),'application/json; charset=utf-8')),30))};
+require('vm').runInThisContext(require('fs').readFileSync(process.argv[1],'utf8'));
+(async()=>{
+ const json=async u=>(await(await fetch(u)).json()).k,count=async f=>{const a=sent,r=await f();return [sent-a,r]};
+ const out={};
+ out.same=(await count(()=>Promise.all([json('/api/a'),json('/api/a'),CampusAPI.request('/api/a').then(x=>x.k)])))[0];
+ out.later=(await count(()=>json('/api/a')))[0];
+ out.write=(await count(async()=>{const a=json('/api/a'),p=fetch('/api/s',{method:'POST'}),b=json('/api/a');await p;return Promise.all([a,b,json('/api/a')])}))[0];
+ out.file=await count(()=>Promise.all(['/api/file','/api/file'].map(async u=>(await fetch(u)).text())));
+ out.bad=await count(()=>Promise.all([1,2].map(()=>fetch('/api/bad').catch(e=>e.name))));
+ const stop=new AbortController();setTimeout(()=>stop.abort(),5);
+ out.stop=(await Promise.all([fetch('/api/a',{signal:stop.signal}).catch(e=>e.name),json('/api/a')])).map(x=>typeof x==='number'||x);
+ console.log(JSON.stringify(out));
+})();
+'''
+
+
+class ManyAtOnce(Base):
+    def ask(self, path):
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=30)
+        try:
+            conn.request('GET', path)
+            res = conn.getresponse()
+            return res.status, res.getheader('Cache-Control'), res.read()
+        finally:
+            conn.close()
+
+    def free(self):
+        """How many turns are free once everyone is done."""
+        for _ in range(100):
+            if self.httpd.turns._value == self.server_mod.TURNS:
+                break
+            time.sleep(.02)
+        return self.httpd.turns._value
+
+    def test_everyone_is_answered_and_every_turn_comes_back(self):
+        paths = ['/api/session', '/api/state', '/api/version', '/', '/no-such-file', '/api/no-such-thing', '/api/staff/data', '/api/server-names']
+        got, threads = [], [threading.Thread(target=lambda p=p: got.append((p, self.ask(p)[0]))) for p in paths * 12]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(60)
+        self.assertEqual(len(got), len(paths) * 12)
+        self.assertEqual({s for p, s in got if p in ('/api/session', '/api/state', '/api/version', '/')}, {200})
+        self.assertEqual({s for p, s in got if p.startswith('/no-') or p.startswith('/api/no-')}, {404})
+        self.assertEqual(self.free(), self.server_mod.TURNS)
+        self.assertGreaterEqual(self.server_mod.Server.request_queue_size, 100)
+
+    def test_a_turn_ends_before_the_answer_is_sent(self):
+        """Someone on a slow phone who does not read the answer must not hold a turn."""
+        seen, handler = [], self.httpd.RequestHandlerClass
+        flush = handler.flush_headers
+        handler.flush_headers = lambda h: (seen.append(h.turn), flush(h))[1]
+        try:
+            self.assertEqual([self.ask(p)[0] for p in ('/api/session', '/', '/api/state')], [200] * 3)
+        finally:
+            handler.flush_headers = flush
+        self.assertEqual(seen, [False] * 3)
+
+    def test_a_failure_gives_the_turn_back(self):
+        handler = self.httpd.RequestHandlerClass
+        answer, handler.answer = handler.answer, lambda h: 1 / 0
+        self.httpd.handle_error = lambda *a: None
+        try:
+            for _ in range(5):
+                with self.assertRaises((http.client.HTTPException, OSError)):
+                    self.ask('/api/session')
+        finally:
+            handler.answer = answer
+            del self.httpd.handle_error
+        self.assertEqual(self.free(), self.server_mod.TURNS)
+        self.assertEqual(self.ask('/api/session')[0], 200)
+
+    def test_what_reaches_outside_does_not_queue(self):
+        for path in ('/api/update', '/api/server-names', '/api/server-backup', '/api/devices/networks', '/api/collect/item/3/files.zip'):
+            self.assertTrue(self.server_mod.OWN_PACE.fullmatch(path), path)
+        for path in ('/api/session', '/api/collect/me', '/api/timetable/data', '/'):
+            self.assertFalse(self.server_mod.OWN_PACE.fullmatch(path), path)
+
+    def test_screen_files_are_kept_by_their_content(self):
+        page = (REPO / "app/web/index.html").read_text(encoding="utf8")
+        plain = re.findall(r'"([a-z0-9-]+\.(?:js|css)\?v=\d+)"', page)
+        self.assertGreater(len(plain), 30)
+        name = 'app.js'
+        mark = self.server_mod.file_mark(name)
+        self.assertRegex(mark, r'^[0-9a-f]{12}$')
+        self.assertIn('immutable', self.ask(f'/{name}?v=1.{mark}')[1])
+        self.assertEqual(self.ask(f'/{name}?v=1.000000000000')[1], 'no-store', 'an address made from other content')
+        self.assertEqual(self.ask(f'/{name}?v=1')[1], 'no-store')
+        for own in (n for n in self.server_mod.SCHOOL_FILES if (self.dist() / n).is_file()):      # differs between schools and between trial and real use
+            self.assertEqual(self.ask(f'/{own}?v=1.{self.server_mod.file_mark(own)}')[1], 'no-store', own)
+        file = self.dist() / name
+        before = file.read_bytes()
+        try:
+            file.write_bytes(before + b'\n// changed\n')
+            self.assertNotEqual(self.server_mod.file_mark(name), mark, 'an update changes the address')
+        finally:
+            file.write_bytes(before)
+
+    def dist(self):
+        return self.server_mod.ROOT / 'dist'
+
+    def test_the_page_carries_the_marks(self):
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=30)
+        conn.request('GET', '/', headers={'Cookie': 'campusview_guest=1'})
+        html = conn.getresponse().read().decode()
+        conn.close()
+        links = re.findall(r'"/?([a-z0-9-]+\.(?:js|css))\?v=([^"]*)"', html)
+        self.assertTrue(links)
+        for name, v in links:
+            self.assertEqual(v.partition('.')[2], self.server_mod.file_mark(name), name)
+
+
+class SharedRequests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 조회 나눠 쓰기 실행 시험을 건너뜁니다.')
+    def test_the_same_question_is_asked_once(self):
+        res = subprocess.run(['node', '-e', SHARE_NODE, str(REPO / 'app/web/sync.js')], capture_output=True, text=True, encoding='utf-8', timeout=60)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        out = json.loads(res.stdout)
+        self.assertEqual(out['same'], 1)
+        self.assertEqual(out['later'], 1, 'an answer is never reused after it came')
+        self.assertEqual(out['write'], 4, 'nothing is shared across a save')
+        self.assertEqual(out['file'], [2, ['bytes', 'bytes']])
+        self.assertEqual(out['bad'], [1, ['TypeError', 'TypeError']])
+        self.assertEqual(out['stop'], ['AbortError', True], 'one screen giving up does not stop the other')
+
+
+if __name__ == '__main__':
+    unittest.main()
