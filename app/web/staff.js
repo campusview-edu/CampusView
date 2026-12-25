@@ -46,6 +46,7 @@
   #staffDialog .st-chip{border-radius:16px;padding:5px 11px;font-size:12px}#staffDialog .st-chip.on{background:var(--accent);color:white;border-color:var(--accent)}
   #staffDialog fieldset{border:1px solid var(--line);border-radius:9px;margin:10px 0;padding:10px 14px}
   #staffDialog fieldset label{display:inline-grid;gap:4px;margin:4px 12px 4px 0;font-size:12px;vertical-align:top}
+  #staffDialog fieldset .ui-bar label{margin:0}#staffDialog fieldset label.st-show{display:flex;align-items:center;gap:6px;min-height:36px}#staffDialog .st-show input{width:18px;height:18px;margin:0}
   #staffDialog fieldset label.wide{display:grid;width:100%}
   #staffDialog fieldset textarea{min-height:120px}
   #staffDialog .st-month{margin:14px 0 4px;font-weight:700;color:#21344d}
@@ -624,7 +625,7 @@
      ${me.vaultProblem ? `<div class="st-card st-error"><b>암호화 키 문제:</b> ${h(me.vaultProblem)}</div>` : ''}
      <fieldset><legend>공통 초기 비밀번호</legend>
       <p class="st-muted">모든 선생님께 같은 초기 비밀번호를 안내합니다. 선생님이 처음 로그인해 본인 비밀번호를 정하면 그 계정에서는 초기 비밀번호를 다시 쓸 수 없습니다. 현재: <b>${me.initialPasswordSet ? '설정됨' : '아직 없음'}</b></p>
-      <label>새 초기 비밀번호(8자 이상)<input id="stInitial" type="password" autocomplete="new-password" maxlength="128"></label><button id="stInitialSave">초기 비밀번호 저장</button></fieldset>
+      <div class="ui-bar" style="align-items:flex-end"><label>새 초기 비밀번호(8자 이상)<input id="stInitial" type="password" autocomplete="new-password" maxlength="128"></label><label class="st-show"><input id="stInitialShow" type="checkbox"> 친 글자 보기</label><button id="stInitialSave">초기 비밀번호 저장</button></div></fieldset>
      <fieldset><legend>등록 현황 <span class="st-muted">${done} / ${reg.registrations.length}명 등록</span></legend>
       <p class="st-muted">평소에는 손댈 필요가 없습니다. 비밀번호를 잊었거나 다시 등록해야 하는 선생님만 [초기화]하세요. 초기화하면 그 선생님은 초기 비밀번호로 다시 등록합니다.</p>
       <div class="st-scroll" style="max-height:30vh"><table><thead><tr><th>이름</th><th>부서</th><th>등록</th><th></th></tr></thead><tbody>
@@ -743,6 +744,7 @@
     }
   });
   el('stBody').addEventListener('change', e => {
+    if (e.target.id === 'stInitialShow') return void (el('stInitial').type = e.target.checked ? 'text' : 'password');
     if (e.target.id === 'stSort') { sort = e.target.value; render(); }
     if (e.target.dataset.done) act(async () => { me.done = (await staffApi('/progress', { itemId: e.target.dataset.done, done: e.target.checked })).done; render(); });
     if (e.target.id === 'stXlsx' && e.target.files[0]) importXlsx(e.target.files[0]);

@@ -138,6 +138,12 @@ class FloorLimits(unittest.TestCase):
         self.assertEqual(o['n']['choices'], 30 + 2 + 2)
         self.assertEqual(o['bad'], o['n']['limits'])
 
+    def test_the_login_card_fits_a_phone(self):
+        lock = (WEB / 'lock.html').read_text(encoding='utf8')
+        rule = re.search(r'main\{[^}]*\}', lock)[0]
+        self.assertIn('box-sizing:border-box', rule)        # 92vw has to hold the padding too
+        self.assertIn('92vw', rule)
+
 
 if __name__ == '__main__':
     unittest.main()
