@@ -32,7 +32,7 @@ def b64(blob):
 class CollectBase(ReminderBase):
     def setUp(self):
         super().setUp()
-        self.sql('DELETE FROM cl_items; DELETE FROM cl_forms; DELETE FROM cl_answers; DELETE FROM cl_files; DELETE FROM cl_trash; DELETE FROM rm_news; '
+        self.sql('DELETE FROM cl_items; DELETE FROM cl_forms; DELETE FROM cl_answers; DELETE FROM cl_ballots; DELETE FROM cl_files; DELETE FROM cl_trash; DELETE FROM rm_news; '
                  "DELETE FROM tr_blocked; DELETE FROM settings WHERE key='features';")
         self.root = self.db_path.parent / 'collect'
         shutil.rmtree(self.root, ignore_errors=True)
@@ -164,6 +164,91 @@ class Lines(CollectBase):
         for bad in (None, 3, '', '0' * 16, '../x'):
             self.assertEqual(a.post('/api/collect/answer', {'id': bad, 'answer': '네'})[0], 404)
         self.assertEqual(self.upload(a, iid, PDF, 'a.pdf')[0], 400)
+
+
+class Choices(CollectBase):
+    MENU = ['가', '나', '다', '라']
+
+    def answer(self, c, iid, value):
+        return c.post('/api/collect/answer', {'id': iid, 'answer': value})
+
+    def test_several_choices_and_ranks_are_counted(self):
+        a, b, c = self.teacher('T001'), self.teacher('T002'), self.teacher('T003')
+        many = self.new(a, choices=self.MENU, pick='many', max=2)
+        self.ok(self.answer(b, many, ['다', '가']))
+        self.ok(self.answer(c, many, ['가']))
+        self.refused(self.answer(c, many, ['가', '나', '다']), 400, '2개까지')
+        self.refused(self.answer(c, many, ['가', '가']), 400, '두 번')
+        self.refused(self.answer(c, many, []), 400)
+        self.refused(self.answer(c, many, ['없음']), 400, '보기에')
+        got = self.detail(a, many)
+        self.assertEqual([r['counts'] for r in got['result']['rows']], [[2], [0], [1], [0]])
+        self.assertIn('가, 다', [p['answer'] for p in got['people']])
+        rank = self.new(a, choices=self.MENU, pick='rank', max=3)
+        self.ok(self.answer(b, rank, ['라', '가']))
+        self.ok(self.answer(c, rank, ['가', '라', '나']))
+        got = self.detail(a, rank)
+        self.assertEqual([r['counts'] for r in got['result']['rows']], [[1, 1, 0], [0, 0, 1], [0, 0, 0], [1, 1, 0]])
+        self.assertIn('1순위 라, 2순위 가', [p['answer'] for p in got['people']])
+        book = self.result(a, rank)[1]
+        self.assertEqual(list(book), ['집계', '제출 현황'])
+        self.assertEqual(book['집계'][1][:5], ['가', '1', '1', '0', '2'])
+        self.refused(self.make(a, choices=self.MENU, pick='all'), 400)
+
+    def test_without_names_nothing_joins_answer_and_person(self):
+        a, admin = self.teacher('T001'), self.admin()
+        iid = self.new(a, choices=self.MENU, secret=True, open=True)
+        voters = [self.teacher(x) for x in ('T002', 'T003', 'T004')]
+        for c, v in zip(voters, '가가나'):
+            self.ok(self.answer(c, iid, v))
+        self.refused(self.answer(voters[0], iid, '나'), 403, '바꿀 수 없습니다')
+        self.refused(voters[0].post('/api/collect/withdraw', {'id': iid}), 403)
+        for c in (a, admin):
+            got = self.detail(c, iid)
+            self.assertEqual({p['answer'] for p in got['people']}, {''})
+            self.assertEqual(sum(p['done'] for p in got['people']), 3)
+            self.assertEqual((got['result']['rows'], bool(got['result']['hidden'])), ([], True))
+        self.assertEqual({r[0] for r in self.rows('SELECT answer FROM cl_answers WHERE item_id=?', iid)}, {''})
+        self.assertEqual([r[1] for r in self.rows('PRAGMA table_info(cl_ballots)')], ['id', 'item_id', 'answer'])
+        self.assertEqual(list(self.result(a, iid)[1]), ['제출 현황'])
+        self.ok(a.post('/api/collect/close', {'id': iid}))
+        self.assertEqual([r['counts'] for r in self.detail(a, iid)['result']['rows']], [[2], [1], [0], [0]])
+        shared = self.ok(voters[2].get('/api/collect/shared?id=' + iid))
+        self.assertEqual((shared['answers'], len(shared['result']['rows'])), ([], 4))
+        self.refused(a.post('/api/collect/reopen', {'id': iid, 'due': '2027-04-20'}), 403, '다시 열 수 없습니다')
+        self.ok(a.post('/api/collect/delete', {'id': iid}))
+        self.assertEqual(self.rows('SELECT * FROM cl_ballots'), [])
+
+    def test_too_few_answers_without_names_stay_hidden(self):
+        a = self.teacher('T001')
+        iid = self.new(a, secret=True)
+        for x in ('T002', 'T003'):
+            self.ok(self.answer(self.teacher(x), iid, '의견'))
+        self.ok(a.post('/api/collect/close', {'id': iid}))
+        got = self.detail(a, iid)['result']
+        self.assertEqual(got['texts'], [])
+        self.assertIn('짐작', got['hidden'])
+
+
+class Notices(CollectBase):
+    def test_read_confirmed_and_printed(self):
+        a, b = self.teacher('T001'), self.teacher('T002')
+        self.refused(self.make(a, 'check'), 400, '전할 내용')
+        self.refused(self.make(a, 'check', note='가' * 2001), 400, '2000자')
+        iid = self.new(a, 'check', person('T002', 'T003'), note='첫 줄\n둘째 줄\x07')
+        self.assertEqual(self.detail(a, iid)['note'], '첫 줄\n둘째 줄')
+        self.assertIn('읽을 전달사항', str(self.news('T002')))
+        self.refused(b.post('/api/collect/answer', {'id': iid, 'answer': '네'}), 400)
+        self.refused(self.teacher('T004').post('/api/collect/check', {'id': iid}), 404)
+        self.ok(b.post('/api/collect/check', {'id': iid}))
+        at = self.rows('SELECT at FROM cl_answers WHERE item_id=?', iid)
+        self.ok(b.post('/api/collect/check', {'id': iid}))
+        self.assertEqual(self.rows('SELECT at FROM cl_answers WHERE item_id=?', iid), at)
+        self.assertEqual(self.news('T002'), [])
+        rows = self.result(a, iid)[1]['등록부']
+        self.assertIn('2명 중 1명 확인', rows[1][0])
+        self.assertIn('전자서명은 아닙니다', rows[2][0])
+        self.assertEqual([bool(r[4]) for r in rows if r and r[0] in ('1', '2')].count(True), 1)
 
 
 class People(CollectBase):

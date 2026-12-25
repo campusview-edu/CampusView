@@ -466,5 +466,8 @@ body .px-people button:hover:enabled{background:var(--color-background-hover)}bo
 }
 /* 자료 취합(collect.js) */
 .cl-kinds{display:grid;gap:var(--spacing-2);margin-top:var(--spacing-2)}body .cl-kinds label{display:flex;align-items:flex-start;gap:var(--spacing-2);margin:0}body .cl-kinds input{width:16px;height:16px;margin:2px 0 0;flex:none}.cl-kinds :is(b,small){display:block}
+@media(max-width:480px){.cl-count :is(th,td):last-child{display:none}}
+.cl-count{margin-bottom:var(--spacing-3)}.cl-count progress{width:100%;min-width:60px;height:8px;accent-color:var(--color-accent)}
+#clEdit .ui-checks label{flex-wrap:wrap}#clEdit .ui-checks small{flex:1 0 100%;padding-left:var(--spacing-6)}
 .cl-warn{margin:0;padding:var(--spacing-3);border-radius:var(--radius-inner);background:var(--color-warning-muted);color:var(--color-text-warning)}#clReopen{align-items:flex-end;margin-bottom:var(--spacing-3)}body #clAdd{margin:var(--spacing-2) 0;width:100%}
 .ui-form .ui-field .ui-button{margin-top:var(--spacing-2)}

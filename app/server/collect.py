@@ -1,12 +1,17 @@
 """자료 취합: a teacher asks colleagues for something and gets it back in one place.
 
-Three ways to answer: 'file' (one file each), 'line' (one of the given choices, or a short text) and 'table' (the asker's
-own Excel form, filled in by everyone and joined into one workbook). 연수 이수증 stays in training.py: it is kept as proof,
+Four ways to answer: 'check' (a notice: read and confirmed, and printed as a register), 'file' (one file each), 'line' (the
+given choices: one, several or in order of preference; or a short text) and 'table' (the asker's own Excel form, filled in by
+everyone and joined into one workbook). 연수 이수증 stays in training.py: it is kept as proof,
 is ordered by course and is what the tray program reads, while everything here is deleted some days after it closes.
 
 Who may do what
   Every signed-in teacher may ask, unless the administrator has blocked them from collecting (training.py).
   Only the asker and the administrator see the answers. A one-line question may be opened to everyone who is asked.
+  Without names ('secret'), who has answered and what was answered are stored apart (cl_ballots) with nothing that joins them,
+  not even a time or an order. So nobody, the administrator included, can look it up, and an answer cannot be changed. The
+  count is shown only after closing and from SECRET_MIN answers on; a running count would tell who had just answered. For the
+  same reason it is not opened again once somebody has answered.
 Recipients are rules (모두, 부서, 직위, 부장교사, 개인; grants.fits), read against the staff list every time: a teacher who
 joins the department halfway is asked too, and one who left is no longer waited for. Who has answered stays on the list.
 
@@ -34,7 +39,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 staff = reminders = training = grants = features = tt = None
 
-KINDS = {'file': '파일 올리기', 'line': '한 줄 답', 'table': '표 채우기'}
+KINDS = {'check': '읽고 확인', 'file': '파일 올리기', 'line': '한 줄 답', 'table': '표 채우기'}
 TYPES = ('all', 'head', 'position', 'dept', 'person')
 KEEPS = (7, 14, 30, 60, 90)
 KEEP = 30
@@ -44,6 +49,9 @@ FORGET_DAYS = 180           # the bare title of a request whose answers are gone
 MAX_DAYS = 365
 MAX_MINE, MAX_ALL, MAX_RULES = 50, 500, 100
 MAX_CHOICES, MAX_CHOICE, MAX_ANSWER = 12, 40, 200
+PICKS = ('one', 'many', 'rank')          # how many of the choices: one, several, or 1순위·2순위·...
+MAX_NOTICE = 2000
+SECRET_MIN = 3
 MAX_FORM = 1024 * 1024
 MAX_XLSX = 5 * 1024 * 1024
 MAX_TOTAL = 500 * 1024 * 1024       # files of one request
@@ -79,6 +87,8 @@ def initialize(db):
         CREATE TABLE IF NOT EXISTS cl_files(id TEXT PRIMARY KEY, item_id TEXT NOT NULL, staff_id TEXT NOT NULL, folder TEXT NOT NULL,
             filename TEXT NOT NULL, shown TEXT NOT NULL, size INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS cl_files_item ON cl_files(item_id, staff_id);
+        CREATE TABLE IF NOT EXISTS cl_ballots(id TEXT PRIMARY KEY, item_id TEXT NOT NULL, answer TEXT NOT NULL) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS cl_ballots_item ON cl_ballots(item_id);
         CREATE TABLE IF NOT EXISTS cl_trash(folder TEXT NOT NULL, filename TEXT NOT NULL, PRIMARY KEY(folder, filename));''')
 
 
@@ -121,6 +131,7 @@ def _discard(db, where, *args):
 def _wipe(db, iid):
     _discard(db, 'item_id=?', iid)
     db.execute('DELETE FROM cl_answers WHERE item_id=?', (iid,))
+    db.execute('DELETE FROM cl_ballots WHERE item_id=?', (iid,))
     db.execute('DELETE FROM cl_forms WHERE item_id=?', (iid,))
     _untell(db, iid)
 
@@ -206,9 +217,10 @@ def clean_rules(given, people, before=()):
 
 
 def _tell(db, item, people):
-    note = f'{item["owner_name"]} 선생님이 요청했습니다. {day_text(item["due"])}까지 「자료 취합」에서 내 주세요.' + (f'\n{item["note"]}' if item['note'] else '')
+    check = item['kind'] == 'check'
+    note = f'{item["owner_name"]} 선생님이 ' + (f'알립니다. {day_text(item["due"])}까지 「자료 취합」에서 읽고 [확인]을 눌러 주세요.' if check else f'요청했습니다. {day_text(item["due"])}까지 「자료 취합」에서 내 주세요.') + (f'\n{item["note"]}' if item['note'] else '')
     for uid in people:
-        reminders.notify(db, uid, f'collect:{item["id"]}', f'낼 자료: {item["title"]}', note, item['due'])
+        reminders.notify(db, uid, f'collect:{item["id"]}', f'{"읽을 전달사항" if check else "낼 자료"}: {item["title"]}', note, item['due'])
 
 
 def _untell(db, iid, uid=None):
@@ -275,7 +287,36 @@ def _view(item, names):
     spec = json.loads(item['spec'])
     return {'id': item['id'], 'title': item['title'], 'note': item['note'], 'kind': item['kind'], 'owner': names.get(item['owner'], item['owner_name']),
             'due': item['due'], 'dueText': day_text(item['due']), 'closed': is_closed(item), 'open': bool(item['open']), 'choices': spec.get('choices', []),
-            'columns': spec.get('columns', []), 'wiped': item['wiped']}
+            'columns': spec.get('columns', []), 'wiped': item['wiped'], 'pick': spec.get('pick', 'one'), 'max': spec.get('max', 1), 'secret': bool(spec.get('secret'))}
+
+
+def _said(item, answer):
+    """An answer as people read it. Several choices are stored one a line, in order."""
+    if item['kind'] != 'line':
+        return ''
+    picks = answer.split('\n')
+    return ', '.join(f'{n}순위 {x}' for n, x in enumerate(picks, 1)) if json.loads(item['spec']).get('pick') == 'rank' and answer else ', '.join(picks)
+
+
+def result_of(db, item):
+    """{'rows': [{'choice', 'counts': [per rank]}], 'texts': answers without a name, 'hidden': why nothing is shown}"""
+    spec = json.loads(item['spec'])
+    if item['kind'] != 'line' or item['wiped']:
+        return {'rows': [], 'texts': [], 'hidden': ''}
+    if spec.get('secret'):
+        given = [r['answer'] for r in db.execute('SELECT answer FROM cl_ballots WHERE item_id=? ORDER BY id', (item['id'],))]
+        if not is_closed(item):
+            return {'rows': [], 'texts': [], 'hidden': '이름 없이 받는 취합은 마감한 뒤에 결과가 나옵니다.'}
+        if len(given) < SECRET_MIN:
+            return {'rows': [], 'texts': [], 'hidden': f'답이 {SECRET_MIN}명보다 적어 결과를 보이지 않습니다. 누구의 답인지 짐작할 수 있기 때문입니다.'}
+    else:
+        given = [r['answer'] for r in db.execute('SELECT answer FROM cl_answers WHERE item_id=?', (item['id'],))]
+    choices, ranks = spec.get('choices', []), spec.get('max', 1) if spec.get('pick') == 'rank' else 1
+    rows = []
+    for c in choices:
+        at = [x.split('\n').index(c) for x in given if c in x.split('\n')]
+        rows.append({'choice': c, 'counts': [at.count(n) for n in range(ranks)] if ranks > 1 else [len(at)]})
+    return {'rows': rows, 'texts': given if spec.get('secret') and not choices else [], 'hidden': ''}
 
 
 def _mine(db, item, uid):
@@ -283,7 +324,7 @@ def _mine(db, item, uid):
     if not a:
         return None
     f = db.execute('SELECT id, shown FROM cl_files WHERE item_id=? AND staff_id=?', (item['id'], uid)).fetchone()
-    return {'at': a['at'], 'answer': a['answer'] if item['kind'] == 'line' else '', 'count': a['count'], 'file': dict(f) if f else None}
+    return {'at': a['at'], 'answer': _said(item, a['answer']), 'picks': a['answer'].split('\n') if item['kind'] == 'line' else [], 'count': a['count'], 'file': dict(f) if f else None}
 
 
 def overview(db, ctx):
@@ -316,7 +357,7 @@ def roster(db, item):
     for p in asked + sorted(left, key=lambda p: (p.get('dept') or '', p['name'])):
         a, f = answers.get(p['id']), files.get(p['id'])
         out.append({'id': p['id'], 'name': p['name'], 'dept': p.get('dept') or '', 'position': p.get('position') or '', 'done': bool(a), 'at': a['at'] if a else '',
-                    'answer': a['answer'] if a and item['kind'] == 'line' else '', 'count': a['count'] if a else 0,
+                    'answer': _said(item, a['answer']) if a else '', 'count': a['count'] if a else 0,
                     'file': {'id': f['id'], 'shown': f['shown'], 'size': f['size']} if f else None, 'asked': len(out) < len(asked)})
     return out
 
@@ -328,11 +369,21 @@ def _local(at):
 def workbook(db, item):
     """Every cell is written as text ('@' cells), so nothing a colleague typed can run as a formula, also after editing the cell."""
     people, kind = roster(db, item), item['kind']
+    if kind == 'check':
+        return register(item, people)
     last = {'line': '답', 'file': '낸 파일', 'table': '낸 줄 수'}[kind]
     status = [[(x, 1) for x in ('이름', '부서', '직위', last, '낸 때')]] + [
-        [(x, 0) for x in (p['name'], p['dept'], p['position'], p['answer'] if kind == 'line' else (p['file'] or {}).get('shown', '') if kind == 'file' else str(p['count'] or ''),
+        [(x, 0) for x in (p['name'], p['dept'], p['position'], (p['answer'] or ('냄' if p['done'] else '')) if kind == 'line' else (p['file'] or {}).get('shown', '') if kind == 'file' else str(p['count'] or ''),
                           _local(p['at']))] for p in people]
     sheets = [{'name': '제출 현황', 'rows': status, 'widths': [12, 14, 12, 40 if kind != 'table' else 10, 18], 'freeze': (1, 0)}]
+    found = result_of(db, item)
+    if found['rows']:
+        ranks = len(found['rows'][0]['counts'])
+        rows = [[(x, 1) for x in ['고를 답'] + ([f'{n}순위' for n in range(1, ranks + 1)] + ['합계'] if ranks > 1 else ['고른 사람'])]]
+        rows += [[(x, 0) for x in [r['choice']] + [str(n) for n in r['counts']] + ([str(sum(r['counts']))] if ranks > 1 else [])] for r in found['rows']]
+        sheets.insert(0, {'name': '집계', 'rows': rows, 'widths': [30] + [10] * (ranks + 1), 'freeze': (1, 0)})
+    elif found['texts']:
+        sheets.insert(0, {'name': '받은 답', 'rows': [[('답(이름 없음)', 1)]] + [[(x, 0)] for x in found['texts']], 'widths': [80], 'freeze': (1, 0)})
     if kind == 'table':
         spec = json.loads(item['spec'])
         above, columns = spec['above'], spec['columns']
@@ -342,6 +393,16 @@ def workbook(db, item):
             rows += [[(x, 0) for x in [p['name'], p['dept']] + line] for line in lines.get(p['id'], ())]
         sheets.insert(0, {'name': '합친 표', 'rows': rows, 'widths': [12, 14] + [min(40, max(10, 2 * len(c) + 2)) for c in columns], 'freeze': (len(above) + 1, 0)})
     return tt.write_xlsx(sheets)
+
+
+def register(item, people):
+    """등록부: who was told and when each confirmed it. The time is the proof; it is not an electronic signature, and says so."""
+    done = sum(1 for p in people if p['done'])
+    rows = [[(item['title'], 1)], [(f'{item["owner_name"]} 선생님 · {day_text(item["due"])}까지 · {len(people)}명 중 {done}명 확인', 0)],
+            [('본인이 교직원 로그인을 하고 누른 시각입니다. 법에서 말하는 전자서명은 아닙니다.', 0)], [],
+            [(x, 1) for x in ('번호', '부서', '직위', '이름', '확인한 때')]]
+    rows += [[(x, 0) for x in (str(n), p['dept'], p['position'], p['name'], _local(p['at']))] for n, p in enumerate(people, 1)]
+    return tt.write_xlsx([{'name': '등록부', 'rows': rows, 'widths': [8, 16, 14, 14, 20], 'freeze': (5, 0)}])
 
 
 def _get(handler, db, ctx, route):
@@ -371,7 +432,8 @@ def _get(handler, db, ctx, route):
         if route == 'shared':
             if not item['open'] or item['wiped']:
                 raise Denied('서로 보이게 한 취합이 아닙니다.')
-            return handler.reply(200, {'answers': [{k: p[k] for k in ('name', 'dept', 'answer')} for p in roster(db, item) if p['done']]})
+            secret = json.loads(item['spec']).get('secret')
+            return handler.reply(200, {'answers': [] if secret else [{k: p[k] for k in ('name', 'dept', 'answer')} for p in roster(db, item) if p['done']], 'result': result_of(db, item)})
         form = db.execute('SELECT * FROM cl_forms WHERE item_id=?', (iid,)).fetchone()
         if not form:
             raise LookupError('양식이 없습니다.')
@@ -382,7 +444,7 @@ def _get(handler, db, ctx, route):
         if item['owner'] != ctx['uid']:
             training.audit_view(db, handler, ctx['who'], '취합한 답 보기', iid)
         names = {p['id']: p['name'] for p in grants._people(db)}
-        return handler.reply(200, {**_view(item, names), 'own': item['owner'] == ctx['uid'], 'keep': item['keep'], 'people': people,
+        return handler.reply(200, {**_view(item, names), 'own': item['owner'] == ctx['uid'], 'keep': item['keep'], 'people': people, 'result': result_of(db, item),
                                    'rules': [{**r, 'label': '모두' if r['type'] == 'all' else grants._label(r, names)} for r in json.loads(item['rules'])],
                                    'waiting': sum(1 for p in people if p['asked'] and not p['done']), 'nagged': item['nagged'] == today().isoformat(),
                                    'wipe': '' if item['wiped'] else wipe_day(item).isoformat(), 'wipeText': '' if item['wiped'] else day_text(wipe_day(item).isoformat())})
@@ -571,7 +633,7 @@ def _spec(data, kind):
         blob = _blob(data.get('form'), MAX_FORM, '양식')
         spec, given = read_form(blob, ext, data.get('head', 0))
         return spec, (f'{name or "양식"}.xlsx', blob, json.dumps(given, ensure_ascii=False))
-    if kind == 'file':
+    if kind in ('file', 'check'):
         return {}, None
     choices = data.get('choices', [])
     if not isinstance(choices, list) or len(choices) > MAX_CHOICES:
@@ -579,7 +641,44 @@ def _spec(data, kind):
     choices = [' '.join(reminders._text(x, MAX_CHOICE, '고를 답', True).split()) for x in choices]
     if len(set(choices)) != len(choices) or len(choices) == 1:
         raise ValueError('고를 답은 서로 다르게 두 개 이상 적어 주세요. 비워 두면 짧은 글로 받습니다.')
-    return {'choices': choices}, None
+    pick, most, secret = data.get('pick', 'one'), data.get('max', 0), data.get('secret', False)
+    if pick not in PICKS or not isinstance(secret, bool) or type(most) is not int or most < 0:
+        raise ValueError('고르는 방법을 다시 골라 주세요.')
+    if not choices or pick == 'one':
+        pick, most = 'one', 1
+    elif pick == 'many':
+        most = min(most or len(choices), len(choices))
+    else:
+        most = min(most or 3, len(choices), 5)
+    return {'choices': choices, 'pick': pick, 'max': most, 'secret': secret}, None
+
+
+def _picked(value, spec):
+    """What was chosen, or typed, as it is stored."""
+    choices = spec['choices']
+    if not choices:
+        return ' '.join(reminders._text(value, MAX_ANSWER, '답', True).split())
+    given = value if isinstance(value, list) else [value]
+    if not given or not all(isinstance(x, str) for x in given):
+        raise ValueError('답을 골라 주세요.')
+    given = [' '.join(x.split()) for x in given]
+    if not all(x in choices for x in given):
+        raise ValueError('보기에 있는 답을 골라 주세요.')
+    if len(set(given)) != len(given):
+        raise ValueError('같은 답을 두 번 고를 수 없습니다.')
+    if len(given) > spec.get('max', 1):
+        raise ValueError(f'{spec.get("max", 1)}개까지 고를 수 있습니다.')
+    return '\n'.join(given if spec.get('pick') == 'rank' else sorted(given, key=choices.index))
+
+
+def _notice(value):
+    """A notice keeps its lines."""
+    if not isinstance(value, str):
+        raise ValueError('내용 형식이 올바르지 않습니다.')
+    text = '\n'.join(reminders._CTRL.sub(' ', x).rstrip() for x in value.splitlines()).strip()
+    if not text or len(text) > MAX_NOTICE:
+        raise ValueError(f'전할 내용을 {MAX_NOTICE}자 안으로 적어 주세요.')
+    return text
 
 
 def _save(handler, db, ctx, data, ready):
@@ -593,8 +692,8 @@ def _save(handler, db, ctx, data, ready):
     people = grants._people(db)
     rules = clean_rules(data.get('rules'), people, json.loads(old['rules']) if old else ())
     title = reminders._text(data.get('title'), training.TITLE_LIMIT, '제목', True)
-    note = reminders._text(data.get('note'), 300, '안내')
     keep, shared, kind = data.get('keep', KEEP), data.get('open', False), old['kind'] if old else data.get('kind')
+    note = _notice(data.get('note')) if kind == 'check' else reminders._text(data.get('note'), 300, '안내')
     if type(keep) is not int or keep not in KEEPS:
         raise ValueError('며칠 뒤에 지울지 골라 주세요.')
     if not isinstance(shared, bool) or shared and kind != 'line':
@@ -703,10 +802,21 @@ def _write(handler, db, ctx, route, data, ready):
         item = _answering(db, ctx, data.get('id'))
         if item['kind'] != 'line':
             raise ValueError('한 줄로 답하는 취합이 아닙니다.')
-        text, choices = ' '.join(reminders._text(data.get('answer'), MAX_ANSWER, '답', True).split()), json.loads(item['spec'])['choices']
-        if choices and text not in choices:
-            raise ValueError('보기에 있는 답을 골라 주세요.')
+        spec = json.loads(item['spec'])
+        text = _picked(data.get('answer'), spec)
+        if spec.get('secret'):
+            if _mine(db, item, ctx['uid']):
+                raise Denied('이미 냈습니다. 이름 없이 낸 답은 누구 것인지 알 수 없어 바꿀 수 없습니다.')
+            db.execute('INSERT INTO cl_ballots VALUES(?,?,?)', (secrets.token_hex(16), item['id'], text))
+            text = ''
         _hand_in(db, ctx, item, text, 1)
+        return {'count': 1}
+    if route == 'check':
+        item = _answering(db, ctx, data.get('id'))
+        if item['kind'] != 'check':
+            raise ValueError('읽고 확인하는 전달사항이 아닙니다.')
+        if not _mine(db, item, ctx['uid']):              # the first time counts
+            _hand_in(db, ctx, item, '', 1)
         return {'count': 1}
     if route == 'withdraw':
         item = _item(db, data.get('id'))
@@ -714,6 +824,8 @@ def _write(handler, db, ctx, route, data, ready):
             raise LookupError('낸 것이 없습니다.')
         if is_closed(item):
             raise Denied(CLOSED)
+        if json.loads(item['spec']).get('secret'):
+            raise Denied('이름 없이 낸 답은 누구 것인지 알 수 없어 거둘 수 없습니다.')
         _discard(db, 'item_id=? AND staff_id=?', item['id'], ctx['uid'])
         db.execute('DELETE FROM cl_answers WHERE item_id=? AND staff_id=?', (item['id'], ctx['uid']))
         return {'count': 0}
@@ -737,6 +849,8 @@ def _write(handler, db, ctx, route, data, ready):
             raise Denied('보관 기간이 지나 답과 파일을 지운 취합은 다시 열 수 없습니다.')
         if not is_closed(item):
             raise ValueError('아직 마감되지 않은 취합입니다.')
+        if db.execute('SELECT 1 FROM cl_ballots WHERE item_id=?', (iid,)).fetchone():
+            raise Denied('이름 없이 답을 받은 취합은 다시 열 수 없습니다. 결과가 바뀐 것을 보고 누구의 답인지 알 수 있기 때문입니다.')
         db.execute("UPDATE cl_items SET closed='', warned='', due=? WHERE id=?", (_due(data.get('due')), iid))
         db.execute('DELETE FROM rm_news WHERE tag=? AND acked=0', (f'collect-wipe:{iid}',))
         _log(db, handler, ctx, '자료 취합 다시 열기', item)

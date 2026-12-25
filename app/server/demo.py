@@ -214,7 +214,7 @@ def fill(store, ask, data):
         form = {'form': base64.b64encode((store.package / 'files' / c['form']).read_bytes()).decode()} if c.get('form') else {}
         made = ask(store, c['by'], '/api/collect/save', {**c['item'], **form, 'due': _shift(c['in'])})
         for who, text in c.get('answers', {}).items():
-            ask(store, who, '/api/collect/answer', {'id': made['id'], 'answer': text})
+            ask(store, who, '/api/collect/' + ('check' if c['item']['kind'] == 'check' else 'answer'), {'id': made['id'], 'answer': text})
     _covers(store, ask, data.get('covers', []), today)
     _swaps(store, ask, data['swaps'], today)
     for b in data.get('bookings', []):
