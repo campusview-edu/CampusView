@@ -75,6 +75,17 @@
     lan: { t: '학교망에서 열기', why: '' },
     notice: { t: '선생님께 알리기', why: '아래 글을 메신저나 협의회 자료에 붙여 넣으세요.', mark: true },
   };
+  // 해마다 다시 하는 일. 단계 수에는 넣지 않습니다. k 이 단계를 쓰는 학교에서만, t 제목, d 설명, b 단추 글(없으면 「열기」), go 여는 일
+  const YEAR = [
+    { k: 'staff', t: '명렬 바꾸기', d: '새 명렬을 올리면 부서가 바뀐 분, 새로 온 분, 파일에 없는 분을 나눠 보여 줍니다. 퇴직·전출한 분과 지난 담임을 여기서 정리합니다.', go: STEPS.staff.open[1] },
+    { k: 'staff', t: '업무분장', d: '퇴직·전출한 분이 맡고 있던 업무를 모아 보고 새 담당자로 바꿉니다.', go: () => window.CampusStaff.open('duties') },
+    { k: 'password', t: '새로 온 분께 첫 비밀번호', d: '첫 비밀번호는 새로 온 분만 씁니다. 계시던 분은 쓰던 비밀번호 그대로입니다.', go: STEPS.password.open[1] },
+    { k: 'classes', t: '학년과 학급', d: '학급 수와 학생 수를 고칩니다.', go: STEPS.classes.open[1] },
+    { k: 'calendar', t: '학사일정', d: 'NEIS에서 새 학년도 일정을 가져옵니다.', go: STEPS.calendar.open[1] },
+    { k: 'timetable', t: '시간표', d: '명렬을 먼저 바꾼 뒤 새 시간표를 올려야 이름이 사람과 이어집니다. 미리 올려 초안으로 두었다가, 새 시간표를 쓰는 첫날 확정하세요. 확정하면 바로 모두에게 보입니다.', go: STEPS.timetable.open[1] },
+    { k: 'grants', t: '일 나누기', d: '시간표와 고장 접수를 맡은 분이 바뀌었는지 봅니다. 부서로 준 권한은 부서를 옮긴 분에게서 저절로 빠집니다.', go: STEPS.grants.open[1] },
+  ];
+  STEPS.newyear = { t: '새 학년 준비' };
   const GROUPS = [['기본', ['admin', 'brand', 'features']], ['학교 자료', ['map', 'staff', 'password', 'classes', 'timetable', 'calendar', 'devices']], ['함께 쓰기', ['grants', 'lock', 'lan', 'notice']]];
   const trial = () => window.CampusTrial.on;
   let info = null, at = '';
@@ -95,7 +106,13 @@
     const name = document.title.replace(/ 현황판$/, '');
     return `[${name} 현황판 안내]\n1. 학교 PC의 인터넷 창에서 ${address()} 를 엽니다.\n2. 「교직원」에 이름과 첫 비밀번호(따로 안내)를 넣습니다.\n3. 앞으로 쓸 내 비밀번호(8자 이상)를 정하면 끝입니다.\n로그인하면 오늘 내 수업, 다가온 기한, 수업 교체 요청을 볼 수 있습니다.\n알림을 PC에서 받으려면 「기한 알림 › 내 PC 알림」에서 프로그램을 받아 연결하세요.`;
   };
+  function yearly() {
+    const rows = YEAR.map((r, i) => [r, i]).filter(([r]) => keys().includes(r.k));
+    return `<section class="ui-section su-step" aria-labelledby="suTitle"><h2 id="suTitle">새 학년 준비</h2><p>해마다 2월 말이나 3월 초에 위에서부터 차례로 하면 됩니다. 지도, 프린터, 기기는 그대로 이어 씁니다.</p>
+      <ul class="ui-rows">${rows.map(([r, i], n) => `<li class="ui-row wide"><div><b>${n + 1}. ${h(r.t)}</b><small>${h(r.d)}</small></div><button type="button" data-su-year="${i}" aria-label="${h(r.t)} 열기">열기</button></li>`).join('')}</ul></section>`;
+  }
   function detail(k) {
+    if (k === 'newyear') return yearly();
     const s = STEPS[k], ok = info.done[k], fact = info.facts[k] || (k === 'timetable' ? info.facts.timetableDraft : '');
     const files = [s.sample && `<a class="ui-button" href="${SAMPLE}${s.sample[0]}" download>${h(s.sample[1])} 받기</a>`, s.blank && `<a class="ui-button" href="${s.blank[0]}" download>${h(s.blank[1])} 받기</a>`].filter(Boolean).join('');
     const on = next(k);
@@ -115,8 +132,8 @@
   function paint() {
     if (!info) return;
     const all = keys(), [done, total] = progress();
-    if (!all.includes(at)) at = next('') || all[all.length - 1];
-    const list = GROUPS.map(([g, ks]) => { const mine = ks.filter(k => all.includes(k)); return mine.length ? `<p class="ui-group-title">${g}</p><ol>${mine.map(k => `<li><button type="button" data-su-step="${k}" ${k === at ? 'aria-current="step"' : ''}><span class="su-mark ${info.done[k] ? 'done' : ''}" aria-hidden="true">${info.done[k] ? '✓' : ''}</span>${h(STEPS[k].t)}${info.done[k] ? '<span class="su-sr"> 끝냄</span>' : ''}</button></li>`).join('')}</ol>` : ''; }).join('');
+    if (at !== 'newyear' && !all.includes(at)) at = next('') || all[all.length - 1];
+    const list = GROUPS.map(([g, ks]) => { const mine = ks.filter(k => all.includes(k)); return mine.length ? `<p class="ui-group-title">${g}</p><ol>${mine.map(k => `<li><button type="button" data-su-step="${k}" ${k === at ? 'aria-current="step"' : ''}><span class="su-mark ${info.done[k] ? 'done' : ''}" aria-hidden="true">${info.done[k] ? '✓' : ''}</span>${h(STEPS[k].t)}${info.done[k] ? '<span class="su-sr"> 끝냄</span>' : ''}</button></li>`).join('')}</ol>` : ''; }).join('') + `<p class="ui-group-title">해마다</p><ol><li><button type="button" data-su-step="newyear" ${at === 'newyear' ? 'aria-current="step"' : ''}><span class="su-mark" aria-hidden="true"></span>새 학년 준비</button></li></ol>`;
     screen.body.innerHTML = `<div class="su-side"><p class="su-count"><b>${done}</b> / ${total} 끝냄</p><progress max="${total}" value="${done}" aria-label="끝낸 단계"></progress>${list}</div><div>${done === total ? '<p class="ui-status">모든 단계를 끝냈습니다. 바꿀 것이 있으면 단계를 눌러 다시 열 수 있습니다.</p>' : ''}${detail(at)}</div>`;
   }
   // 단계에서 다른 화면으로 가면 아래쪽에 돌아오는 줄을 띄웁니다.
@@ -136,6 +153,7 @@
     const b = e.target.closest('button'); if (!b) return;
     const s = STEPS[at], d = b.dataset;
     if (d.suStep) { at = d.suStep; paint(); if (window.innerWidth < 900) el('suTitle').scrollIntoView({ block: 'start' }); }
+    else if (d.suYear) leaveFor(YEAR[+d.suYear].go);
     else if ('suOpen' in d) leaveFor(s.open[1]);
     else if ('suMore' in d) leaveFor(s.more[1]);
     else if ('suAi' in d) leaveFor(s.ai[3]);

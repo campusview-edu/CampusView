@@ -437,7 +437,7 @@
        <button type="button" class="primary" id="ttConfirm" ${d.canConfirm ? '' : 'disabled'}>확정하기</button>
        <button type="button" data-dl="/api/timetable/export.xlsx?version=${v.id}">초안 엑셀</button>
        <button type="button" id="ttDiscard">초안 버리기</button></div>
-      <p class="tt-note">기준일은 이 시간표를 쓰기 시작하는 날입니다. 확정하면 지금 시간표는 「지난 시간표」로 남습니다.</p></div>`;
+      <p class="tt-note">기준일은 이 시간표를 쓰기 시작하는 날입니다. <b>확정하는 순간 모두에게 보이므로</b> 쓰기 시작하는 날에 확정하세요. 지금 시간표는 「지난 시간표」로 남습니다.</p></div>`;
   }
   function bindDraft() {
     const d = manage.draft; if (!d) return;
@@ -445,6 +445,8 @@
     el('ttConfirm')?.addEventListener('click', () => act(async () => {
       const baseDate = el('ttBase').value;
       if (!baseDate) { say('기준일을 고르세요.', true); return; }
+      const at = new Date(baseDate + 'T00:00');
+      if (baseDate > iso(new Date()) && !confirm(`기준일이 ${at.getMonth() + 1}월 ${at.getDate()}일입니다. 그래도 확정하면 그날을 기다리지 않고 지금 바로 모두에게 새 시간표가 보입니다.\n\n그날까지 지금 시간표를 써야 하면 [취소]를 누르고, 초안으로 두었다가 그날 확정하세요. 지금 확정할까요?`)) return;
       await api('/confirm', { versionId: vid, baseDate, label: el('ttLabel').value.trim() });
       await load(true); await renderManage(); renderTabs();
       say('확정했습니다. 모든 선생님 화면에 새 시간표가 보입니다.');
