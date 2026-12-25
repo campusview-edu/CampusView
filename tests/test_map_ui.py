@@ -279,8 +279,16 @@ class Page(unittest.TestCase):
     def test_edit_panel_sits_right_above_the_3d_canvas_and_versions_were_raised(self):
         index = (WEB / 'index.html').read_text(encoding='utf-8')
         self.assertLess(index.index('id="solidPanel"'), index.index('id="stage3d"'))
-        for needle in ('style.css?v=23', 'app.js?v=46', 'devices-map.js?v=14', 'map3d.js?v=17', 'place.js?v=4'):
+        for needle in ('style.css?v=24', 'app.js?v=47', 'devices-map.js?v=14', 'map3d.js?v=17', 'place.js?v=4'):
             self.assertIn(needle, index)
+
+    def test_editors_dock_beside_the_map(self):
+        """입력 칸이 지도를 밀어 내리지 않게 네 편집 칸 모두 지도 바로 앞의 .edit-dock이어야 한다."""
+        index = (WEB / 'index.html').read_text(encoding='utf-8')
+        for name in ('sitePanel', 'layoutPanel', 'interiorPanel', 'solidPanel'):
+            self.assertIn(f'<section id="{name}" class="edit-dock" hidden', index)
+        css = (WEB / 'ui.css').read_text(encoding='utf-8')
+        self.assertIn('.viewer>.edit-dock:not([hidden])~.canvas-wrap{grid-column:2', css)
 
     def test_everything_above_the_map_shares_one_bar(self):
         """보는 방식·층·보기 단추는 한 줄, 편집 단추는 관리자 전용 상자, 「끌어서 배치」도 그 안에."""

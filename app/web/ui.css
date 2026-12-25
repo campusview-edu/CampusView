@@ -239,10 +239,27 @@ body :is(.viewer-bar button,.view-tabs button,td button,.floor-layers button){mi
 body :is(.viewer,.list-section){border-color:var(--color-border);border-radius:var(--radius-container)}
 
 
+body:has(.trial-bar) .viewer{scroll-margin-top:64px}/* 체험 띠에 가리지 않게 */
+.camera-recall label{white-space:nowrap}body .camera-recall{padding:var(--spacing-2) var(--spacing-3);gap:var(--spacing-2) var(--spacing-3)}body .camera-recall select{width:auto;min-width:110px}body .camera-recall small{flex:0 1 auto}
+/* 지도 편집: 입력 칸은 지도 왼쪽에 두고 따로 스크롤합니다. 편집하는 동안 못 쓰는 단추 줄은 숨깁니다 */
+.viewer:has(>.edit-dock:not([hidden])){--dock-height:clamp(480px,calc(100vh - 150px),960px);display:grid;grid-template-columns:320px minmax(0,1fr)}
+.viewer:has(>.edit-dock:not([hidden]))>*{grid-column:1/-1}
+.viewer:has(>.edit-dock:not([hidden])) :is(.edit-tools,#cameraRecallForm){display:none!important}
+.viewer>.edit-dock:not([hidden]){grid-column:1;height:var(--dock-height);overflow-y:auto;padding:0 var(--spacing-4) var(--spacing-4);border:0;border-right:1px solid var(--color-border);background:var(--color-background-surface);font-size:var(--font-size-sm)}
+.viewer>.edit-dock:not([hidden])~.canvas-wrap{grid-column:2;height:var(--dock-height)}
+.edit-dock .layout-heading{position:sticky;top:0;z-index:2;gap:var(--spacing-2);margin:0 calc(-1*var(--spacing-4)) var(--spacing-3);padding:var(--spacing-3) var(--spacing-4);border-bottom:1px solid var(--color-border);background:var(--color-background-surface)}
+.edit-dock .layout-heading>strong{flex:1 0 100%;font-size:var(--font-size-base)}.edit-dock .layout-heading>div{display:flex;flex-wrap:wrap;gap:var(--spacing-1)}
+.edit-dock :is(p,small){margin:0 0 var(--spacing-3);font-size:var(--font-size-sm);line-height:1.6;color:var(--color-text-secondary)}.edit-dock p:empty{display:none}.edit-dock :is(#layoutError,#roomError,#siteError,#solidError){color:var(--color-error);font-weight:600}
+.edit-dock .layout-inputs{grid-template-columns:repeat(2,minmax(0,1fr))}
+.edit-dock :is(.site-tools,.layout-actions){justify-content:flex-start;align-items:center;gap:var(--spacing-2);margin:var(--spacing-3) 0}.edit-dock .site-tools label{flex:1 0 100%}.edit-dock .site-tools label :is(input,select){width:100%;min-width:0}.edit-dock .layout-actions label{flex:1 0 100%;min-width:0}
+.dock-help summary{cursor:pointer;color:var(--color-text-secondary)}.dock-help small{display:block;margin-top:var(--spacing-2)}
+
 @media(max-width:760px){
 .viewer-bar .floor-layers{order:3;flex:1 0 100%;flex-wrap:nowrap;overflow-x:auto}.floor-layers button{flex:none}.map-tools{position:relative;flex-wrap:wrap;margin:0}.edit-tools{order:4}
 .bar3d{position:static}body .viewer-bar .map-tools button,.bar3d>summary{padding:0 var(--spacing-2)}.bar3d-pop{right:auto;left:0}
 #mapSideTools{display:flex;flex-wrap:wrap}#mapSideTools>*{flex:1 0 100%}#mapSideTools>label:has([type=checkbox]){flex:1 0 44%}/* 두 칸으로 놓아 지도를 위로 올립니다 */
+/* 휴대폰: 지도를 위에, 입력 칸을 바로 아래에 */
+.viewer:has(>.edit-dock:not([hidden])){display:flex;flex-direction:column}.viewer>.edit-dock:not([hidden]){order:2;height:auto;border-right:0;border-top:1px solid var(--color-border)}.viewer>.edit-dock:not([hidden])~.canvas-wrap{order:1;height:50vh}.viewer:has(>.edit-dock:not([hidden]))>.viewer-footer{order:3}
 #mapSideTools #floors{display:none}/* 지도 바로 위에 같은 층 단추가 있습니다 */
 }
 
