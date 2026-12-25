@@ -15,8 +15,7 @@
   const load = async () => take(await call('/api/reminders/me'));
   // 관리자로도 로그인한 브라우저에서는 공용 call()이 관리자 인증을 보내므로, 여기서는 늘 선생님 본인의 인증으로 보냅니다.
   async function post(action, body) {
-    let res;
-    try { res = await fetch('/api/reminders/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': info.csrfToken || '' }, body: JSON.stringify(body || {}) }); } catch { throw Error('서버에 연결할 수 없습니다.'); }
+    const res = await fetch('/api/reminders/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': info.csrfToken || '' }, body: JSON.stringify(body || {}) });
     const out = await res.json().catch(() => ({}));
     if (!res.ok) throw Error(out.error || '요청을 처리하지 못했습니다.');
     return out;
@@ -220,11 +219,8 @@
 
   // 관리자로도 로그인한 브라우저가 있어, 선생님 요청과 관리자 요청의 인증을 따로 보냅니다.
   async function req(path, body, csrf) {
-    let res;
-    try {
-      res = await fetch('/api/training/' + path, body === undefined ? { credentials: 'same-origin', cache: 'no-store' }
-        : { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf || '' }, body: JSON.stringify(body) });
-    } catch { throw Error('서버에 연결할 수 없습니다.'); }
+    const res = await fetch('/api/training/' + path, body === undefined ? { credentials: 'same-origin', cache: 'no-store' }
+      : { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf || '' }, body: JSON.stringify(body) });
     const out = await res.json().catch(() => ({}));
     if (!res.ok) throw Error(out.error || '요청을 처리하지 못했습니다.');
     return out;

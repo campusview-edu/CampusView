@@ -26,7 +26,8 @@ require('vm').runInThisContext(require('fs').readFileSync(process.argv[1],'utf8'
  out.later=(await count(()=>json('/api/a')))[0];
  out.write=(await count(async()=>{const a=json('/api/a'),p=fetch('/api/s',{method:'POST'}),b=json('/api/a');await p;return Promise.all([a,b,json('/api/a')])}))[0];
  out.file=await count(()=>Promise.all(['/api/file','/api/file'].map(async u=>(await fetch(u)).text())));
- out.bad=await count(()=>Promise.all([1,2].map(()=>fetch('/api/bad').catch(e=>e.name))));
+ out.bad=await count(()=>Promise.all([1,2].map(()=>fetch('/api/bad').catch(e=>e.message))));
+ out.lost=await fetch('/api/bad',{method:'POST'}).catch(e=>e.message);
  const stop=new AbortController();setTimeout(()=>stop.abort(),5);
  out.stop=(await Promise.all([fetch('/api/a',{signal:stop.signal}).catch(e=>e.name),json('/api/a')])).map(x=>typeof x==='number'||x);
  console.log(JSON.stringify(out));
@@ -207,7 +208,9 @@ class SharedRequests(unittest.TestCase):
         self.assertEqual(out['later'], 1, 'an answer is never reused after it came')
         self.assertEqual(out['write'], 4, 'nothing is shared across a save')
         self.assertEqual(out['file'], [2, ['bytes', 'bytes']])
-        self.assertEqual(out['bad'], [1, ['TypeError', 'TypeError']])
+        self.assertEqual(out['bad'][0], 1)
+        self.assertEqual(set(out['bad'][1]), {'서버에 연결할 수 없습니다. 잠시 뒤 다시 열어 주세요.'})
+        self.assertIn('적은 내용은 그대로 있습니다', out['lost'], 'a save that never arrived says so in Korean')
         self.assertEqual(out['stop'], ['AbortError', True], 'one screen giving up does not stop the other')
 
 

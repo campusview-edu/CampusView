@@ -6,7 +6,7 @@
   const GUEST = 'campusview_guest', JUST = 'campusview-just-signed-in';
   let pickedId = null;
   async function post(path, data) {
-    const res = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    const res = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }).catch(() => { throw Error('서버에 연결할 수 없습니다. 잠시 뒤 다시 눌러 주세요.'); });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw Error(body.error || '확인하지 못했습니다.');
     return body;

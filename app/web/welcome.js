@@ -4,7 +4,7 @@
   const el = id => document.getElementById(id);
   const error = e => { el('wcError').textContent = e.message; el('wcError').scrollIntoView({ block: 'center' }); };
   async function post(path, data) {
-    const r = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    const r = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }).catch(() => { throw Error('서버에 연결할 수 없습니다. 잠시 뒤 다시 눌러 주세요.'); });
     const body = await r.json().catch(() => ({}));
     if (!r.ok) throw Error(body.error || '서버에 연결하지 못했습니다.');
     return body;

@@ -13,11 +13,8 @@ window.CampusCollect = (function () {
 
   // 관리자로도 로그인한 브라우저가 있어, 인증 값은 이 화면이 받은 것을 그대로 씁니다.
   async function req(path, data) {
-    let res;
-    try {
-      res = await fetch('/api/collect/' + path, data === undefined ? { credentials: 'same-origin', cache: 'no-store' }
-        : { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': info.csrfToken || '' }, body: JSON.stringify(data) });
-    } catch { throw Error('서버에 연결할 수 없습니다.'); }
+    const res = await fetch('/api/collect/' + path, data === undefined ? { credentials: 'same-origin', cache: 'no-store' }
+      : { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': info.csrfToken || '' }, body: JSON.stringify(data) });
     const out = await res.json().catch(() => ({}));
     if (!res.ok) throw Error(out.error || '요청을 처리하지 못했습니다.');
     return out;
