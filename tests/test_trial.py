@@ -112,6 +112,8 @@ class Trial(Base):
         b.enter('officer')
         me = b.get('/api/swaps/me')[1]
         self.assertTrue(me['canManage'])
+        held = [x for x in b.get('/api/swaps/manage')[1]['bundles'] if x['status'] == 'approved' and x['items'][0]['type'] == 'cover']
+        self.assertEqual(len(held), 3)                                     # covers already held, so there is something to count
         b.enter('admin')
         self.assertTrue(b.get('/api/session')[1]['authenticated'])
         self.assertIsNone(b.get('/api/staff/session')[1]['staff'])

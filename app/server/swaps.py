@@ -32,6 +32,7 @@ KEY = 'swaps'
 tt = None
 reminders = None
 bookings = None          # set by server.py
+hours = None             # set by server.py: the semester's first and last day
 staff = None
 
 STATUS = {'draft': '작성 중', 'asked': '수락 기다림', 'fix': '고칠 것 있음', 'agreed': '승인 기다림', 'approved': '승인됨',
@@ -39,6 +40,9 @@ STATUS = {'draft': '작성 중', 'asked': '수락 기다림', 'fix': '고칠 것
 OPEN = ('asked', 'fix', 'agreed')
 EDITABLE = ('draft', 'fix')
 TYPES = {'swap': '교체', 'cover': '보강'}
+# 보강 선생님을 늘어놓는 기준. 어느 것을 먼저 볼지는 학교가 정하고, 마지막은 언제나 이름순입니다.
+COVER_ORDER = {'subject': '같은 교과', 'count': '이번 학기 보강 적은 순', 'today': '그날 수업 적은 순', 'week': '주당 시수 적은 순',
+               'grade': '같은 학년 수업'}
 MAX_ITEMS = 40
 MAX_WEEKS = 26
 MAX_TEXT = 200
@@ -95,7 +99,7 @@ def initialize(db):
 # ------------------------------------------------------------------ settings (학교마다 다름)
 def default_settings():
     return {'requests': 'on', 'approval': 'manager', 'expire': 'lesson', 'title': '수업 교체 신청서',
-            'signers': ['담당', '부장', '교감', '교장']}
+            'signers': ['담당', '부장', '교감', '교장'], 'coverOrder': list(COVER_ORDER)}
 
 
 def settings(db):
@@ -106,6 +110,7 @@ def settings(db):
             saved = json.loads(row['value'])
             if isinstance(saved, dict):
                 out.update({k: v for k, v in saved.items() if k in out})
+                out['coverOrder'] = [k for k in out['coverOrder'] if k in COVER_ORDER]      # one from another version is left out
         except ValueError:
             pass
     return out
@@ -131,6 +136,11 @@ def clean_settings(data, current):
         if not isinstance(s, list) or len(s) > 6 or not all(isinstance(x, str) and 0 < len(x.strip()) <= 10 for x in s):
             raise ValueError('결재란은 6칸까지, 칸마다 10자 이내로 적으세요.')
         out['signers'] = [_CTRL.sub('', x).strip() for x in s]
+    if 'coverOrder' in data:
+        order = data['coverOrder']
+        if not isinstance(order, list) or not all(isinstance(x, str) and x in COVER_ORDER for x in order) or len(set(order)) != len(order):
+            raise ValueError('보강 선생님 추천 순서가 올바르지 않습니다.')
+        out['coverOrder'] = order
     return out
 
 
@@ -226,6 +236,25 @@ def approved_changes(db, exclude=None):
     rows = db.execute('''SELECT c.* FROM sw_changes c JOIN sw_bundles b ON b.id = c.bundle_id WHERE b.status = 'approved'
                          ORDER BY b.decided_at, b.id, c.seq''').fetchall()
     return [change_row(r) for r in rows if r['bundle_id'] != exclude]
+
+
+def cover_counts(db, start, end):
+    """{teacher key: {'name', 'count'}}: approved 보강 periods between two dates. When a covered lesson is covered again only
+    the teacher who ends up with it counts, and a lesson that comes back to its own teacher counts for nobody."""
+    held = {}
+    for ch in approved_changes(db):
+        if ch['kind'] != '보강' or not start <= ch['date'] <= end:
+            continue
+        cell, after = (ch['date'], ch['period'], ch['cls']), ch['afterId'] or ch['afterName']
+        first = held.pop((*cell, ch['beforeKey']), (ch['beforeKey'],))[0]
+        if after != first:
+            held[(*cell, after)] = (first, ch['afterName'])
+    out, seen = {}, set()
+    for (iso, period, _, key), (_, name) in held.items():
+        if (key, iso, period) not in seen:
+            seen.add((key, iso, period))
+            out.setdefault(key, {'name': name, 'count': 0})['count'] += 1
+    return out
 
 
 def build_plan(db, dates=(), exclude=None, by_day=None):
@@ -649,7 +678,7 @@ def get(handler, db, path):
                                    'stale': [{**c, 'dateText': fmt(c['date'])} for c in stale],
                                    'template': {'name': t['name'], 'tokens': json.loads(t['tokens']), 'uploadedAt': t['uploaded_at'],
                                                 'uploadedBy': t['uploaded_by']} if t else None,
-                                   'tokens': TOKEN_HELP})
+                                   'tokens': TOKEN_HELP, 'coverChoices': COVER_ORDER})
     return handler.fail(404, '요청한 기능이 없습니다.')
 
 
@@ -697,16 +726,30 @@ def candidates(handler, db, ctx, q, s):
     for x in plan.day(iso):
         if x['teacher'] and key_of(x) not in teachers:
             teachers[key_of(x)] = {'key': key_of(x), 'name': x['teacher'], 'subject': x['subject']}
+    term = hours.settings(db)
+    counts = cover_counts(db, term['from'], term['to'])
+    weekly, in_grade = {}, set()
+    for x in (x for xs in plan.by_day.values() for x in xs):
+        if x['teacher'] and x['kind'] in ('수업', '블록'):
+            weekly.setdefault(key_of(x), set()).add((x['day'], x['period']))
+            if x['grade'] == a['grade']:
+                in_grade.add(key_of(x))
     covers = []
     for t in teachers.values():
         if t['key'] == key or plan.busy(iso, period, t['key']):
             continue
         load = len({y['period'] for y in plan.day(iso) if y['teacher'] and key_of(y) == t['key']})
-        covers.append({**t, 'lessons': load, 'sameSubject': bool(t['subject']) and t['subject'] == a['subject']})
-    covers.sort(key=lambda t: (not t['sameSubject'], t['lessons'], t['name']))
+        covers.append({**t, 'lessons': load, 'sameSubject': bool(t['subject']) and t['subject'] == a['subject'],
+                       'sameGrade': t['key'] in in_grade, 'weekly': len(weekly.get(t['key'], ())), 'covered': counts.get(t['key'], {}).get('count', 0)})
+    rank = {'subject': lambda t: not t['sameSubject'], 'grade': lambda t: not t['sameGrade'], 'today': lambda t: t['lessons'],
+            'week': lambda t: t['weekly'], 'count': lambda t: t['covered']}
+    order = s['coverOrder']
+    # People who teach nothing (office staff) can be chosen, but come after every teacher.
+    covers.sort(key=lambda t: (not t['subject'] and not t['weekly'], [rank[k](t) for k in order], t['name'], t['key']))
     return handler.reply(200, {'lesson': {'date': iso, 'dateText': fmt(iso), 'period': period, 'cls': cls, 'subject': a['subject'],
                                           'teacher': key, 'teacherName': a['teacher']},
-                               'swaps': swaps[:60], 'covers': covers[:60]})
+                               'swaps': swaps[:60], 'covers': covers[:60], 'coverOrder': [COVER_ORDER[k] for k in order] + ['이름순'],
+                               'term': {'fromText': fmt(term['from']), 'toText': fmt(term['to']), 'inside': term['from'] <= iso <= term['to']}})
 
 
 # ------------------------------------------------------------------ writes

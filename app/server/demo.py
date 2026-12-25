@@ -197,6 +197,7 @@ def fill(store, ask, data):
                                                     'leads': r['leads'], 'people': everyone if r['to'] == 'all' else r['to']})
     for t in data['training']:
         ask(store, t['by'], '/api/training/save', {**t['item'], 'start': f'{today.year}-01-01', 'end': f'{today.year}-12-31'})
+    _covers(store, ask, data.get('covers', []), today)
     _swaps(store, ask, data['swaps'], today)
     for b in data.get('bookings', []):
         _booking(store, ask, b, today)
@@ -224,6 +225,25 @@ def _booking(store, ask, wanted, today):
         if day.weekday() < 5 and free:
             until = {'until': (day + timedelta(days=7 * (wanted['weeks'] - 1))).isoformat()} if wanted.get('weeks') else {}
             return ask(store, wanted['by'], '/api/bookings/book', {'room': rid, 'date': day.isoformat(), 'periods': free[:1], 'purpose': wanted['purpose'], **until})
+
+
+def _covers(store, ask, wanted, today):
+    """Covers already held, one on each of the last school days, so the counts have something to show."""
+    day = today
+    for w in wanted:
+        for _ in range(14):
+            day -= timedelta(days=1)
+            with store.connect() as db:
+                lessons = db.execute("SELECT s.* FROM tt_slots s JOIN tt_versions v ON v.id=s.version_id WHERE v.status='current' AND s.day=? AND s.teacher_id=? "
+                                     "AND s.kind='수업' AND s.block='' ORDER BY s.period", (day.weekday(), w['by'])).fetchall()
+            at = {'date': day.isoformat(), 'teacher': w['by']}
+            free = next((x for x in lessons if any(c['key'] == w['cover'] for c in ask(
+                store, 'admin', f"/api/swaps/candidates?date={at['date']}&period={x['period']}&cls={x['cls']}&teacher={w['by']}&direct=1", None)['covers'])), None)
+            if free:
+                item = {'type': 'cover', 'cls': free['cls'], 'period': free['period'], 'cover': w['cover'], **at}
+                bundle = ask(store, 'admin', '/api/swaps/item/add', {'direct': True, 'item': item})['bundle']
+                ask(store, 'admin', '/api/swaps/publish', {'bundleId': bundle['id'], 'reason': w['reason']})
+                break
 
 
 def _swaps(store, ask, wanted, today):

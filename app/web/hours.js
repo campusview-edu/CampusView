@@ -44,8 +44,8 @@
       ${table([['학년'], ['등교일', 1], ['수업한 날', 1], ['수업 없는 날', 1], ...week.map(d => [d, 1]), ...(need ? [[`기준 ${need}일`, 1]] : [])],
         r.days.map(d => `<tr><td>${d.grade}학년</td>${num(d.schoolDays)}${num(d.lessonDays)}${num(d.noLesson)}${week.map((_, i) => num(`${d.byWeekday[i]} (${d.aheadByWeekday[i]})`)).join('')}${need ? `<td class="num ${d.diff < 0 ? 'bad' : ''}">${signed(d.diff)}일</td>` : ''}</tr>`).join(''))}</section>`;
   }
-  const teachersTab = () => `<section class="ui-section"><h2>교사별 학기 시수</h2><p>승인된 교체와 보강까지 넣어 센 시수입니다.</p>
-      ${table([['교사'], ['한 시수', 1], ['남은 시수', 1], ['학기 합계', 1]], r.teachers.map(t => `<tr><td>${h(t.name)}</td>${num(t.done)}${num(t.left)}${num(t.total)}</tr>`).join(''))}</section>`;
+  const teachersTab = () => `<section class="ui-section"><h2>교사별 학기 시수</h2><p>승인된 교체와 보강까지 넣어 센 시수입니다. 「그중 보강」은 이번 학기에 승인된 보강 횟수(한 교시 = 1회)이며 학기 합계에 이미 들어 있습니다. 수당은 계산하지 않습니다.</p>
+      ${table([['교사'], ['한 시수', 1], ['남은 시수', 1], ['학기 합계', 1], ['그중 보강', 1]], r.teachers.map(t => `<tr><td>${h(t.name)}</td>${num(t.done)}${num(t.left)}${num(t.total)}${num(`${t.covers}회`)}</tr>`).join(''))}</section>`;
 
   // 학사일정만으로는 알 수 없는 날(시험 첫날 오후 수업, 행사 날 단축 수업 등)을 사람이 정합니다
   function checkTab() {

@@ -71,7 +71,7 @@ hours = _module('hours')
 hours.bind(timetable, staff, swaps)
 bookings = _module('bookings')
 bookings.bind(timetable, staff, swaps, reminders, features)
-bookings.hours = hours
+bookings.hours = swaps.hours = hours
 swaps.bookings = timetable.bookings = staff.bookings = bookings          # a changed timetable may land on a booked room
 maker = _module('maker')
 curriculum = _module('curriculum')
