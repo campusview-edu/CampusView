@@ -291,3 +291,11 @@ def release(db, sid, kept):
     """staff.release: what the leaver had not fetched yet is free again. What is still out stays for the person in charge, under the name alone."""
     db.execute("DELETE FROM ln_loans WHERE staff_id=? AND returned='' AND start>?", (sid, today().isoformat()))
     db.execute('UPDATE ln_loans SET staff_id=? WHERE staff_id=?', (kept, sid))
+
+
+def outstanding(db):
+    """{staff_id: ['노트북 2대', ...]}: what people have taken and not brought back, for the list of who left."""
+    out = {}
+    for r in db.execute("SELECT staff_id, name, qty FROM ln_loans WHERE returned='' AND start<=? ORDER BY due", (today().isoformat(),)):
+        out.setdefault(r['staff_id'], []).append(f"{r['name']} {r['qty']}대")
+    return out

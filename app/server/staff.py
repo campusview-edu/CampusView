@@ -581,7 +581,8 @@ def absent(db, plan):
     """Working people the file does not name: after a new year's list these are the ones who left.
     A row that could not be read still names somebody, so nobody with that name is offered."""
     seen, unsure = {e['id'] for e in plan if e.get('id')}, {e['name'] for e in plan if e.get('error')}
-    return [{'id': p['id'], 'name': p['name'], 'dept': p.get('dept', '')}
+    owes = loans.outstanding(db) if loans else {}
+    return [{'id': p['id'], 'name': p['name'], 'dept': p.get('dept', ''), 'borrowed': owes.get(p['id'], [])}
             for p in sorted(staff_public(db), key=lambda p: (p['name'], p.get('dept', ''))) if p.get('active') is not False and p['id'] not in seen and p['name'] not in unsure]
 
 

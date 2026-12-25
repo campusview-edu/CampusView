@@ -256,6 +256,11 @@ class LoanTests(SwapBase):
         t = self.teacher('T016')
         self.ok(self.borrow(t))
         self.ok(self.borrow(t, self.tab, '2027-03-10', '2027-03-10', qty=28))
+        # a new year's list without them says what they still have (not what is only booked)
+        import base64
+        blob = self.server_mod.devices.write_xlsx([{'name': '명렬', 'rows': [['이름', '부서'], ['새로온', '새해부']]}])
+        missing = self.ok(self.a.post('/api/staff/admin/import', {'file': base64.b64encode(blob).decode()}))['missing']
+        self.assertEqual({p['id']: len(p['borrowed']) for p in missing if p['borrowed']}, {'T016': 1})
         self.ok(self.a.post('/api/staff/admin/delete', {'kind': 'staff', 'id': 'T016'}))
         type(self).signed_in.pop('T016')
         [left] = self.loans(self.a)
