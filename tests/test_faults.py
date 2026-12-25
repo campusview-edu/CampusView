@@ -175,7 +175,9 @@ class RelayTests(FaultBase):
         self.sync()
         held = json.dumps(self.call('/peek')['store'], ensure_ascii=False)
         self.assertIn('전원이 켜지지 않습니다.', held)
-        for secret in (name, '192.0.2.9', 'SN-HIDDEN', 'PC-HIDDEN', 'T001', self.token):
+        self.assertEqual(self.run_('load', self.token)['tickets'][0]['by'], name)
+        self.assertEqual(held.count(name), 1)             # the reporter only; the device named after them goes by its kind
+        for secret in ('192.0.2.9', 'SN-HIDDEN', 'PC-HIDDEN', 'T001', self.token):
             self.assertNotIn(secret, held)
         stored = str(self.rows("SELECT value FROM settings WHERE key IN ('faultLink','faultTechs')"))
         for secret in (self.token, 'tech@example.com', '가상 기사', self.url):
@@ -188,6 +190,24 @@ class RelayTests(FaultBase):
         self.assertEqual([m['to'] for m in mails], ['tech@example.com'])
         self.assertIn(self.token, mails[0]['body'])
         self.assertNotIn('전원이', mails[0]['body'])
+
+    def test_how_to_get_past_the_password_goes_along_but_never_a_password(self):
+        t = self.teacher('T001')
+        self.assertEqual(self.report(t, access='1234')[0], 400)
+        self.assertEqual(self.ok(self.report(t, access='keeper'))['tickets'][0]['access'], '학교 담당 선생님이 입력')
+        self.sync()
+        self.assertEqual(self.run_('load', self.token)['tickets'][0]['access'], '학교 담당 선생님이 입력')
+        made = self.ok(self.report(t, target='', kind='프로젝터', place='1-1', access='self'))['tickets']
+        self.assertEqual(next(x for x in made if x['kind'] == '프로젝터')['access'], '')
+
+    def test_a_table_from_the_first_version_gains_the_column(self):
+        db = sqlite3.connect(':memory:')
+        db.row_factory = sqlite3.Row
+        self.f.initialize(db)
+        db.execute('ALTER TABLE fx_tickets DROP COLUMN access')
+        self.f.initialize(db)
+        self.f.initialize(db)
+        self.assertIn('access', [c['name'] for c in db.execute('PRAGMA table_info(fx_tickets)')])
 
     def test_a_kind_nobody_covers_stays_inside_until_it_is_given_to_someone(self):
         made = self.ok(self.report(self.teacher('T001'), target='', kind='프로젝터', place='1-1'))['tickets'][0]
@@ -249,6 +269,17 @@ class RelayTests(FaultBase):
         self.ok(self.a.post('/api/features', {'features': {'faults': 'on'}}))
         self.sync()
         self.assertEqual(len(self.run_('load', self.token)['tickets']), 1)
+
+    def test_an_older_code_at_google_is_noticed(self):
+        self.sync()
+        self.assertFalse(self.ok(self.a.get('/api/faults/settings'))['sync']['old'])
+        relay = self.f.relay
+        keep, relay.VERSION = relay.VERSION, relay.VERSION + 1
+        try:
+            self.sync()
+            self.assertTrue(self.ok(self.a.get('/api/faults/settings'))['sync']['old'])
+        finally:
+            relay.VERSION = keep
 
     def test_what_does_not_fit_is_said(self):
         keep, self.f.MAX_OUT = self.f.MAX_OUT, 10

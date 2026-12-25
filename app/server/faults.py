@@ -5,8 +5,9 @@ device to 「점검 필요」 and finishing puts it back; both go into the devic
 
 기사님 연결 (off until the administrator sets it up): the server calls out over HTTPS to a script in the school's own Google
 account (relay.py) and never listens for anything from outside. It sends the tickets given to a technician and fetches what
-the technician wrote. outgoing() is the whole of what leaves the school: no reporter, no staff names, no network addresses,
-no serial numbers. The link key and the technicians (names, mail addresses, link tokens) are encrypted with vault.py.
+the technician wrote. outgoing() is the whole of what leaves the school: the reporter's name is in it, but no other staff names,
+no network addresses, no serial numbers. How the technician gets past the PC's password is a choice (ACCESS); the password
+itself is never asked for. The link key and the technicians (names, mail addresses, link tokens) are encrypted with vault.py.
 Trial schools never send anything. Standard library only.
 """
 import hashlib
@@ -25,6 +26,8 @@ OPEN = ('접수', '방문 예정', '수리 중', '부품 대기')
 ENDED = ('완료', '수리 불가', '취소')
 TECH_STATUSES = ('방문 예정', '수리 중', '부품 대기', '완료', '수리 불가')
 PRINTER = '프린터'
+LOCKED_KINDS = ('데스크톱', '노트북', '태블릿·단말기')      # devices that may ask for a password
+ACCESS = {'none': '비밀번호 없음', 'self': '방문 때 신청자가 직접 입력', 'keeper': '학교 담당 선생님이 입력', 'call': '방문 전에 학교로 연락'}
 MAX_TEXT = 500
 MAX_TECHS = 20
 MAX_OUT = 350_000            # bytes of tickets the relay holds at most (Google allows 500 KB in all)
@@ -57,6 +60,8 @@ def initialize(db):
         CREATE TABLE IF NOT EXISTS fx_notes(id TEXT PRIMARY KEY, ticket TEXT NOT NULL, at TEXT NOT NULL, side TEXT NOT NULL, name TEXT NOT NULL,
             text TEXT NOT NULL, status TEXT NOT NULL, visit TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS fx_notes_ticket ON fx_notes(ticket, at);''')
+    if 'access' not in [c['name'] for c in db.execute('PRAGMA table_info(fx_tickets)')]:
+        db.execute("ALTER TABLE fx_tickets ADD COLUMN access TEXT NOT NULL DEFAULT ''")
 
 
 def stamp():
@@ -215,7 +220,7 @@ def tell_reporter(db, t, name, text, status, visit):
 def describe(db, t, ctx, names):
     mine = bool(ctx['uid']) and t['by_id'] == ctx['uid']
     return {k: t[k] for k in ('id', 'no', 'target', 'kind', 'name', 'model', 'mgmt', 'place', 'what', 'at', 'status', 'visit')} | {
-        'by': t['by_name'], 'open': t['status'] in OPEN, 'mine': mine, 'tech': t['tech'] if ctx['runs'] else '', 'techName': names.get(t['tech'], ''),
+        'by': t['by_name'], 'access': ACCESS.get(t['access'], ''), 'open': t['status'] in OPEN, 'mine': mine, 'tech': t['tech'] if ctx['runs'] else '', 'techName': names.get(t['tech'], ''),
         'notes': [{k: n[k] for k in ('at', 'side', 'name', 'text', 'status', 'visit')} for n in notes(db, t['id'])]}
 
 
@@ -227,7 +232,7 @@ def listing(db, ctx, box):
     # Everyone signed in sees that a device is already reported, so that it is not reported twice.
     marks = ','.join('?' * len(OPEN))
     known = {r['target']: r['status'] for r in db.execute(f"SELECT target, status FROM fx_tickets WHERE target<>'' AND status IN ({marks})", OPEN)}
-    out = {'tickets': [describe(db, t, ctx, names) for t in rows], 'reported': known, 'runs': ctx['runs'], 'kinds': kinds(), 'statuses': (*OPEN, *ENDED), 'linked': bool(link(db, box))}
+    out = {'tickets': [describe(db, t, ctx, names) for t in rows], 'reported': known, 'runs': ctx['runs'], 'kinds': kinds(), 'locked': LOCKED_KINDS, 'access': ACCESS, 'statuses': (*OPEN, *ENDED), 'linked': bool(link(db, box))}
     if ctx['runs']:
         out.update(techs=[{'id': x['id'], 'name': x['name'], 'kinds': x['kinds']} for x in who], sync=_get(db, SYNC), contact=options(db)['contact'])
     return out
@@ -316,11 +321,14 @@ def report(handler, db, ctx, box, data):
         if data.get('kind') not in kinds():
             raise ValueError('기기 종류를 고르세요.')
         got = {'target': '', 'kind': data['kind'], 'name': data['kind'], 'model': '', 'mgmt': '', 'place': _text(data.get('place'), '기기가 있는 곳', limit=100)}
+    access = data.get('access') or ''
+    if access and access not in ACCESS:
+        raise ValueError('컴퓨터 비밀번호를 어떻게 할지 다시 고르세요.')
     if db.execute('SELECT COUNT(*) FROM fx_tickets WHERE by_id=? AND by_name=? AND at>=?', (ctx['uid'], ctx['name'], (datetime.now() - timedelta(days=1)).isoformat())).fetchone()[0] >= 100:
         raise ValueError('하루에 100건까지 신고할 수 있습니다.')
     who = next((x['id'] for x in techs(db, box) if got['kind'] in x['kinds']), '')
     no = db.execute('SELECT COALESCE(MAX(no),0)+1 FROM fx_tickets').fetchone()[0]
-    t = {**got, 'id': secrets.token_hex(8), 'no': no, 'what': what, 'by_id': ctx['uid'], 'by_name': ctx['name'], 'at': stamp(), 'status': '접수', 'tech': who,
+    t = {**got, 'id': secrets.token_hex(8), 'no': no, 'what': what, 'by_id': ctx['uid'], 'by_name': ctx['name'], 'at': stamp(), 'status': '접수', 'tech': who, 'access': access if got['kind'] in LOCKED_KINDS else '',
          'was': (d.get('status') or '사용') if got['target'] and d.get('qty', 1) == 1 else ''}
     if got['target']:
         _set_status(db, f'고장 접수 {no}번', got['target'], '점검 필요', only=('사용', '보관'))
@@ -416,7 +424,7 @@ def change_tech(db, who, data):
 
 # ------------------------------------------------------------------ what leaves the school
 def outgoing(db, t, names):
-    """One ticket as the technician sees it. A device named after a teacher is called by its kind instead."""
+    """One ticket as the technician sees it, with the reporter's name. A device named after a teacher is called by its kind instead."""
     name = t['name'] if not any(n in t['name'] for n in names) else t['kind']
     place = t['place']
     for n in names:
@@ -427,7 +435,7 @@ def outgoing(db, t, names):
         for p in db.execute("SELECT * FROM fx_tickets WHERE target=? AND id<>? AND status IN ('완료','수리 불가') ORDER BY no DESC LIMIT 3", (t['target'], t['id'])):
             fix = db.execute("SELECT text FROM fx_notes WHERE ticket=? AND text<>'' ORDER BY at DESC, rowid DESC LIMIT 1", (p['id'],)).fetchone()
             past.append({'date': p['ended'][:10], 'status': p['status'], 'what': p['what'][:200], 'fix': fix['text'][:200] if fix else ''})
-    out = {'id': t['id'], 'no': t['no'], 'tech': t['tech'], 'kind': t['kind'], 'name': name, 'model': t['model'], 'mgmt': t['mgmt'], 'place': place, 'what': t['what'],
+    out = {'id': t['id'], 'no': t['no'], 'tech': t['tech'], 'kind': t['kind'], 'name': name, 'model': t['model'], 'mgmt': t['mgmt'], 'place': place, 'what': t['what'], 'by': t['by_name'], 'access': ACCESS.get(t['access'], ''),
            'at': _ms(t['at']), 'status': t['status'], 'visit': t['visit'], 'notes': thread, 'past': past}
     while len(json.dumps(out, ensure_ascii=False).encode()) > MAX_BYTES and (out['past'] or out['notes']):
         (out['past'] or out['notes']).pop(-1 if out['past'] else 0)
@@ -531,9 +539,10 @@ def sync(store):
             l = link(db, box)
             if not l.get('on'):
                 return ''
-        problem = ''
+        problem, old = '', False
         try:
             got = exchange(l['url'], l['key'])
+            old = got.get('version') != relay.VERSION
             with store.connect() as db:
                 seen = take(db, box, got.get('notes') or [])
                 db.commit()
@@ -551,7 +560,7 @@ def sync(store):
             problem = str(e)
         with store.connect() as db:
             if link(db, box).get('on'):
-                _put(db, SYNC, {'at': stamp(), 'error': problem})
+                _put(db, SYNC, {'at': stamp(), 'error': problem, 'old': old})
                 db.commit()
         return problem
 

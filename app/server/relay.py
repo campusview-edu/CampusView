@@ -9,7 +9,7 @@ random token; the script stores only its SHA-256, so the script's storage alone 
 """
 import json
 
-VERSION = 1
+VERSION = 2          # raise it whenever CODE or PAGE changes: the settings then ask for the new code
 
 CODE = r'''// CampusView 기사님 연결 (학교 구글 계정의 Apps Script에 붙여 넣는 코드)
 // 이 코드에는 우리 학교 서버의 연결 열쇠가 들어 있습니다. 다른 사람에게 보내지 마세요.
@@ -124,7 +124,7 @@ function call(name, args, done) {
 }
 function card(t) {
   var ended = END.indexOf(t.status) >= 0;
-  var rows = [['위치', t.place], ['기기', [t.kind, t.name].filter(function (x, i, a) { return x && a.indexOf(x) === i; }).join(' · ')], ['모델', t.model], ['관리번호', t.mgmt], ['접수', when(t.at)], ['방문', t.visit && day(t.visit)]];
+  var rows = [['위치', t.place], ['기기', [t.kind, t.name].filter(function (x, i, a) { return x && a.indexOf(x) === i; }).join(' · ')], ['모델', t.model], ['관리번호', t.mgmt], ['신청자', t.by], ['비밀번호', t.access], ['접수', when(t.at)], ['방문', t.visit && day(t.visit)]];
   var notes = t.notes.map(function (n) { return '<li><b>' + h(n.side === 'tech' ? n.name : '학교') + '</b> <span class="soft">' + when(n.at) + (n.status ? ' · ' + h(n.status) : '') + (n.visit ? ' · ' + day(n.visit) + ' 방문' : '') + (n.waiting ? ' · 학교로 보내는 중' : '') + '</span>' + (n.text ? '<div class="text">' + h(n.text) + '</div>' : '') + '</li>'; }).join('');
   var past = (t.past || []).map(function (p) { return '<li><span class="soft">' + day(p.date) + ' · ' + h(p.status) + '</span><div class="text">' + h(p.what) + (p.fix ? '<br>→ ' + h(p.fix) : '') + '</div></li>'; }).join('');
   return '<section class="card" data-id="' + h(t.id) + '"><div class="top"><h2>' + h(t.place || t.name || t.kind) + '</h2><span class="pill' + (ended ? ' end' : '') + '">' + h(t.status) + '</span></div><p class="soft">접수 ' + t.no + '번</p><p class="what">' + h(t.what) + '</p><dl>' +

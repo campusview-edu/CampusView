@@ -16,6 +16,7 @@ window.CampusFaults = (function () {
     <form class="ui-form" id="ffForm"><div id="ffPick"><label class="ui-field">어떤 기기인가요<input id="ffSearch" autocomplete="off" placeholder="교실, 기기 이름, 관리번호로 찾기"></label><ul class="ri-list" id="ffFound"></ul>
         <details id="ffOther"><summary>목록에 없는 기기예요</summary><div class="ui-fields"><label class="ui-field">종류<select id="ffKind"></select></label><label class="ui-field">기기가 있는 곳<input id="ffPlace" maxlength="100" placeholder="예: 본관 2층 2-3 교실"></label></div></details></div>
       <label class="ui-field">어떻게 안 되나요<textarea id="ffWhat" rows="3" maxlength="500" required placeholder="예: 전원은 켜지는데 화면이 나오지 않습니다."></textarea><small id="ffNote"></small></label>
+      <label class="ui-field" id="ffLock" hidden>컴퓨터 비밀번호는 어떻게 할까요<select id="ffAccess"></select><small>비밀번호 자체는 어디에도 적지 마세요.</small></label>
       <p class="ui-status" id="ffSay" role="status"></p><div class="ui-actions"><button type="button" id="ffCancel">취소</button><button class="primary" id="ffSend">신고하기</button></div></form></dialog>`);
   function note(id, text, bad) { el(id).textContent = text || ''; el(id).classList.toggle('bad', !!bad); }
   function got(next) { data = next; card(); if (el('fxList').open) draw(); window.dispatchEvent(new CustomEvent('campus-faults-changed')); }
@@ -28,11 +29,14 @@ window.CampusFaults = (function () {
     if (!usable()) return;
     if (!data.kinds.length) { try { await load(); } catch (e) { return alert(e.message); } }
     el('ffKind').innerHTML = '<option value="">고르세요</option>' + data.kinds.map(k => `<option>${h(k)}</option>`).join('');
+    el('ffAccess').innerHTML = '<option value="">고르세요</option>' + Object.entries(data.access || {}).map(([k, t]) => `<option value="${h(k)}">${h(t)}</option>`).join('');
     for (const i of ['ffSearch', 'ffWhat', 'ffPlace']) el(i).value = ''; el('ffOther').open = false; note('ffSay', '');
     el('ffNote').textContent = data.linked ? '기사님에게도 전달될 수 있습니다. 학생 이름이나 비밀번호는 적지 마세요.' : '학생 이름이나 비밀번호는 적지 마세요.';
     choose(all().find(d => d.id === id) || null); find(); el('fxForm').showModal(); el(target ? 'ffWhat' : 'ffSearch').focus();
   }
-  function choose(d) { target = d; el('ffPick').hidden = !!d; el('ffWhich').innerHTML = d ? `${h(d.name)} · ${h(D().where(d))} <button type="button" id="ffChange">다른 기기</button>` : ''; }
+  function choose(d) { target = d; el('ffPick').hidden = !!d; el('ffWhich').innerHTML = d ? `${h(d.name)} · ${h(D().where(d))} <button type="button" id="ffChange">다른 기기</button>` : ''; lock(); }
+  const lock = () => { const on = (data.locked || []).includes(target ? target.kind : el('ffKind').value); el('ffLock').hidden = !on; el('ffAccess').required = on; };
+  el('ffKind').onchange = lock;
   function find() {
     const q = el('ffSearch').value.replace(/\s/g, '').toLowerCase();
     const hits = q ? all().filter(d => [d.name, d.kind, d.mgmtNo, D().where(d)].join(' ').replace(/\s/g, '').toLowerCase().includes(q)) : [];
@@ -46,7 +50,7 @@ window.CampusFaults = (function () {
     if (!target && !(el('ffKind').value && el('ffPlace').value.trim())) return note('ffSay', '기기를 고르거나, 목록에 없는 기기의 종류와 있는 곳을 적어 주세요.', true);
     el('ffSend').disabled = true;
     try {
-      const out = await post('report', { ...(target ? { target: target.id } : { kind: el('ffKind').value, place: el('ffPlace').value }), what: el('ffWhat').value });
+      const out = await post('report', { ...(target ? { target: target.id } : { kind: el('ffKind').value, place: el('ffPlace').value }), what: el('ffWhat').value, access: el('ffLock').hidden ? '' : el('ffAccess').value });
       el('fxForm').close(); got(out); D()?.reload?.(); flash('신고했습니다. 진행 상황은 홈의 「고장 신고」에 나옵니다.');
     } catch (err) { note('ffSay', err.message, true); } finally { el('ffSend').disabled = false; }
   };
@@ -65,7 +69,7 @@ window.CampusFaults = (function () {
   function one(t) {
     const line = n => `<li><div><b>${h(n.name)}</b>${n.side === 'tech' ? ' <span class="ui-pill">기사님</span>' : ''} <small>${nice(n.at)} ${n.at.slice(11, 16)}${n.status ? ` · ${h(n.status)}` : ''}${n.visit ? ` · ${nice(n.visit)} 방문` : ''}</small>${n.text ? `<p class="fx-text">${h(n.text)}</p>` : ''}</div></li>`;
     el('flBody').innerHTML = `<div class="fx-head"><h2>${h(t.place || '위치 미지정')} ${h(t.name)}</h2>${pill(t)}</div><p class="ui-note">${h([t.kind !== t.name && t.kind, t.model, t.mgmt].filter(Boolean).join(' · '))}</p><p class="fx-what fx-text">${h(t.what)}</p>
-      <p class="ui-note">${nice(t.at)} ${h(t.by)} 신고${t.techName ? ` · ${h(t.techName)} 담당` : ''}${t.visit && t.open ? ` · ${nice(t.visit)} 방문 예정` : ''}</p>${t.notes.length ? `<ul class="ri-list">${t.notes.map(line).join('')}</ul>` : ''}
+      <p class="ui-note">${nice(t.at)} ${h(t.by)} 신고${t.access ? ` · 비밀번호: ${h(t.access)}` : ''}${t.techName ? ` · ${h(t.techName)} 담당` : ''}${t.visit && t.open ? ` · ${nice(t.visit)} 방문 예정` : ''}</p>${t.notes.length ? `<ul class="ri-list">${t.notes.map(line).join('')}</ul>` : ''}
       ${data.runs ? `<form class="ui-form" data-fx-form><div class="ui-fields"><label class="ui-field">진행 상태<select name="status"><option value="">그대로 두기</option>${data.statuses.filter(s => s !== t.status).map(s => `<option>${h(s)}</option>`).join('')}</select></label><label class="ui-field">방문할 날<input type="date" name="visit"></label></div>
         <label class="ui-field">적을 내용<textarea name="text" rows="2" maxlength="500" placeholder="${t.tech && data.linked ? '기사님에게도 보입니다' : '신고한 선생님에게 보입니다'}"></textarea></label>
         ${data.techs.length ? `<label class="ui-field">기사님<select name="tech"><option value="">맡기지 않음 (학교 안에서 처리)</option>${data.techs.map(x => `<option value="${h(x.id)}" ${x.id === t.tech ? 'selected' : ''}>${h(x.name)}</option>`).join('')}</select></label>` : ''}
@@ -73,7 +77,7 @@ window.CampusFaults = (function () {
       : `<form class="ui-form" data-fx-form><label class="ui-field">덧붙일 내용<textarea name="text" rows="2" maxlength="500"></textarea></label><div class="ui-actions">${t.open ? '<button type="button" data-fx-status="취소">신고 취소</button>' : '<button type="button" data-fx-status="접수">아직 안 돼요. 다시 신고</button>'}<button class="primary">덧붙이기</button></div></form>`}`;
   }
   const act = async (fn, done) => { note('flSay', ''); try { got(await fn()); if (done) note('flSay', done); D()?.reload?.(); } catch (e) { note('flSay', e.message, true); } };
-  const sms = t => [`[기기 고장] 접수 ${t.no}번`, `위치: ${t.place || '미지정'}`, `기기: ${[t.kind, t.model, t.mgmt].filter(Boolean).join(' / ')}`, `증상: ${t.what}`, data.contact && `연락: ${data.contact}`].filter(Boolean).join('\n');
+  const sms = t => [`[기기 고장] 접수 ${t.no}번`, `위치: ${t.place || '미지정'}`, `기기: ${[t.kind, t.model, t.mgmt].filter(Boolean).join(' / ')}`, `증상: ${t.what}`, `신청자: ${t.by}`, t.access && `비밀번호: ${t.access}`, data.contact && `연락: ${data.contact}`].filter(Boolean).join('\n');
   async function copy(text, done, say) { try { await navigator.clipboard.writeText(text); say(done); } catch { prompt('아래 내용을 복사하세요(Ctrl+C).', text); } }
   el('fxList').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return; const t = data.tickets.find(x => x.id === shown);
@@ -129,14 +133,14 @@ window.CampusFaults = (function () {
     el('fsBox').innerHTML = `<h4>1. 기사님</h4>${S.techs.length ? `<ul class="ri-list">${S.techs.map(x => (editing === x.id ? `<li>${techForm(x)}</li>` : `<li><span><b>${h(x.name)}</b> <small>${h(x.kinds.length === S.kinds.length ? '모든 기기' : x.kinds.join(', ') || '맡는 기기 없음')}</small></span><span class="ui-actions">${x.link ? `<button type="button" data-fs-link="${h(x.id)}">링크 복사</button><button type="button" data-fs-renew="${h(x.id)}">새 링크</button>` : ''}<button type="button" data-fs-edit="${h(x.id)}">고치기</button><button type="button" data-fs-remove="${h(x.id)}">빼기</button></span></li>`)).join('')}</ul>` : '<p class="ui-empty">등록한 기사님이 없습니다.</p>'}
       ${editing === 'new' ? techForm() : '<button type="button" data-fs="new">＋ 기사님 추가</button>'}
       <h4>2. 학교 밖으로 연결</h4>${S.trial ? '<p class="ui-note">체험 학교에서는 밖으로 연결하지 않습니다. 우리 학교에서 관리자로 로그인하면 여기서 연결합니다.</p>' : on ? `<p>${S.sync?.error ? `<span class="ui-pill bad">문제 있음</span> ${h(S.sync.error)}` : `<span class="ui-pill good">연결됨</span> ${S.sync ? `${nice(S.sync.at)} ${S.sync.at.slice(11, 16)}에 마지막으로 맞췄습니다. 1분마다 맞춥니다.` : ''}`}</p>
-        <p class="ui-note">기사님마다 [링크 복사]를 눌러 문자나 메신저로 보내세요. 설치 없이 링크만 열면 됩니다. 링크를 잃어버렸으면 [새 링크]를 누르세요. 앞의 링크는 막힙니다.</p><div class="ui-actions ri-go"><button type="button" data-fs="code">코드 다시 복사</button><button type="button" data-fs="unlink">연결 끊기</button></div>` : `
+        <p class="ui-note">기사님마다 [링크 복사]를 눌러 문자나 메신저로 보내세요. 설치 없이 링크만 열면 됩니다. 링크를 잃어버렸으면 [새 링크]를 누르세요. 앞의 링크는 막힙니다.</p>${S.sync?.old ? '<p class="ui-status bad">구글에 붙여 넣은 코드가 이전 버전입니다. [코드 다시 복사]로 프로젝트의 글을 바꾸고 저장한 뒤, 「배포 → 배포 관리」에서 연필 단추를 눌러 버전을 「새 버전」으로 골라 배포하세요. 주소와 기사님 링크는 그대로입니다.</p>' : ''}<div class="ui-actions ri-go"><button type="button" data-fs="code">코드 다시 복사</button><button type="button" data-fs="unlink">연결 끊기</button></div>` : `
         <p>학교 서버를 밖에 열지 않으려고, 학교 구글 계정에 작은 우편함을 하나 둡니다. 서버가 1분마다 우편함에 접수를 넣고 기사님의 답을 꺼내 옵니다. 돈은 들지 않습니다.</p>
         <ol class="fx-steps"><li><button type="button" data-fs="code">코드 복사</button> 를 누릅니다. 우리 학교 열쇠가 든 코드이니 다른 사람에게 보내지 마세요.</li>
           <li>학교 공용 구글 계정으로 <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener noreferrer">구글 Apps Script 새 프로젝트</a>를 열고, 있던 글을 모두 지운 뒤 붙여 넣고 저장합니다.</li>
           <li>오른쪽 위 「배포 → 새 배포」에서 유형을 「웹 앱」으로 고릅니다. 「다음 사용자 인증 정보로 실행」은 <b>나</b>, 「액세스 권한이 있는 사용자」는 <b>모든 사용자</b>로 둡니다. 「Google 계정이 있는 모든 사용자」를 고르면 연결되지 않습니다.</li>
           <li>「배포」를 누르고 권한을 허용합니다. 확인되지 않은 앱이라는 화면이 나오면 「고급」을 눌러 이어서 합니다. 방금 직접 만든 프로젝트라서 나오는 화면입니다. 메일 보내기 권한은 기사님에게 새 접수를 알릴 때만 씁니다.</li><li>마지막에 나오는 웹 앱 주소를 붙여 넣습니다.</li></ol>
         <form class="ui-form" data-fs-url><label class="ui-field">웹 앱 주소<input name="url" type="url" required placeholder="https://script.google.com/macros/s/…/exec"></label><div class="ui-actions"><button class="primary">연결 확인</button></div></form>`}
-      <details><summary>학교 밖으로 나가는 내용</summary><p>기사님에게 맡긴 접수의 번호, 위치, 기기 종류·이름·모델·관리번호, 증상, 주고받은 글과 날짜, 학교 이름과 아래 연락처입니다. 신고한 선생님 이름, 교직원 명단, IP 주소, 일련번호, CCTV, 지도는 보내지 않습니다. 증상과 글은 적은 그대로 나갑니다. 끝난 접수는 14일 뒤 우편함에서 지웁니다.</p></details>
+      <details><summary>학교 밖으로 나가는 내용</summary><p>기사님에게 맡긴 접수의 번호, 위치, 기기 종류·이름·모델·관리번호, 증상, 신청자 이름, 비밀번호를 어떻게 할지, 주고받은 글과 날짜, 학교 이름과 아래 연락처입니다. 그 밖의 교직원 명단, IP 주소, 일련번호, CCTV, 지도는 보내지 않습니다. 증상과 글은 적은 그대로 나갑니다. 끝난 접수는 14일 뒤 우편함에서 지웁니다.</p></details>
       <h4>3. 기사님이 전화할 곳</h4><form class="ui-form" data-fs-contact><label class="ui-field">연락처 <small>비워도 됩니다</small><input name="contact" maxlength="60" value="${h(S.contact)}" placeholder="예: 정보부 내선 123"></label><div class="ui-actions"><button>연락처 저장</button></div></form>`;
   }
   el('fsBox').addEventListener('click', async e => {
