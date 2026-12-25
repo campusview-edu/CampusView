@@ -53,7 +53,7 @@
   .layout{min-height:calc(100vh - 77px)}
   #hmTodo{border-color:#fcd34d;background:#fffbeb;color:#92400e}
   #settingsDialog{max-width:860px;width:92%}
-  .hm-set{display:grid;grid-template-columns:180px 1fr;gap:22px;margin-top:16px;min-height:380px}
+  .hm-set{display:grid;grid-template-columns:212px 1fr;gap:22px;margin-top:16px;min-height:380px}
   #setMenu{display:flex;flex-direction:column;gap:4px;border-right:1px solid var(--line);padding-right:12px}
   #setMenu button{border:0;text-align:left;padding:10px 12px}#setMenu button.on{background:#e8f0ff;color:var(--accent);font-weight:600}
   .hm-set-body section>h3{margin:0 0 8px;font-size:16px}.hm-set-body section>p.hm-lead{color:var(--muted);margin:0 0 12px}

@@ -342,7 +342,7 @@ def overview(db, ctx):
             done = {r['staff_id'] for r in db.execute('SELECT staff_id FROM cl_answers WHERE item_id=?', (item['id'],))}
             made.append({**view, 'own': item['owner'] == ctx['uid'], 'total': len(to | done), 'done': len(done),
                          'wipe': '' if item['wiped'] else wipe_day(item).isoformat()})
-    return {'signedIn': bool(ctx['uid']), 'admin': ctx['admin'], 'blocked': ctx['blocked'], 'csrfToken': ctx['csrf'][0], 'inbox': inbox, 'made': made[::-1],
+    return {'signedIn': bool(ctx['uid']), 'admin': ctx['admin'], 'blocked': ctx['blocked'], 'csrfToken': ctx['csrf'][0], 'inbox': inbox, 'made': [x for x in made if not x['closed']] + [x for x in made[::-1] if x['closed']],
             'count': sum(1 for x in inbox if x['asked'] and not x['closed'] and not x['mine']),
             'keeps': KEEPS, 'keep': KEEP, 'types': sorted(FILE_TYPES), 'maxFile': training.MAX_PDF, 'maxXlsx': MAX_XLSX}
 

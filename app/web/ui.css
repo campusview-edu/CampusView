@@ -190,7 +190,7 @@ body .hm-set-body :is(#snForm,details) button{margin-top:var(--spacing-2)}.hm-ho
 
 /* 정보화기기·프린터: 표는 흰 바탕, 상태는 손볼 것만 색, 파일 일은 등록 단추 아래 한 줄 */
 body .dv-scroll{background:var(--color-background-surface);border-color:var(--color-border)}
-body .dv-scroll td{white-space:normal}@media(min-width:761px){:is(#assetDialog,#printerDialog)>.dv-scroll table{min-width:720px}}body :is(.dvx,#printerDialog) .dv-scroll td:last-child:not(:only-child){white-space:nowrap;text-align:right}body td .ui-button{min-height:32px;font-size:var(--font-size-sm)}
+body .dv-scroll td{white-space:normal}@media(min-width:761px){:is(#assetDialog>.dv-scroll,#printerDialog>.dv-scroll,.list-section>.table-wrap) table{min-width:720px}}body :is(.dvx,#printerDialog) .dv-scroll td:last-child:not(:only-child){white-space:nowrap;text-align:right}body td .ui-button{min-height:32px;font-size:var(--font-size-sm)}
 body .dv-scroll :is(.dv-pill,td:first-child,td:nth-child(3)){white-space:nowrap}
 body td :is(.dv-muted,.st-muted){font-weight:400}
 .dv-chips{display:flex;flex-wrap:wrap;gap:var(--spacing-1) var(--spacing-5);margin:var(--spacing-3) 0;color:var(--color-text-secondary)}.dv-chips b{color:var(--color-text-primary);font-weight:600}
@@ -299,11 +299,12 @@ body .mk-move{margin-top:var(--spacing-1);border-style:dashed;border-color:var(-
   body .sidebar-bottom{display:none}body :is(.sidebar .nav,.header-right button){font-size:var(--font-size-base)}body .sidebar .nav{flex:none;width:auto;margin:0;gap:var(--spacing-2)}
   .ui-row{grid-template-columns:minmax(0,1fr) auto}.ui-row>div:not(.ui-row-actions){grid-column:1/-1;grid-row:2}.ui-row-actions{flex-wrap:wrap}.ui-row.wide>div:not(.ui-row-actions){grid-row:auto;grid-column:auto}
   .ui-fields{grid-template-columns:minmax(0,1fr)}
-  /* 기기·프린터 표: 휴대폰에서는 한 대를 한 덩어리로 놓아 단추가 화면 안에 있게 합니다 */
-  :is(#assetDialog,#printerDialog)>.dv-scroll :is(table,tbody){display:block}:is(#assetDialog,#printerDialog)>.dv-scroll thead{display:none}
-  :is(#assetDialog,#printerDialog)>.dv-scroll tr{display:flex;flex-wrap:wrap;gap:var(--spacing-1) var(--spacing-4);padding:var(--spacing-3);border-top:1px solid var(--color-border)}
-  body :is(#assetDialog,#printerDialog)>.dv-scroll td{display:block;padding:0;border:0}body :is(#assetDialog,#printerDialog)>.dv-scroll td:not([data-l]){flex:1 0 100%}body :is(#assetDialog,#printerDialog)>.dv-scroll td:last-child:not(:only-child){margin-top:var(--spacing-2);text-align:left}
-  :is(#assetDialog,#printerDialog)>.dv-scroll td[data-l]:empty{display:none}:is(#assetDialog,#printerDialog)>.dv-scroll td[data-l]::before{content:attr(data-l) ' ';color:var(--color-text-secondary)}
+  /* 기기·프린터·CCTV 표: 휴대폰에서는 한 대를 한 덩어리로 놓아 단추가 화면 안에 있게 합니다 */
+  :is(#assetDialog>.dv-scroll,#printerDialog>.dv-scroll,.list-section>.table-wrap) :is(table,tbody){display:block}:is(#assetDialog>.dv-scroll,#printerDialog>.dv-scroll,.list-section>.table-wrap) thead{display:none}
+  :is(#assetDialog>.dv-scroll,#printerDialog>.dv-scroll,.list-section>.table-wrap) tr{display:flex;flex-wrap:wrap;gap:var(--spacing-1) var(--spacing-4);padding:var(--spacing-3);border-top:1px solid var(--color-border)}
+  body :is(#assetDialog>.dv-scroll,#printerDialog>.dv-scroll,.list-section>.table-wrap) td{display:block;padding:0;border:0}body :is(#assetDialog>.dv-scroll,#printerDialog>.dv-scroll,.list-section>.table-wrap) td:not([data-l]){flex:1 0 100%}body :is(#assetDialog>.dv-scroll,#printerDialog>.dv-scroll,.list-section>.table-wrap) td:last-child:not(:only-child){margin-top:var(--spacing-2);text-align:left}
+  :is(#assetDialog>.dv-scroll,#printerDialog>.dv-scroll,.list-section>.table-wrap) td[data-l]:empty{display:none}:is(#assetDialog>.dv-scroll,#printerDialog>.dv-scroll,.list-section>.table-wrap) td[data-l]::before{content:attr(data-l) ' ';color:var(--color-text-secondary)}
+  body .list-section>.table-wrap{max-height:none}body .list-section #rows td:not([data-l]):first-child:not(:only-child){flex:none;font-weight:600}body .list-section #rows td:nth-child(2){flex:1 0 80%;font-weight:600}.list-section>.table-wrap td[data-l] small{display:inline;margin-left:var(--spacing-1)}
   body #homeView :is(.ui-link,.hm-links button,.hm-links a){min-height:var(--size-element)}
   .hm-day{display:block}.hm-day .free{display:none}.hm-day li{display:grid;grid-template-columns:88px minmax(0,1fr) auto;gap:var(--spacing-2);align-items:baseline;min-height:0;border-left:2px solid transparent;border-top:0}.hm-day li~li{border-top:1px solid var(--color-border)}.hm-day b{margin:0}.hm-day .now{border-left-color:var(--color-accent)}
   .hm-search kbd{display:none}body #homeView .hm-main :is(.ui-row,.al-item){grid-template-columns:64px minmax(0,1fr) auto}body #homeView .hm-main .ui-row>div:not(.ui-row-actions){grid-column:auto;grid-row:auto}

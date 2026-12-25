@@ -105,7 +105,11 @@
     if (was && was !== name) native.close.call(dialog(was));
     body.classList.add('ui-screen-on');
     const d = dialog(name);
-    if (!d.open) { native.show.call(d); window.scrollTo(0, 0); }
+    if (!d.open) {
+      native.show.call(d); window.scrollTo(0, 0);
+      // 손가락으로 쓰는 기기에서는 브라우저가 첫 칸을 골라 자판을 올리지 않게 합니다.
+      if (matchMedia('(pointer:coarse)').matches && d.contains(document.activeElement)) document.activeElement.blur();
+    }
     if (location.hash !== '#' + name) window.history.pushState(null, '', '#' + name);
     mark();
   }
