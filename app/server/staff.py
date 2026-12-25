@@ -91,7 +91,7 @@ def _token_hash(token):
 
 
 # ------------------------------------------------------------------ storage
-def initialize(db, key_path, seed_path=None):
+def initialize(db, key_path, seed_path=None, blank=False):
     """Create tables, open the encryption key and load the sample seed once. Returns (vault, problem)."""
     db.executescript('''
         CREATE TABLE IF NOT EXISTS staff(id TEXT PRIMARY KEY, payload TEXT NOT NULL, secret TEXT,
@@ -122,7 +122,10 @@ def initialize(db, key_path, seed_path=None):
         else:
             db.execute("INSERT INTO settings VALUES('staffVaultCheck',?)", (box.encrypt('campusview'),))
     if box and seed_path and Path(seed_path).exists() and not db.execute("SELECT 1 FROM settings WHERE key='staffSeeded'").fetchone():
-        load_seed(db, box, json.loads(Path(seed_path).read_text(encoding='utf-8')))
+        seed = json.loads(Path(seed_path).read_text(encoding='utf-8'))
+        if blank:                  # a real school that starts empty keeps only the general 온보딩 list
+            seed = {'onboarding': [x for x in seed.get('onboarding', []) if x.get('sample', True) is False]}
+        load_seed(db, box, seed)
     return box, problem
 
 
@@ -291,7 +294,8 @@ def current(handler, db):
     """The signed-in staff member's row, or None."""
     try:
         cookie = SimpleCookie(handler.headers.get('Cookie', ''))
-        token = cookie[COOKIE].value if COOKIE in cookie else ''
+        name = handler.cookie_name(COOKIE)
+        token = cookie[name].value if name in cookie else ''
     except Exception:
         token = ''
     if not token:
@@ -302,6 +306,13 @@ def current(handler, db):
     if not row or json.loads(row['payload']).get('active') is False:
         return None
     return row
+
+
+def issue_session(db, sid):
+    token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    db.execute('DELETE FROM staff_sessions WHERE expires <= ?', (time.time(),))
+    db.execute('INSERT INTO staff_sessions VALUES(?,?,?,?)', (_token_hash(token), sid, csrf, time.time() + SESSION_SECONDS))
+    return token, csrf
 
 
 def viewer_tier(handler, db):
@@ -316,7 +327,7 @@ def viewer_tier(handler, db):
 
 
 def cookie(handler, token, age=SESSION_SECONDS):
-    return f'{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}' + ('; Secure' if handler.server.tls else '')
+    return f'{handler.cookie_name(COOKIE)}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}' + ('; Secure' if handler.server.tls else '')
 
 
 def log_access(db, handler, who, action, detail=''):
@@ -612,9 +623,7 @@ def _login(handler, db, data):
         db.execute('UPDATE staff SET pw_salt=?, pw_hash=?, registered_at=? WHERE id=? AND pw_hash IS NULL',
                    (salt, _hash(new, salt), now(), sid))
         log_access(db, handler, sid, '등록', '초기 비밀번호를 본인 비밀번호로 변경(초기 비밀번호 폐기)')
-    token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-    db.execute('DELETE FROM staff_sessions WHERE expires <= ?', (time.time(),))
-    db.execute('INSERT INTO staff_sessions VALUES(?,?,?,?)', (_token_hash(token), sid, csrf, time.time() + SESSION_SECONDS))
+    token, csrf = issue_session(db, sid)
     log_access(db, handler, sid, '로그인', '')
     db.commit()
     _forgive(handler)

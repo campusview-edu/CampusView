@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import unquote, urlsplit, parse_qs
 
 ROOT = Path(__file__).resolve().parent.parent
 import importlib.util
@@ -79,6 +79,9 @@ pcs.bind(staff, devices, reminders, features)
 roster = _module('roster')
 roster.bind(staff, timetable)
 grants = _module('grants')
+demo = _module('demo')
+setup = _module('setup')
+setup.bind(timetable, grants)
 grants.bind(staff, timetable, features)
 staff.grants = features.grants = timetable.grants = grants
 SCHEMA = 'campusview-v3'
@@ -144,8 +147,9 @@ HASH_ROUNDS = 600_000
 COOKIE = 'campus_session'
 VIEW_COOKIE = 'campus_view'   # shared viewing password session (read-only, never admin)
 OPEN_PATHS = {'/api/session', '/api/plans/branding', '/api/plans/logo', '/api/version'}
-# 처음 설정 순서표: 관리자가 끝냄으로 표시하는 단계. admin·lock·lan은 서버가 상태를 보고 스스로 채웁니다.
-SETUP_STEPS = ('admin', 'brand', 'features', 'lock', 'staff', 'timetable', 'lan')
+SCHOOL_FILES = {'school.js', 'data.js', 'school-plan.png', 'school-logo.png'}      # 학교마다 다른 화면 자료
+SAMPLE_FILES = {'staff.xlsx': '예시_교직원명렬.xlsx', 'timetable.xlsx': '예시_시간표.xlsx', 'assets.xlsx': '예시_정보화기기_관리대장.xlsx',
+                'hours.xlsx': '예시_시수표.xlsx', 'curriculum.xlsx': '예시_교육과정_편제표.xlsx'}
 LOCKED_FILES = {'/data.js', '/school-plan.png'}
 GUEST_COOKIE = 'campusview_guest'   # 「로그인 없이 보기」를 고른 브라우저(로그인 창을 건너뜀)
 TYPES = {'classroom', 'stairs', 'corridor', 'restroom', 'office', 'other', 'door'}
@@ -309,9 +313,9 @@ def validate_state(data):
     if any(type(c.get('f')) is int and c['f'] < 0 and c['positionStatus'] != '미배치' and basements.get(c['b'], 0) < -c['f'] for c in cameras): return False
     return True
 
-def load_seed():
+def load_seed(folder=None):
     """학교 시드(server/seed.json)를 읽어 v3로 올린 사본을 돌려준다. 시드가 없거나 구조가 비어 있으면 최소 기본(건물 1개, 통로 0개)."""
-    path = ROOT / 'server/seed.json'
+    path = (folder or ROOT / 'server') / 'seed.json'
     try:
         seed = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
     except OSError:
@@ -340,23 +344,41 @@ def seed_problem(seed):
 _default_cache = {}
 
 
-def default_structure():
+def default_structure(folder=None):
     """기본 구조 = 학교 시드의 structure. 화면의 「최초 구조로 복원」과 새 건물 색 기준이 된다. 시드가 쓸 수 없으면 최소 기본.
     시드 파일이 바뀔 때만 다시 읽는다."""
-    path = ROOT / 'server/seed.json'
+    folder = folder or ROOT / 'server'
     try:
-        stamp = path.stat().st_mtime_ns
+        stamp = (folder / 'seed.json').stat().st_mtime_ns
     except OSError:
         stamp = None
-    if _default_cache.get('stamp') != stamp or 'value' not in _default_cache:
+    kept = _default_cache.get(folder)
+    if kept is None or kept[0] != stamp:
         try:
-            structure = load_seed()['structure']
+            structure = load_seed(folder)['structure']
             if validate_structure(structure) is None:
                 raise RuntimeError('unusable structure')
         except (RuntimeError, OSError):
             structure = json.loads(json.dumps(MINIMAL_STRUCTURE))
-        _default_cache.update(stamp=stamp, value=structure)
-    return json.loads(json.dumps(_default_cache['value']))
+        kept = _default_cache[folder] = (stamp, structure)
+    return json.loads(json.dumps(kept[1]))
+
+
+def sample_package():
+    """이 설치본의 학교 자료가 가상 학교이고, 체험용 자료가 따로 들어 있는지. 그렇다면 실제 사용은 빈 학교로 시작한다."""
+    try:
+        return (ROOT / 'demo/seed.json').read_bytes() == (ROOT / 'server/seed.json').read_bytes()
+    except OSError:
+        return False
+
+
+# 빈 학교의 화면 자료: 가상 학교의 교실 이름·교표·안내도가 실제 학교 화면에 보이지 않게 한다.
+BLANK_FILES = {
+    '/school.js': ('text/javascript; charset=utf-8', b'window.CAMPUS_SCHOOL={"blank":true};\n'),
+    '/data.js': ('text/javascript; charset=utf-8', b'window.CAMPUS_SEED = [];\n'),
+    '/school-plan.png': ('image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 420" width="900" height="420"><rect width="900" height="420" fill="#f5f7f9"/><text x="450" y="205" text-anchor="middle" font-family="Malgun Gothic,sans-serif" font-size="24" fill="#445564">아직 올린 학교 도면이 없습니다</text><text x="450" y="240" text-anchor="middle" font-family="Malgun Gothic,sans-serif" font-size="16" fill="#445564">관리자가 도면을 올리면 여기에 보입니다</text></svg>'.encode()),
+    '/school-logo.png': ('image/svg+xml', b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48"><path d="M24 6l20 10v4H4v-4zM8 22h32v18H8z" fill="#2563eb"/><path d="M14 27h5v5h-5zM29 27h5v5h-5zM21 30h6v10h-6z" fill="#fff"/></svg>'),
+}
 
 
 def canonical(data):
@@ -370,8 +392,10 @@ def credentials_valid(username, password):
     return isinstance(username, str) and re.fullmatch(r'[A-Za-z0-9_.-]{3,40}', username) and isinstance(password, str) and 12 <= len(password) <= 128
 
 class Store:
-    def __init__(self, path):
+    def __init__(self, path, package=None):
+        """package: 체험 학교의 자료 폴더. 없으면 이 설치본의 학교(server/seed.json 등)를 쓴다."""
         self.path = Path(path)
+        self.package = package
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.limit_lock = threading.Lock()
         self.attempts = {}
@@ -389,18 +413,20 @@ class Store:
             devices.initialize(db)
             # Sensitive staff fields are encrypted with a key kept beside the database file
             # (runtime/campus.key), never inside it, so a copied database alone stays unreadable.
-            self.staff_vault, self.staff_vault_problem = staff.initialize(db, self.path.with_name('campus.key'), ROOT / 'server/staff-seed.json')
-            timetable.initialize(db, ROOT / 'server/timetable-seed.json')
+            seeds = package or ROOT / 'server'
+            self.blank = package is None and self.starts_blank(db)
+            self.staff_vault, self.staff_vault_problem = staff.initialize(db, self.path.with_name('campus.key'), seeds / 'staff-seed.json', self.blank)
+            timetable.initialize(db, None if self.blank else seeds / 'timetable-seed.json')
             swaps.initialize(db)
             alerts.initialize(db)
             reminders.initialize(db)
             pcs.initialize(db)
             maker.initialize(db)
             training.initialize(db)
-            seed = load_seed()
+            seed = {'schema': SCHEMA, 'cameras': [], 'interiors': {}, 'structure': json.loads(json.dumps(MINIMAL_STRUCTURE))} if self.blank else load_seed(seeds)
             if not validate_state(seed):
                 raise RuntimeError('Invalid bundled seed' + seed_problem(seed))
-            if not db.execute('SELECT 1 FROM state WHERE id=1').fetchone():
+            if package is None and not self.blank and not db.execute('SELECT 1 FROM state WHERE id=1').fetchone():
                 plans.import_seed_assets(db, ROOT)
             db.execute('INSERT OR IGNORE INTO state VALUES(1,1,?,?,?)', (now(), '초기 자료', json.dumps(seed, ensure_ascii=False)))
         self.migrate_floors()
@@ -408,6 +434,19 @@ class Store:
             self.path.chmod(0o600)
         except OSError:
             pass
+
+    @staticmethod
+    def starts_blank(db):
+        """가상 학교가 들어 있는 설치본으로 새로 시작한 서버인지. 예전부터 쓰던 자료는 그대로 둔다."""
+        row = db.execute("SELECT value FROM settings WHERE key='schoolBase'").fetchone()
+        if row:
+            return row['value'] == 'blank'
+        blank = sample_package() and not db.execute('SELECT 1 FROM state WHERE id=1').fetchone()
+        db.execute("INSERT INTO settings VALUES('schoolBase',?)", ('blank' if blank else 'package',))
+        return blank
+
+    def default_structure(self):
+        return json.loads(json.dumps(MINIMAL_STRUCTURE)) if self.blank else default_structure(self.package)
 
     def migrate_floors(self):
         """1.2.8: 예전 층 자료(옥상 5, 지하는 B·D동 한 층)를 새 층 번호로 한 번만 바꾼다.
@@ -491,9 +530,40 @@ class Handler(BaseHTTPRequestHandler):
         # Never log credentials, cookies, or request bodies.
         pass
 
+    trial = None        # 체험 중인 브라우저의 사본(demo.py). 웹 요청을 받을 때마다 enter_trial이 정한다.
+
     @property
     def store(self):
-        return self.server.store
+        return self.trial['store'] if self.trial else self.server.store
+
+    def enter_trial(self, path):
+        """체험 쿠키가 있으면 이 요청을 그 브라우저의 가상 학교로 돌린다. 사본이 이미 없으면 실제 학교를 보여 주지 않고 끝났다고 알린다.
+        False면 답을 이미 보낸 것이다. 알림 프로그램(/api/agent/)은 체험과 무관하다."""
+        token = '' if path.startswith(('/api/agent/', '/api/trial/')) else demo.Trials.token(self.headers)
+        if not token:
+            return True
+        self.trial = self.server.trials.find(token)
+        if self.trial:
+            if demo.BLOCKED.fullmatch(path):
+                self.fail(403, demo.NOT_HERE)
+                return False
+            return True
+        if path.startswith('/api/') and path not in OPEN_PATHS:
+            self.fail(410, demo.ENDED)
+            return False
+        if path in ('/', '/index.html'):
+            self.send_static('welcome.html', self.trial_cookies(''))
+            return False
+        return True
+
+    def trial_cookies(self, token):
+        age, end = (demo.IDLE if token else 0), '; Secure' if self.server.tls else ''
+        return [f'{demo.COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}{end}',
+                f'{demo.MARK}={"trial" if token else ""}; Path=/; SameSite=Strict; Max-Age={age}{end}']
+
+    def cookie_name(self, name):
+        """체험의 로그인은 다른 이름으로 둔다. 체험을 끝내면 원래 로그인이 그대로 남아 있다."""
+        return name + '_trial' if self.trial else name
 
     def headers_common(self):
         self.send_header('Cache-Control', 'no-store')
@@ -508,8 +578,8 @@ class Handler(BaseHTTPRequestHandler):
         self.headers_common()
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(body)))
-        if cookie is not None:
-            self.send_header('Set-Cookie', cookie)
+        for value in [cookie] if isinstance(cookie, str) else cookie or []:
+            self.send_header('Set-Cookie', value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -517,7 +587,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(status, {'error': message})
 
     def session_cookie(self, token, age=SESSION_SECONDS):
-        return f'{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}' + ('; Secure' if self.server.tls else '')
+        return f'{self.cookie_name(COOKIE)}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}' + ('; Secure' if self.server.tls else '')
 
     def host(self):
         values = self.headers.get_all('Host') or []
@@ -587,23 +657,17 @@ class Handler(BaseHTTPRequestHandler):
     def session(self, db):
         try:
             cookie = SimpleCookie(self.headers.get('Cookie', ''))
-            token = cookie[COOKIE].value if COOKIE in cookie else ''
+            name = self.cookie_name(COOKIE)
+            token = cookie[name].value if name in cookie else ''
         except Exception:
             token = ''
         return db.execute('SELECT * FROM sessions WHERE token_hash=? AND expires>?', (hashlib.sha256(token.encode()).hexdigest(), time.time())).fetchone()
 
-    def setup_saved(self, db):
-        row = db.execute("SELECT value FROM settings WHERE key='setupSteps'").fetchone()
-        saved = json.loads(row['value']) if row else {}
-        return saved if isinstance(saved, dict) else {}
+    def server_address(self):
+        return self.server.server_address[0]
 
-    def setup_steps(self, db):
-        saved = self.setup_saved(db)
-        marked = {k: bool(v) for k, v in (saved.get('done') or {}).items() if k in SETUP_STEPS}
-        lan = not ipaddress.ip_address(self.server.server_address[0]).is_loopback
-        auto = {'admin': True, 'lock': bool(self.view_lock(db)), 'lan': lan}
-        done = {k: marked.get(k, False) or auto.get(k, False) for k in SETUP_STEPS}
-        return {'steps': list(SETUP_STEPS), 'done': done, 'auto': auto, 'hidden': bool(saved.get('hidden')), 'port': self.server.server_port}
+    def server_port(self):
+        return self.server.server_port
 
     def view_lock(self, db):
         row = db.execute("SELECT value FROM settings WHERE key='viewLock'").fetchone()
@@ -632,20 +696,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def needs_login_window(self, db):
         """잠금이 꺼져 있어도 로그인 창부터 보여 줄 때: 학교 설정이 켜져 있고, 아직 아무 방법으로도 들어오지 않은 브라우저."""
-        return self.login_screen(db) and not self.session(db) and staff.current(self, db) is None \
+        return not self.trial and self.login_screen(db) and not self.session(db) and staff.current(self, db) is None \
             and not self.viewer(db) and not self.chose_guest()
 
     def can_view(self, db):
-        return not self.view_lock(db) or bool(self.session(db)) or self.viewer(db) or staff.current(self, db) is not None
+        return bool(self.trial) or not self.view_lock(db) or bool(self.session(db)) or self.viewer(db) or staff.current(self, db) is not None
 
     def view_cookie(self, token, age=SESSION_SECONDS):
         return f'{VIEW_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}' + ('; Secure' if self.server.tls else '')
 
-    def send_static(self, name):
-        file = ROOT / 'dist' / name
+    def send_static(self, name, cookies=()):
+        file = (self.trial['store'].package if self.trial and name in SCHOOL_FILES else ROOT / 'dist') / name
         body = file.read_bytes()
         self.send_response(200); self.headers_common()
         self.send_header('Content-Type', (mimetypes.guess_type(file.name)[0] or 'application/octet-stream') + ('; charset=utf-8' if file.suffix in ('.html', '.js', '.css') else ''))
+        for value in cookies:
+            self.send_header('Set-Cookie', value)
         self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
 
     def send_bytes(self, body, kind):
@@ -676,10 +742,73 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return session
 
+    # ------------------------------------------------------------ 체험 학교(demo.py)
+    def first_visit(self):
+        """아직 관리자가 없는 서버: 로그인 창 대신 프로그램 소개와 체험·시작 단추를 보여 준다."""
+        with self.server.store.connect() as db:
+            return self.server.trials.available() and not db.execute('SELECT 1 FROM admins').fetchone()
+
+    def trial_get(self, path):
+        if path != '/api/trial/state':
+            return self.fail(404, '요청한 기능이 없습니다.')
+        copy = self.server.trials.find(demo.Trials.token(self.headers))
+        with self.server.store.connect() as db:
+            needs_setup = not db.execute('SELECT 1 FROM admins').fetchone()
+            out = {'available': self.server.trials.available() and (demo.shown(db) or needs_setup), 'on': bool(copy), 'roles': demo.ROLES, 'shown': demo.shown(db),
+                   'needsSetup': needs_setup, 'canSetup': needs_setup and self.local_setup()}
+        if copy:
+            out['role'] = copy['role']
+        return self.reply(200, out)
+
+    def trial_post(self, path):
+        try:
+            data = self.read_body(4096)
+        except (ValueError, OSError):
+            return self.fail(400, '요청 형식이 올바르지 않습니다.')
+        trials, token = self.server.trials, demo.Trials.token(self.headers)
+        if path == '/api/trial/leave':
+            trials.leave(token)
+            self.trial = {}         # 아래 쿠키 이름은 체험용이다
+            gone = [f'{n}_trial=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0' for n in (COOKIE, staff.COOKIE)]
+            return self.reply(200, {'ok': True}, self.trial_cookies('') + gone)
+        if path == '/api/trial/shown':
+            with self.server.store.connect() as db:
+                if not self.require_admin(db, mutation=True):
+                    return
+                if not isinstance(data.get('shown'), bool):
+                    return self.fail(400, '설정 형식이 올바르지 않습니다.')
+                demo.set_shown(db, data['shown']); db.commit()
+            return self.reply(200, {'shown': data['shown']})
+        role = data.get('role')
+        if path != '/api/trial/enter' or role not in demo.ROLES:
+            return self.fail(404, '요청한 기능이 없습니다.')
+        copy = None if data.get('fresh') is True else trials.find(token)
+        if not copy:
+            with self.server.store.connect() as db:
+                if not trials.available() or not demo.shown(db) and db.execute('SELECT 1 FROM admins').fetchone():
+                    return self.fail(403, '이 서버에서는 체험 학교를 열지 않습니다.')
+            if not trials.may_start(self.client_address[0]):
+                return self.fail(429, '체험을 여러 번 새로 시작했습니다. 15분 뒤 다시 시작해 주세요.')
+            trials.leave(token)
+            token, copy = trials.start()
+        self.trial, copy['role'] = copy, role
+        with copy['store'].connect() as db:
+            admin, teacher = self.session_cookie('', 0), staff.cookie(self, '', 0)
+            if role == 'admin':
+                admin = self.session_cookie(copy['store'].issue_session(db, demo.ADMIN)[0])
+            elif role != 'guest':
+                teacher = staff.cookie(self, staff.issue_session(db, copy['people'][role])[0])
+            db.commit()
+        return self.reply(200, {'role': role}, self.trial_cookies(token) + [admin, teacher])
+
     def do_GET(self):
         if self.host() is None:
             return self.fail(403, '서버의 IP 주소, localhost 또는 관리자가 등록한 서버 이름으로 접속하세요.')
         path = urlsplit(self.path).path
+        if path.startswith('/api/trial/'):
+            return self.trial_get(path)
+        if not self.enter_trial(path):
+            return
         if path.startswith('/api/'):
             with self.store.connect() as db:
                 if path.startswith('/api/agent/training/'):
@@ -725,7 +854,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path == '/api/setup-steps':
                     if not self.require_admin(db):
                         return
-                    return self.reply(200, self.setup_steps(db))
+                    return self.reply(200, setup.view(self, db))
                 if path == '/api/server-backup':
                     if not self.require_admin(db):
                         return
@@ -755,7 +884,7 @@ class Handler(BaseHTTPRequestHandler):
                     if hidden:
                         payload['cameras'] = []
                     return self.reply(200, {**payload, 'camerasHidden': hidden, 'revision': row['revision'], 'updatedAt': row['updated_at'], 'updatedBy': row['updated_by'],
-                                            'defaultStructure': default_structure()})
+                                            'defaultStructure': self.store.default_structure()})
                 if path == '/api/backups' or re.fullmatch(r'/api/backups/\d+', path):
                     if not self.require_admin(db):
                         return
@@ -764,10 +893,15 @@ class Handler(BaseHTTPRequestHandler):
                     row = db.execute('SELECT * FROM history WHERE revision=?', (int(path.rsplit('/', 1)[1]),)).fetchone()
                     return self.reply(200, json.loads(row['payload'])) if row else self.fail(404, '백업이 없습니다.')
             return self.fail(404, '요청한 기능이 없습니다.')
+        if path.startswith('/samples/'):       # 가상 학교로 채운 예시 파일(관리자 단계마다 하나)
+            name = unquote(path[9:])
+            if name in SAMPLE_FILES and (ROOT / 'demo/files' / name).is_file():
+                return devices.send_file(self, (ROOT / 'demo/files' / name).read_bytes(), SAMPLE_FILES[name], 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+            return self.fail(404, '파일이 없습니다.')
         m = re.fullmatch(r'/props/((?:icons/(?:top|device)|textures)/[a-z0-9_]{1,40}\.svg)', path)
         if m:
             return self.send_static('props/' + m[1]) if (ROOT / 'dist/props' / m[1]).is_file() else self.fail(404, '파일이 없습니다.')
-        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/place.js': 'place.js', '/ai-school.js': 'ai-school.js', '/guide.js': 'guide.js', '/grants.js': 'grants.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/reminders.js': 'reminders.js', '/tray.js': 'tray.js', '/hours.js': 'hours.js', '/maker.js': 'maker.js', '/setup.js': 'setup.js', '/map3d.js': 'map3d.js', '/ui.js': 'ui.js', '/ui.css': 'ui.css', '/CampusTray.exe': 'CampusTray.exe', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
+        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/trial.js': 'trial.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/place.js': 'place.js', '/ai-school.js': 'ai-school.js', '/guide.js': 'guide.js', '/grants.js': 'grants.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/reminders.js': 'reminders.js', '/tray.js': 'tray.js', '/hours.js': 'hours.js', '/maker.js': 'maker.js', '/setup.js': 'setup.js', '/map3d.js': 'map3d.js', '/ui.js': 'ui.js', '/ui.css': 'ui.css', '/CampusTray.exe': 'CampusTray.exe', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/welcome.html': 'welcome.html', '/welcome.js': 'welcome.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
         if path not in allowed or (path == '/CampusTray.exe' and not (ROOT / 'dist/CampusTray.exe').exists()):
             return self.fail(404, '파일이 없습니다.')
         if path in ('/', '/index.html') or path in LOCKED_FILES:
@@ -779,11 +913,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self.fail(401, '조회 비밀번호를 입력해야 볼 수 있습니다.')
                 return self.send_static('lock.html')
             if login_window:
-                return self.send_static('lock.html')
+                return self.send_static('welcome.html' if self.first_visit() else 'lock.html')
             if path == '/data.js':        # the starting data is camera positions too
                 with self.store.connect() as db:
                     if not self.sees_cameras(db):
                         return self.send_bytes(b'window.CAMPUS_SEED = [];\n', 'text/javascript; charset=utf-8')
+        if self.store.blank and path in BLANK_FILES:
+            return self.send_bytes(BLANK_FILES[path][1], BLANK_FILES[path][0])
         return self.send_static(allowed[path])
 
     def do_POST(self):
@@ -813,6 +949,12 @@ class Handler(BaseHTTPRequestHandler):
         if not self.mutation_origin():
             return self.fail(403, '같은 서버의 관리자 화면에서 요청하세요.')
         path = urlsplit(self.path).path
+        if path.startswith('/api/trial/'):
+            return self.trial_post(path)
+        if not self.enter_trial(path):
+            return
+        if self.trial and int(self.headers.get('Content-Length') or 0) > 4096 and self.server.trials.full(self.trial):
+            return self.refuse_unread(507, '체험 학교에 넣을 수 있는 양을 다 썼습니다. 위쪽 [처음으로 되돌리기]를 눌러 주세요.')
         if path not in training.UPLOAD_PATHS:
             return self.accept(path, False)
         # The large limit and the long wait are only for a signed-in sender, known from the headers alone.
@@ -831,7 +973,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if upload and training.UPLOAD_BODY < int(self.headers.get('Content-Length', '0')) <= MAX_BODY:
                 return self.refuse_upload()
-            data = self.read_body(training.UPLOAD_BODY, training.UPLOAD_TIMEOUT, training.UPLOAD_DEADLINE) if upload else self.read_body()
+            data = self.read_body(training.UPLOAD_BODY, training.UPLOAD_TIMEOUT, training.UPLOAD_DEADLINE) if upload else self.read_body(demo.MAX_BODY if self.trial else MAX_BODY)
         except (ValueError, OSError):
             return self.fail(400, '요청 형식 또는 크기가 올바르지 않습니다.')
         if path in ('/api/login', '/api/setup') and self.command == 'POST':
@@ -933,16 +1075,7 @@ class Handler(BaseHTTPRequestHandler):
                 updates.set_enabled(self.store, data['enabled'])
                 return self.reply(200, {'enabled': data['enabled']})
             if path == '/api/setup-steps' and self.command == 'POST':
-                saved = self.setup_saved(db)
-                if isinstance(data.get('hidden'), bool) and set(data) == {'hidden'}:
-                    saved['hidden'] = data['hidden']
-                elif data.get('step') in SETUP_STEPS and isinstance(data.get('done'), bool) and set(data) == {'step', 'done'}:
-                    saved.setdefault('done', {})[data['step']] = data['done']
-                else:
-                    return self.fail(400, '설정 형식이 올바르지 않습니다.')
-                db.execute("INSERT OR REPLACE INTO settings VALUES('setupSteps',?)", (json.dumps(saved),))
-                db.commit()
-                return self.reply(200, self.setup_steps(db))
+                return setup.save(self, db, data)
             if path == '/api/login-screen' and self.command == 'POST':
                 if not isinstance(data.get('show'), bool) or set(data) != {'show'}:
                     return self.fail(400, '설정 형식이 올바르지 않습니다.')
@@ -1057,9 +1190,46 @@ def set_console_title(text):
             pass
 
 
+class Inside(Handler):
+    """One request answered without a network: prepares the trial school through the same checks as the screens."""
+    def __init__(self, store, who, method, path, data):
+        self.made, self.path, self.command, self.client_address = store, path, method, ('127.0.0.1', 0)
+        self.headers, self.answer = {}, None
+        with store.connect() as db:
+            token, csrf = store.issue_session(db, demo.ADMIN) if who == 'admin' else staff.issue_session(db, who)
+            db.commit()
+            self.headers = {'Cookie': f'{COOKIE if who == "admin" else staff.COOKIE}={token}', 'X-CSRF-Token': csrf}
+            try:
+                getattr(self, 'ask_' + method.lower())(db, urlsplit(path).path, data)
+            finally:
+                db.execute('DELETE FROM sessions'); db.execute('DELETE FROM staff_sessions'); db.commit()
+
+    store = property(lambda self: self.made)
+
+    def reply(self, status, data=None, cookie=None):
+        if status != 200:
+            raise RuntimeError(f'trial school: {self.path}: {status} {data}')
+        self.answer = data
+
+    def ask_get(self, db, path, data):
+        swaps.get(self, db, path)
+
+    def ask_post(self, db, path, data):
+        for prefix, module in (('/api/reminders/', reminders), ('/api/training/', training), ('/api/swaps/', swaps), ('/api/staff/', staff)):
+            if path.startswith(prefix):
+                return module.mutate(self, db, path, data)
+        session = self.require_admin(db, mutation=True)
+        return grants.save(self, db, session, data) if path == '/api/grants' else devices.mutate(self, db, path, data, session)
+
+
+def ask_inside(store, who, path, data):
+    return Inside(store, who, 'GET' if data is None else 'POST', path, data).answer
+
+
 def make_server(host, port, db_path):
     server = Server((host, port), Handler)
     server.store = Store(db_path)
+    server.trials = demo.Trials(Path(db_path).parent / 'demo', ROOT / 'demo', lambda path: Store(path, ROOT / 'demo'), ask_inside)
     server.upload_slots = threading.BoundedSemaphore(training.UPLOAD_SLOTS)
     server.tls = False
     server.daemon_threads = True

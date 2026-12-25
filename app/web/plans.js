@@ -34,8 +34,8 @@ $('aiAnswerMake').onclick=()=>{if(!requireEditor())return;if(editBusy()||pending
 $('planDraftDownload').onclick=()=>{if(planDraft)downloadJSON(planDraft,'학교구조도_AI초안.json')};
 $('planApply').onclick=()=>{if(!requireEditor()||!planDraft||editBusy()||pendingSave||planBusy)return;planAction(async()=>{await pollShared(true);if(!authState.authenticated)throw Error('관리자로 다시 로그인하세요.');if(serverRevision!==planDraft.baseRevision)throw Error('초안 생성 후 구조도 또는 CCTV 자료가 바뀌었습니다. 최신 자료를 기준으로 다시 생성하세요.');if(!confirm('기존 구조도와 외부 시설을 AI 초안으로 교체합니다. CCTV 기록은 유지되지만 모두 미배치로 전환됩니다. 적용할까요?')){$('planStatus').textContent='적용을 취소했습니다.';return;}const next=cameras.map(c=>({...c,b:'unknown',f:null,x:null,y:null,positionStatus:'미배치'}));const ok=await commit(next,'AI 구조도 초안을 적용했습니다. 실내·구조 편집에서 보완하세요.',planDraft.structure,planDraft.interiors);if(ok){floor='all';mode=window.Map3D?.supported?.()?4:3;$('building').value='all';fitDefaultView();render();$('plan').close()}else $('planStatus').textContent='저장을 완료하지 못했습니다. 미저장 편집본 안내를 확인하세요.'})};
 
-function applyBranding(brand){brand={...brand,name:brand.name||(window.CAMPUS_SCHOOL&&window.CAMPUS_SCHOOL.name)||'학교'};
- $('schoolBrandText').textContent=brand.name;$('schoolBrandText').hidden=!!brand.logo;
+function applyBranding(brand){const named=!!(brand.name||window.CAMPUS_SCHOOL?.name);brand={...brand,name:brand.name||(window.CAMPUS_SCHOOL&&window.CAMPUS_SCHOOL.name)||'학교'};
+ $('schoolBrandText').textContent=brand.name;$('schoolBrandText').hidden=!!brand.logo||!named;
  $('schoolLogo').hidden=!brand.logo;if(brand.logo&&$('schoolLogo').getAttribute('src')!==brand.logo)$('schoolLogo').src=brand.logo;
  $('schoolLogo').alt=brand.name+' 교표 및 로고';$('sceneSchoolName').textContent=brand.name;document.title=brand.name+' 현황판';
 }

@@ -1,0 +1,230 @@
+"""체험 학교: anyone can try every screen with a fictional school before the real one is set up.
+
+Each browser that starts a trial gets its own copy of a prepared database (runtime/demo/<id>/campus.sqlite3), so
+nothing done in a trial can touch the real school or somebody else's trial. A copy is thrown away when its owner
+leaves, after IDLE seconds without use, or when the server starts again.
+
+While the trial cookie is there, server.py answers every web request from the copy. Because a trial needs no password,
+everything that reaches outside the copy is refused here (BLOCKED): the network, the server's disk, real accounts, AI keys.
+The Windows tray program (/api/agent/...) never belongs to a trial.
+"""
+import json
+import re
+import secrets
+import shutil
+import sqlite3
+import threading
+import time
+from datetime import date, timedelta
+from hashlib import sha256
+from http.cookies import SimpleCookie
+from pathlib import Path
+
+COOKIE = 'campusview_trial'          # which copy; the browser's scripts cannot read it
+MARK = 'campusview_mode'             # readable: lets an open page notice that another tab started or left a trial
+IDLE = 4 * 3600
+MAX_COPIES = 40
+MAX_BYTES = 40 * 1024 * 1024         # one copy, uploads included
+MAX_BODY = 12 * 1024 * 1024
+STARTS = (12, 900)                   # new trials for one address in this many seconds
+KEY = 'demoMode'
+ADMIN = 'demo-admin'
+ROLES = {'teacher': '선생님', 'officer': '시간표 담당 부장교사', 'admin': '관리자', 'guest': '로그인 전'}
+NOT_HERE = '체험 학교에서는 쓸 수 없는 기능입니다. 실제 사용을 시작한 뒤 학교 서버에서 쓸 수 있습니다.'
+ENDED = '체험 시간이 끝나 가상 학교를 정리했습니다. 첫 화면에서 다시 시작해 주세요.'
+BLOCKED = re.compile(r'/api/(?:plans/(?:settings|test|generate)|alerts/neis/.*|devices/(?:scan|networks)|server-backup|server-names|update|update-settings'
+                     r'|setup|login|password|staff/(?:login|password)|training/admin/folder|reminders/code)')
+FOLDER = re.compile(r'[0-9a-f]{32}')
+
+
+def _shift(days, at=None):
+    return ((at or date.today()) + timedelta(days=days)).isoformat()
+
+
+class Trials:
+    def __init__(self, root, package, make_store, ask):
+        """root: where copies live. package: the fictional school's files. make_store(path): opens a database with them.
+        ask(store, role_session, method, path, data): one request answered inside the program, without a network."""
+        self.root, self.package, self.make_store, self.ask = Path(root), Path(package), make_store, ask
+        self.lock, self.building = threading.Lock(), threading.Lock()
+        self.copies, self.starts, self.built = {}, {}, None
+        if self.root.is_dir():
+            for f in self.root.iterdir():            # copies from before this start: nobody can reach them any more
+                if f.is_dir() and (FOLDER.fullmatch(f.name) or f.name.startswith('school-')):
+                    shutil.rmtree(f, ignore_errors=True)
+
+    def available(self):
+        return (self.package / 'seed.json').is_file()
+
+    # -------------------------------------------------------------- the prepared school
+    def prepared(self):
+        """The folder every copy starts from. Made again each day, because its dates are counted from today."""
+        with self.building:
+            today = date.today().isoformat()
+            if self.built and self.built[0] == today and (self.built[1] / 'campus.sqlite3').is_file():
+                return self.built
+            folder = self.root / f'school-{secrets.token_hex(8)}'
+            folder.mkdir(parents=True)
+            store = self.make_store(folder / 'campus.sqlite3')
+            people = fill(store, self.ask, json.loads((self.package / 'demo.json').read_text(encoding='utf-8')))
+            with store.connect() as db:
+                db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+            old, self.built = self.built, (today, folder, people)
+            if old:
+                shutil.rmtree(old[1], ignore_errors=True)
+            return self.built
+
+    # -------------------------------------------------------------- one browser's copy
+    @staticmethod
+    def token(headers):
+        try:
+            found = SimpleCookie(headers.get('Cookie', '')).get(COOKIE)
+            return found.value if found and 20 <= len(found.value) <= 100 else ''
+        except Exception:
+            return ''
+
+    @staticmethod
+    def _name(token):
+        return sha256(token.encode()).hexdigest()[:32]
+
+    def find(self, token):
+        with self.lock:
+            copy = self.copies.get(self._name(token))
+            if copy and copy['used'] < time.time() - IDLE:
+                copy = None
+            if copy:
+                copy['used'] = time.time()
+            return copy
+
+    def _drop(self, name):
+        with self.lock:
+            self.copies.pop(name, None)
+        shutil.rmtree(self.root / name, ignore_errors=True)
+
+    def may_start(self, address):
+        count, seconds = STARTS
+        with self.lock:
+            recent = [t for t in self.starts.get(address, []) if t > time.time() - seconds]
+            self.starts[address] = recent
+            if len(recent) >= count:
+                return False
+            recent.append(time.time())
+            return True
+
+    def start(self):
+        with self.lock:
+            idle = [n for n, c in self.copies.items() if c['used'] < time.time() - IDLE]
+            left = sorted((c['used'], n) for n, c in self.copies.items() if n not in idle)
+            idle += [n for _, n in left[:max(0, len(left) - MAX_COPIES + 1)]]
+        for name in idle:
+            self._drop(name)
+        _, folder, people = self.prepared()
+        token = secrets.token_urlsafe(32)
+        name = self._name(token)
+        home = self.root / name
+        home.mkdir(parents=True)
+        src, dst = sqlite3.connect(folder / 'campus.sqlite3', timeout=10), sqlite3.connect(home / 'campus.sqlite3')
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        shutil.copyfile(folder / 'campus.key', home / 'campus.key')
+        copy = {'store': self.make_store(home / 'campus.sqlite3'), 'used': time.time(), 'people': people, 'role': 'teacher', 'home': home}
+        with self.lock:
+            self.copies[name] = copy
+        return token, copy
+
+    def leave(self, token):
+        if token and self.find(token):
+            self._drop(self._name(token))
+
+    @staticmethod
+    def full(copy):
+        return sum(f.stat().st_size for f in copy['home'].rglob('*') if f.is_file()) > MAX_BYTES
+
+
+# ------------------------------------------------------------------ setting of the real school
+def shown(db):
+    row = db.execute('SELECT value FROM settings WHERE key=?', (KEY,)).fetchone()
+    return json.loads(row['value']) if row else True
+
+
+def set_shown(db, value):
+    db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)', (KEY, json.dumps(bool(value))))
+
+
+# ------------------------------------------------------------------ a school in the middle of a term
+def fill(store, ask, data):
+    """Turn the bare sample school into one that is in use. Everything goes through the program's own requests, so the
+    trial can only hold what a real school could have entered."""
+    today = date.today()
+    with store.connect() as db:
+        rows = [(r['id'], json.loads(r['payload'])) for r in db.execute('SELECT id, payload FROM staff')]
+        # Nobody types a password in a trial: the hash fits no password, it only marks the person as registered.
+        db.execute("UPDATE staff SET pw_salt=?, pw_hash='-', registered_at=?", (secrets.token_hex(16), today.isoformat()))
+        db.execute("INSERT INTO admins VALUES(?,?,'-')", (ADMIN, secrets.token_hex(16)))
+        db.execute("INSERT OR REPLACE INTO settings VALUES('staffInitial',?)", (json.dumps({'salt': secrets.token_hex(16), 'hash': '-', 'setAt': today.isoformat()}),))
+        db.execute("INSERT OR REPLACE INTO settings VALUES('staffSeeded','{\"staff\":[],\"records\":[]}')")
+        db.execute("DELETE FROM staff_records WHERE kind='event'")
+        db.execute("UPDATE tt_versions SET base_date=? WHERE status='current'", (_shift(-30),))
+        structure = json.loads(db.execute('SELECT payload FROM state WHERE id=1').fetchone()['payload'])['structure']
+    part = {b['id']: b for b in structure['buildings']}
+
+    def place(item):
+        item = dict(item)
+        across, down = item.pop('px', None), item.pop('py', None)
+        if across is not None:
+            b = part[item['b']]
+            item.update(x=round(b['x'] + b['w'] * across / 100, 2), y=round(b['y'] + b['d'] * down / 100, 2))
+        return item
+
+    admin = 'admin'
+    for e in data['events']:
+        ask(store, admin, '/api/staff/admin/save', {'kind': 'event', 'item': {'title': e['title'], 'category': e['category'], 'start': _shift(e['in']),
+                                                                             'end': _shift(e['in'] + e['days'] - 1) if e.get('days', 1) > 1 else ''}})
+    for p in data['printers']:
+        ask(store, admin, '/api/devices/printers', place(p))
+    for a in data['assets']:
+        ask(store, admin, '/api/devices/assets', place(a))
+    for room, seats in data.get('seats', {}).items():
+        ask(store, admin, '/api/devices/seats', {'room': room, 'seats': seats})
+    for g in data['grants']:
+        ask(store, admin, '/api/grants', g)
+    everyone = [sid for sid, _ in rows]
+    for r in data['reminders']:
+        ask(store, r['by'], '/api/reminders/save', {'title': r['title'], 'note': r['note'], 'date': _shift(r['in']), 'time': r.get('time', ''),
+                                                    'leads': r['leads'], 'people': everyone if r['to'] == 'all' else r['to']})
+    for t in data['training']:
+        ask(store, t['by'], '/api/training/save', {**t['item'], 'start': f'{today.year}-01-01', 'end': f'{today.year}-12-31'})
+    _swaps(store, ask, data['swaps'], today)
+    return data['roles']
+
+
+def _swaps(store, ask, wanted, today):
+    """Requests between teachers for lessons that really are in the sample timetable, on the next school days."""
+    made = 0
+    for ahead in range(1, 15):
+        day = today + timedelta(days=ahead)
+        if day.weekday() > 4 or made >= len(wanted):
+            continue
+        w = wanted[made]
+        with store.connect() as db:
+            lessons = db.execute("SELECT s.* FROM tt_slots s JOIN tt_versions v ON v.id=s.version_id WHERE v.status='current' AND s.day=? AND s.teacher_id=? "
+                                 'ORDER BY s.period', (day.weekday(), w['by'])).fetchall()
+        for x in lessons:
+            query = f"/api/swaps/candidates?date={day.isoformat()}&period={x['period']}&cls={x['cls']}&teacher={w['by']}"
+            found = [c for c in ask(store, w['by'], query, None)['swaps'] if c['teacherId'] and (not w.get('with') or c['teacherId'] == w['with'])]
+            if not found:
+                continue
+            other = found[0]
+            item = {'type': 'swap', 'cls': x['cls'], 'date': day.isoformat(), 'period': x['period'], 'teacher': w['by'],
+                    'date2': other['date'], 'period2': other['period'], 'teacher2': other['teacher']}
+            bundle = ask(store, w['by'], '/api/swaps/item/add', {'item': item})['bundle']
+            bundle = ask(store, w['by'], '/api/swaps/send', {'bundleId': bundle['id'], 'reason': w['reason']})['bundle']
+            if w.get('answered'):
+                bundle = ask(store, other['teacherId'], '/api/swaps/answer', {'bundleId': bundle['id'], 'itemId': bundle['items'][0]['id'], 'answer': 'yes'})['bundle']
+            if w.get('approved'):
+                ask(store, 'admin', '/api/swaps/approve', {'bundleIds': [bundle['id']]})
+            made += 1
+            break

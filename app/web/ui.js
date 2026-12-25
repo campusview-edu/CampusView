@@ -11,14 +11,14 @@
   const SCREENS = {
     reminders: ['rmDialog', 'remindersNav'], training: ['trDialog', 'trainingNav'], timetable: ['ttDialog', 'timetableNav'], hours: ['hoursDialog', 'hoursNav'], maker: ['makerDialog', 'makerNav'],
     staff: ['staffDialog', 'staffNav'], plan: ['plan', 'planNav'], printers: ['printerDialog', 'printerNav'], assets: ['assetDialog', 'assetNav'],
-    sources: ['sources', 'sourceNav'], settings: ['settingsDialog', 'settingsNav'],
+    start: ['startDialog', 'startNav'], sources: ['sources', 'sourceNav'], settings: ['settingsDialog', 'settingsNav'],
   };
   const GROUPS = [
     ['', ['homeNav']],
     ['내 업무', ['remindersNav', 'trainingNav', 'timetableNav', 'hoursNav', 'makerNav']],
     ['학교', ['staffNav', 'sceneNav', 'planNav']],
     ['기기', ['printerNav', 'assetNav', 'cameraNav']],
-    ['관리', ['adminNav', 'settingsNav', 'sourceNav']],
+    ['관리', ['startNav', 'adminNav', 'settingsNav', 'sourceNav']],
   ];
   const LABELS = { homeNav: '홈', sceneNav: '학교 지도', planNav: '학교 도면 원본', sourceNav: '자료 기준', cameraNav: 'CCTV 목록', adminNav: '관리 화면', settingsNav: '학교 설정',
     staffNav: '학교 생활 안내', printerNav: '프린터', assetNav: '정보화기기', timetableNav: '시간표' };
@@ -35,6 +35,7 @@
     printerNav: '<path d="M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7z"/>',
     assetNav: '<path d="M5 5h14v10H5zM3 19h18"/>',
     cameraNav: '<path d="M4 8h11v8H4zM15 11l5-3v8l-5-3"/>',
+    startNav: '<path d="M6 21V4M6 4h11l-2 4 2 4H6"/>',
     adminNav: '<path d="M5 12l4 4L19 6"/>',
     settingsNav: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
     sourceNav: '<circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8v.1"/>',

@@ -45,7 +45,17 @@ FIXED_KINDS = ('창체', '동아리')
 _CTRL = re.compile(r'[\x00-\x1f\x7f]')
 
 RUN_LOCK = threading.Lock()
-RUN = {'running': False, 'stop': False, 'placed': 0, 'total': 0, 'phase': '', 'error': '', 'until': 0.0}
+IDLE_RUN = {'running': False, 'stop': False, 'placed': 0, 'total': 0, 'phase': '', 'error': '', 'until': 0.0}
+MAX_RUNS = 3                  # at the same time, trial schools included
+RUNS = {}                     # database path -> state: a trial school's run is not the real school's
+
+
+def run_for(store):
+    with RUN_LOCK:
+        if len(RUNS) > 200:
+            for k in [k for k, r in RUNS.items() if not r['running']]:
+                del RUNS[k]
+        return RUNS.setdefault(str(store.path), dict(IDLE_RUN))
 
 
 def bind(timetable_module, staff_module):
@@ -387,9 +397,9 @@ class Problem:
 
 # ------------------------------------------------------------------ the search
 class Search:
-    def __init__(self, problem, pins=(), seed=1):
+    def __init__(self, problem, pins=(), seed=1, run=None):
         self.p, self.P, self.units = problem, problem.P, problem.units
-        self.rng = random.Random(seed)
+        self.rng, self.run = random.Random(seed), run or dict(IDLE_RUN)
         self.at = {}                                        # (resource, slot) -> unit index
         self.where = [None] * len(self.units)
         self.pinned = set()
@@ -490,7 +500,7 @@ class Search:
             steps += 1
             if steps % 40 == 0:
                 tick(len(self.units) - len(queue) - len(stuck))
-                if time.monotonic() > until or RUN['stop']:
+                if time.monotonic() > until or self.run['stop']:
                     break
             sample = rng.sample(sorted(queue), min(len(queue), 12))
             i = min(sample, key=lambda j: hard[j] - 3 * self.pushed[j] + rng.random())
@@ -532,7 +542,7 @@ class Search:
             steps += 1
             if steps % 100 == 0:
                 now = time.monotonic()
-                if now > until or RUN['stop']:
+                if now > until or self.run['stop']:
                     break
                 heat = 3.0 * max(0.01, 1 - (now - begin) / max(0.1, until - begin))
                 tick(None)
@@ -577,12 +587,13 @@ class Search:
         self.arrange(best[1])
 
 
-def solve(problem, seconds, pins=(), seed=1, tick=lambda n: None):
+def solve(problem, seconds, pins=(), seed=1, tick=lambda n: None, run=None):
     begin = time.monotonic()
-    search = Search(problem, pins, seed)
-    RUN['phase'] = '수업 놓는 중'
+    run = dict(IDLE_RUN) if run is None else run
+    search = Search(problem, pins, seed, run)
+    run['phase'] = '수업 놓는 중'
     search.fill(begin + seconds * 0.75, tick)
-    RUN['phase'] = '더 고르게 다듬는 중'
+    run['phase'] = '더 고르게 다듬는 중'
     search.improve(begin + seconds, tick)
     return search
 
@@ -660,25 +671,25 @@ def try_move(problem, search, u, start):
 
 
 # ------------------------------------------------------------------ the background run
-def _work(store, problem, pins, seconds, seed, by):
+def _work(store, problem, pins, seconds, seed, by, run):
     def tick(n):
         if n is not None:
-            RUN['placed'] = n
+            run['placed'] = n
         time.sleep(0.001)                                   # let the web requests through
     try:
-        search = solve(problem, seconds, pins, seed, tick)
+        search = solve(problem, seconds, pins, seed, tick, run)
         out = {**result_of(problem, search), 'at': tt.now(), 'by': by}
         with store.connect() as db:
             _save(db, 'result', out)
     except Exception as e:                                  # shown on the screen instead of a run that never ends
-        RUN['error'] = f'시간표를 만드는 중 문제가 생겼습니다({type(e).__name__}). 시수표를 확인하고 다시 시도해 주세요.'
+        run['error'] = f'시간표를 만드는 중 문제가 생겼습니다({type(e).__name__}). 시수표를 확인하고 다시 시도해 주세요.'
     finally:
-        RUN['running'] = False
+        run['running'] = False
 
 
-def run_state():
-    return {**{k: RUN[k] for k in ('running', 'placed', 'total', 'phase', 'error')},
-            'left': max(0, round(RUN['until'] - time.monotonic())) if RUN['running'] else 0}
+def run_state(run):
+    return {**{k: run[k] for k in ('running', 'placed', 'total', 'phase', 'error')},
+            'left': max(0, round(run['until'] - time.monotonic())) if run['running'] else 0}
 
 
 # ------------------------------------------------------------------ requests
@@ -692,7 +703,7 @@ def _ready(db, problem, people):
             'periods': [{'grade': g, 'days': [tt.periods_for(problem.s, g, d) for d in range(problem.days)]} for g in grades]}
 
 
-def _overview(db):
+def _overview(db, run):
     plan = _load(db, 'plan', default_plan())
     problem = Problem(db, plan)
     load, hours = {}, {}
@@ -702,7 +713,7 @@ def _overview(db):
         for c in u['classes']:
             hours[c] = hours.get(c, 0) + u['size']
     people = tt._staff_list(db)
-    return {'plan': plan, 'errors': problem.errors[:40], 'warnings': problem.warnings, 'run': run_state(), 'result': _load(db, 'result', None),
+    return {'plan': plan, 'errors': problem.errors[:40], 'warnings': problem.warnings, 'run': run_state(run), 'result': _load(db, 'result', None),
             'load': sorted(({'name': problem.teacher_name[k], 'hours': n} for k, n in load.items()), key=lambda x: (-x['hours'], x['name'])),
             'classHours': [{'cls': c, 'hours': hours.get(c, 0), 'room': len(problem.open[c])} for c in sorted(problem.open, key=class_key)],
             'days': problem.days, 'periods': problem.P, 'roomNames': problem.room_names,
@@ -715,10 +726,11 @@ def get(handler, db, path):
     tier, _, me, manage = tt.roles(handler, db)
     if not tt.can_make(db, me, manage):
         return handler.fail(401 if tier == 'public' else 403, '관리자 또는 시간표 만들기 권한을 받은 선생님만 쓸 수 있습니다.')
+    run = run_for(handler.store)
     if path == '/api/maker/data':
-        return handler.reply(200, _overview(db))
+        return handler.reply(200, _overview(db, run))
     if path == '/api/maker/run':
-        return handler.reply(200, {'run': run_state()})
+        return handler.reply(200, {'run': run_state(run)})
     if path == '/api/maker/template.xlsx':
         return handler.devices.send_file(handler, template(_load(db, 'plan', default_plan())), '시간표만들기_시수표.xlsx',
                                          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
@@ -729,11 +741,11 @@ def mutate(handler, db, path, data):
     auth = tt._authorize(handler, db, making=True)
     if not auth:
         return None
-    by = auth[1]
+    by, run = auth[1], run_for(handler.store)
     if path == '/api/maker/stop':
-        RUN['stop'] = True
-        return handler.reply(200, {'run': run_state()})
-    if RUN['running']:
+        run['stop'] = True
+        return handler.reply(200, {'run': run_state(run)})
+    if run['running']:
         return handler.fail(409, '시간표를 만드는 중입니다. 끝나거나 멈춘 뒤에 바꿔 주세요.')
     notes = []
     try:
@@ -758,7 +770,7 @@ def mutate(handler, db, path, data):
         else:
             return handler.fail(404, '요청한 기능이 없습니다.')
         db.commit()
-        return handler.reply(200, {**_overview(db), 'notes': notes})
+        return handler.reply(200, {**_overview(db, run), 'notes': notes})
     except LookupError as e:
         return handler.fail(409, str(e))
     except ValueError as e:
@@ -766,6 +778,7 @@ def mutate(handler, db, path, data):
 
 
 def _start(handler, db, by, data):
+    run = run_for(handler.store)
     seconds = _int(data.get('seconds', 20), *SECONDS, '만드는 시간(초)')
     plan = _load(db, 'plan', default_plan())
     if not plan['rows']:
@@ -776,11 +789,13 @@ def _start(handler, db, by, data):
     old = _load(db, 'result', None)
     pins = [(x['sig'], x['day'] * problem.P + x['period'] - 1, x['size']) for x in (old or {}).get('items', []) if x['pin']]
     with RUN_LOCK:
-        if RUN['running']:
+        if run['running']:
             return handler.fail(409, '이미 만드는 중입니다.')
-        RUN.update(running=True, stop=False, placed=0, total=len(problem.units), phase='준비 중', error='', until=time.monotonic() + seconds)
-    threading.Thread(target=_work, args=(handler.store, problem, pins, seconds, secrets.randbelow(1 << 30), by), daemon=True).start()
-    return handler.reply(200, {'run': run_state()})
+        if sum(r['running'] for r in RUNS.values()) >= MAX_RUNS:
+            return handler.fail(409, '지금 다른 시간표를 만들고 있습니다. 잠시 뒤 다시 눌러 주세요.')
+        run.update(running=True, stop=False, placed=0, total=len(problem.units), phase='준비 중', error='', until=time.monotonic() + seconds)
+    threading.Thread(target=_work, args=(handler.store, problem, pins, seconds, secrets.randbelow(1 << 30), by, run), daemon=True).start()
+    return handler.reply(200, {'run': run_state(run)})
 
 
 def _by_hand(handler, db, path, data):

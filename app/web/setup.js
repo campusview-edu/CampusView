@@ -1,8 +1,10 @@
 'use strict';
-// 버전 표시와 처음 설정 안내(1.2.7).
+// 버전 표시와 「학교 시작하기」.
 // - 모든 화면 왼쪽 아래와 맨 아래 줄에 설치된 버전을 보여 줍니다(로그인 없이도).
-// - 관리자가 아직 없으면 홈 맨 위에 「처음 설정」 카드로 관리자 계정 만들기를 안내합니다.
-// - 관리자는 홈과 관리 화면에서 처음 설정 순서표를 보고, 끝낸 단계에 표시합니다(서버 settings의 setupSteps).
+// - 관리자가 아직 없으면 홈 맨 위에서 관리자 계정 만들기를 안내합니다.
+// - 「학교 시작하기」 화면은 빈 학교를 채우는 순서를 한 단계씩 보여 줍니다. 단계마다 왜 하는지, 어떤 파일이 필요한지, 어디서 받는지,
+//   가상 학교로 채운 예시 파일을 함께 둡니다. 자료가 들어오면 서버가 끝난 단계로 알아봅니다(app/server/setup.py).
+// - 단계에서 다른 화면으로 넘어가면 아래쪽에 돌아오는 줄을 띄웁니다.
 (function () {
   const el = id => document.getElementById(id);
   const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -14,15 +16,6 @@
   // ---------------------------------------------------------------- 버전
   document.head.insertAdjacentHTML('beforeend', `<style>
   .app-ver{margin:10px 0 0;font-size:12px;color:var(--muted)}.app-ver b{color:#334155;font-weight:600}
-  #setupCard{border-color:#93c5fd;background:#f8fbff}#setupCard h2{display:flex;justify-content:space-between;align-items:center;gap:10px}
-  #setupCard p{margin:0 0 12px;color:#334155;line-height:1.6}
-  .su-list{list-style:none;margin:0;padding:0}
-  .su-list li{display:grid;grid-template-columns:28px 1fr auto;gap:10px;align-items:center;padding:10px 0;border-top:1px solid #e2e8f0}
-  .su-list li:first-child{border-top:0}.su-list li.done{color:var(--muted)}
-  .su-mark{width:22px;height:22px;border-radius:50%;border:2px solid #94a3b8;display:grid;place-items:center;font-size:13px;font-weight:700}
-  .su-list li.done .su-mark{background:#16a34a;border-color:#16a34a;color:white}
-  .su-list small{display:block;color:var(--muted);margin-top:2px}.su-list .su-acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
-  .su-list .su-acts button{margin:0}
   </style>`);
   let version = null;
   async function loadVersion() {
@@ -43,96 +36,174 @@
     if (el('adminVersion')) el('adminVersion').textContent = version ? `CampusView ${version}` : '';
   }
 
-  // ---------------------------------------------------------------- 처음 설정
-  const STEPS = {
-    admin: { t: '관리자 계정 만들기', d: '학교 설정과 편집은 관리자만 할 수 있습니다.' },
-    brand: { t: '학교 이름·교표 정하기', d: '화면 왼쪽 위와 지도 아래에 보입니다.', go: () => settings('brand'), open: '학교 이름 열기' },
-    features: { t: '사용할 기능 고르기', d: '우리 학교에서 쓰지 않는 기능은 꺼 두면 메뉴에서 빠집니다.', go: () => settings('features'), open: '사용할 기능 열기' },
-    lock: { t: '조회 비밀번호 정하기', d: '켜 두면 비밀번호를 아는 선생님만 현황판을 볼 수 있습니다. 켜면 저절로 끝냄 표시가 됩니다.', go: () => settings('lock'), open: '조회 비밀번호 열기' },
-    staff: { f: 'staff', t: '교직원 명단과 초기 비밀번호', d: '명단을 넣고 초기 비밀번호를 정하면 선생님들이 로그인할 수 있습니다.', go: () => window.CampusStaff?.open('admin'), open: '교직원 관리 열기' },
-    timetable: { f: 'timetable', t: '시간표 가져오기', d: 'NEIS 엑셀을 올려 확정하면 선생님마다 내 시간표가 보입니다.', go: () => window.CampusTimetable?.open('manage'), open: '시간표 가져오기 열기' },
-    lan: { t: '학교망 공유로 켜기', d: '' },
+  // ---------------------------------------------------------------- 단계
+  const go = name => () => window.CampusUI.go(name);
+  // 화면을 연 뒤, 이 단계에서 쓸 칸이 나타나면 그곳까지 내려가 짚어 줍니다.
+  const spot = (fn, id) => () => {
+    fn(); let n = 0;
+    const t = setInterval(() => { const x = el(id); if (x && x.getClientRects().length) { clearInterval(t); (x.closest('fieldset,.tt-box') || x).scrollIntoView({ block: 'center' }); x.focus({ preventScroll: true }); } else if (++n > 20) clearInterval(t); }, 150);
   };
-  let info = null, busy = false;
+  const SAMPLE = '/samples/';
+  // t 제목, why 하는 까닭, need [준비할 것, 어디서 받는지], sample 예시 파일, blank 빈 양식, open [단추 글, 여는 일], tip 덧붙일 말
+  const STEPS = {
+    admin: { t: '관리자 계정', why: '학교 설정과 자료 올리기는 관리자만 할 수 있습니다.' },
+    brand: { t: '학교 이름과 교표', why: '화면 위쪽, 로그인 창, 지도 아래, 인쇄물에 쓰입니다.', need: [['학교 이름', '예: ○○고등학교'], ['교표 그림(없어도 됨)', '학교 누리집이나 공문 양식에 쓰는 PNG·JPG, 2MB까지']],
+      open: ['학교 이름 정하기', () => settings('brand')] },
+    features: { t: '사용할 기능', why: '쓰지 않을 기능을 끄면 모든 선생님 메뉴에서 빠집니다. 뒤에 나오는 단계도 줄어듭니다.', need: [['정할 것', '시간표·프린터·정보화기기를 여기서 관리할지, CCTV 위치를 누가 볼지']],
+      open: ['사용할 기능 고르기', () => settings('features')], mark: true },
+    map: { t: '학교 지도', why: '건물과 교실이 있어야 자리, 프린터, 기기를 지도에 놓을 수 있습니다. 나중에 해도 다른 기능은 쓸 수 있습니다.',
+      need: [['층별 안내도나 피난 안내도', '행정실이나 시설 담당 선생님께 있는 PDF 또는 그림'], ['건물마다 층수와 교실 이름', '안내도에 다 있으면 따로 적지 않아도 됩니다']],
+      open: ['지도 직접 그리기', () => { window.CampusHome.show('map'); setTimeout(() => { if (!document.body.classList.contains('edit-mode')) el('editModeToggle')?.click(); }, 200); }],
+      ai: ['도면 그림이 있다면 AI로 초안을 만드는 편이 빠릅니다', '이 프로그램은 그림에서 교실을 스스로 읽지 못합니다. 도면 화면에서 요청 글을 복사해 쓰시던 제미나이·GPT·클로드에 도면과 함께 붙여 넣고, 받은 답을 도로 붙여 넣으면 건물과 교실 초안이 됩니다. API 키를 넣으면 이 화면에서 바로 할 수도 있습니다.', 'AI로 초안 만들기', () => el('planNav').click()] },
+    staff: { t: '교직원 명렬', why: '명렬이 있어야 선생님이 로그인하고, 시간표의 이름이 사람과 이어지고, 부서별로 권한을 줄 수 있습니다.',
+      need: [['교직원 명렬 엑셀', '교무실에서 쓰는 명렬을 그대로 쓰면 됩니다. 첫 줄에 「이름」이 있고, 부서·직위·담당과목·담임 열이 있으면 더 좋습니다']],
+      sample: ['staff.xlsx', '예시 명렬'], blank: ['/api/staff/admin/template.xlsx', '빈 양식'], open: ['명렬 올리기', spot(() => window.CampusStaff.open('admin'), 'stXlsx')], tip: '휴대전화와 생년월일은 서버에서 암호화합니다. 비워 두어도 됩니다.' },
+    password: { t: '첫 비밀번호', why: '모든 선생님께 같은 첫 비밀번호 하나만 알려 주면 됩니다. 처음 로그인할 때 각자 자기 비밀번호로 바꾸고, 관리자가 승인할 일은 없습니다.', need: [['8자 이상 비밀번호', '이 단계에서 정합니다']],
+      open: ['첫 비밀번호 정하기', spot(() => window.CampusStaff.open('admin'), 'stInitial')] },
+    classes: { t: '학년과 학급', why: '학급 수와 학생 수는 학교 현황과 시간표 확인에 쓰입니다.', need: [['학년별 학급 수', '학생 수는 비워 두어도 됩니다']], open: ['학년·학급 적기', () => window.CampusStaff.open('school')] },
+    timetable: { t: '시간표', why: '확정하면 선생님마다 오늘 수업이 보이고, 수업 교체를 요청할 수 있습니다.',
+      need: [['NEIS 시간표 엑셀', 'NEIS에서 학급별이나 교사별 시간표를 엑셀로 내려받습니다. .xls로 받아지면 엑셀에서 .xlsx로 다시 저장합니다']],
+      sample: ['timetable.xlsx', '예시 시간표'], open: ['시간표 올리기', spot(() => window.CampusTimetable.open('manage'), 'ttFile')], tip: '아직 시간표가 없다면 「시간표 만들기」에서 시수표로 새로 짤 수 있습니다.', more: ['시간표 만들기', go('maker')] },
+    calendar: { t: '학사일정', why: '홈에 다가오는 일정이 보이고, 시험이나 방학이 가까워지면 담당 선생님께 알립니다.', need: [['NEIS 학사일정', '학교를 찾아 이으면 가져옵니다(인터넷이 될 때). 인증키가 없어도 조금씩은 됩니다'], ['또는 직접 적기', '학교 생활 안내의 일정에서 한 건씩 추가']],
+      open: ['NEIS에서 가져오기', () => settings('alerts')], more: ['직접 적기', () => window.CampusStaff.open('calendar')] },
+    devices: { t: '프린터와 정보화기기', why: '선생님은 가까운 프린터를 찾아 연결하고, 담당자는 고장과 위치를 한눈에 봅니다.',
+      need: [['정보화기기 관리대장 엑셀', '정보부에서 쓰는 관리대장을 그대로 올립니다. 품명 열은 꼭 있어야 합니다'], ['프린터 IP 주소', '학교망 공유로 켠 서버에서는 저절로 찾을 수도 있습니다']],
+      sample: ['assets.xlsx', '예시 관리대장'], open: ['관리대장 올리기', () => el('assetNav').click()], more: ['프린터 등록', () => el('printerNav').click()], tip: '선생님 PC는 알림 프로그램에서 [이 PC 등록]을 누르면 저절로 쌓입니다.' },
+    grants: { t: '일 나누기', why: '시간표 확정, 시간표 만들기, CCTV 위치 보기를 부장교사·부서·한 사람에게 맡깁니다. 관리자 비밀번호를 나눠 쓰지 않아도 됩니다.', need: [['정할 것', '시간표를 맡은 선생님이 누구인지']],
+      open: ['권한 정하기', () => window.CampusGrants.open()] },
+    lock: { t: '조회 비밀번호', why: '학생이 쓰는 와이파이에서도 주소를 알면 열 수 있습니다. 켜 두면 로그인하거나 조회 비밀번호를 아는 사람만 봅니다.', need: [['8자 이상 비밀번호', '관리자 비밀번호와 다르게 정합니다']], open: ['조회 비밀번호 정하기', () => settings('lock')] },
+    lan: { t: '학교망에서 열기', why: '' },
+    notice: { t: '선생님께 알리기', why: '아래 글을 메신저나 협의회 자료에 붙여 넣으세요.', mark: true },
+  };
+  const GROUPS = [['기본', ['admin', 'brand', 'features']], ['학교 자료', ['map', 'staff', 'password', 'classes', 'timetable', 'calendar', 'devices']], ['함께 쓰기', ['grants', 'lock', 'lan', 'notice']]];
+  const trial = () => window.CampusTrial.on;
+  let info = null, at = '';
+  const keys = () => info.steps.filter(k => !info.features[k] || featureOn(info.features[k]));
+  const next = after => { const all = keys(), i = all.indexOf(after), open = k => !info.done[k] && !info.later[k]; return all.slice(i + 1).find(open) || all.find(open) || ''; };
+  const progress = () => { const all = keys(); return [all.filter(k => info.done[k]).length, all.length]; };
+  const address = () => (['localhost', '127.0.0.1'].includes(location.hostname) ? `http://서버 컴퓨터의 IP 주소:${info.port}` : location.origin);
+
+  const screen = window.CampusUI.addScreen('start', '학교 시작하기', '빈 학교를 채우는 순서입니다. 한 단계씩 하고, 급하지 않은 것은 나중으로 미뤄도 됩니다.', () => { screen.dialog.showModal(); load(); });
+  el('startNav').dataset.adminOnly = '';
+  screen.body.classList.add('su');
   function lanText() {
-    const port = info?.port || 8766;
-    return info?.auto?.lan
-      ? `지금 학교망 공유로 켜져 있습니다. 다른 PC에서는 http://이 컴퓨터의 IP:${port} 로 엽니다.`
-      : `시작 메뉴 「현황판 시작 (학교망 공유)」로 켜면 다른 PC에서 http://이 컴퓨터의 IP:${port} 로 열 수 있습니다. 지금은 이 PC에서만 열립니다.`;
+    return info.auto.lan
+      ? `지금 학교망 공유로 켜져 있습니다. 다른 PC에서는 ${address()} 로 엽니다.`
+      : `지금은 이 컴퓨터에서만 열립니다. 이 창을 닫고 시작 메뉴의 「현황판 시작 (학교망 공유)」로 다시 켜면 다른 PC에서도 열립니다. 주소는 켤 때 나오는 검은 창에 적혀 있습니다.`;
   }
-  function stepsHtml() {
-    const keys = info.steps.filter(k => !STEPS[k].f || featureOn(STEPS[k].f));
-    const done = keys.filter(k => info.done[k]).length;
-    const rows = keys.map(k => {
-      const s = STEPS[k], ok = info.done[k], auto = info.auto[k];
-      const desc = k === 'lan' ? lanText() : s.d;
-      const acts = (s.go ? `<button type="button" data-su-go="${k}">${h(s.open)}</button>` : '')
-        + (auto ? '' : `<button type="button" data-su-done="${k}" data-v="${ok ? 0 : 1}">${ok ? '되돌리기' : '끝냄 표시'}</button>`);
-      return `<li class="${ok ? 'done' : ''}"><span class="su-mark" aria-label="${ok ? '끝냄' : '아직'}">${ok ? '✓' : ''}</span><span><b>${h(s.t)}</b><small>${h(desc)}</small></span><span class="su-acts">${acts}</span></li>`;
-    }).join('');
-    return { done, total: keys.length, rows };
+  const noticeText = () => {
+    const name = document.title.replace(/ 현황판$/, '');
+    return `[${name} 현황판 안내]\n1. 학교 PC의 인터넷 창에서 ${address()} 를 엽니다.\n2. 「교직원」에 이름과 첫 비밀번호(따로 안내)를 넣습니다.\n3. 앞으로 쓸 내 비밀번호(8자 이상)를 정하면 끝입니다.\n로그인하면 오늘 내 수업, 다가온 기한, 수업 교체 요청을 볼 수 있습니다.\n알림을 PC에서 받으려면 「기한 알림 › 내 PC 알림」에서 프로그램을 받아 연결하세요.`;
+  };
+  function detail(k) {
+    const s = STEPS[k], ok = info.done[k], fact = info.facts[k] || (k === 'timetable' ? info.facts.timetableDraft : '');
+    const files = [s.sample && `<a class="ui-button" href="${SAMPLE}${s.sample[0]}" download>${h(s.sample[1])} 받기</a>`, s.blank && `<a class="ui-button" href="${s.blank[0]}" download>${h(s.blank[1])} 받기</a>`].filter(Boolean).join('');
+    const on = next(k);
+    return `<section class="ui-section su-step" aria-labelledby="suTitle">
+      <h2 id="suTitle">${h(s.t)} ${ok ? '<span class="ui-pill good">끝냄</span>' : info.later[k] ? '<span class="ui-pill">나중에</span>' : ''}</h2>
+      <p>${h(k === 'lan' ? lanText() : s.why)}</p>
+      ${fact ? `<p class="su-now"><b>지금</b> ${h(fact)}</p>` : ''}
+      ${s.need ? `<h3>준비할 것</h3><ul class="ui-rows">${s.need.map(([a, b]) => `<li class="ui-row wide"><div><b>${h(a)}</b><small>${h(b)}</small></div></li>`).join('')}</ul>` : ''}
+      ${files ? `<div class="ui-bar">${files}</div><p class="ui-note">예시 파일은 지어낸 학교의 자료입니다. 모양을 보는 데 쓰고, 우리 학교에는 올리지 마세요.${trial() ? ' 지금은 체험 중이니 그대로 올려 보셔도 됩니다.' : ''}</p>` : ''}
+      ${k === 'notice' ? `<textarea id="suNotice" rows="8" readonly aria-label="선생님께 보낼 안내">${h(noticeText())}</textarea><div class="ui-bar"><button type="button" class="primary" data-su-copy>안내 복사하기</button></div>` : ''}
+      ${s.ai ? `<div class="ui-ai"><b>${h(s.ai[0])}</b><p>${h(s.ai[1])}</p><button type="button" data-su-ai>${h(s.ai[2])}</button></div>` : ''}
+      ${s.tip ? `<p class="ui-note">${h(s.tip)}</p>` : ''}
+      ${s.open ? `<div class="ui-bar"><button type="button" class="${ok ? '' : 'primary'}" data-su-open>${h(s.open[0])}</button>${s.more ? `<button type="button" data-su-more>${h(s.more[0])}</button>` : ''}</div>` : ''}
+      <div class="ui-bar su-foot">${info.auto[k] ? '' : ok ? '<button type="button" data-su-mark="0">끝냄 표시 지우기</button>' : `<button type="button" data-su-mark="1">다 했습니다</button>${info.later[k] ? '' : '<button type="button" data-su-later>나중에 하기</button>'}`}<span class="ui-fill"></span>
+        ${on && on !== k ? `<button type="button" ${ok ? 'class="primary"' : ''} data-su-step="${on}">다음: ${h(STEPS[on].t)}</button>` : ''}</div></section>`;
   }
-  function card(where) {
-    let box = el(where === 'home' ? 'setupCard' : 'setupCardAdmin');
-    if (!box) {
-      const host = el(where === 'home' ? 'homeView' : 'adminView'); if (!host) return null;
-      host.querySelector('.hm-hero')?.insertAdjacentHTML('afterend', `<section class="hm-card" id="${where === 'home' ? 'setupCard' : 'setupCardAdmin'}" hidden></section>`);
-      box = el(where === 'home' ? 'setupCard' : 'setupCardAdmin');
-      box.onclick = onClick;
+  function paint() {
+    if (!info) return;
+    const all = keys(), [done, total] = progress();
+    if (!all.includes(at)) at = next('') || all[all.length - 1];
+    const list = GROUPS.map(([g, ks]) => { const mine = ks.filter(k => all.includes(k)); return mine.length ? `<p class="ui-group-title">${g}</p><ol>${mine.map(k => `<li><button type="button" data-su-step="${k}" ${k === at ? 'aria-current="step"' : ''}><span class="su-mark ${info.done[k] ? 'done' : ''}" aria-hidden="true">${info.done[k] ? '✓' : ''}</span>${h(STEPS[k].t)}${info.done[k] ? '<span class="su-sr"> 끝냄</span>' : ''}</button></li>`).join('')}</ol>` : ''; }).join('');
+    screen.body.innerHTML = `<div class="su-side"><p class="su-count"><b>${done}</b> / ${total} 끝냄</p><progress max="${total}" value="${done}" aria-label="끝낸 단계"></progress>${list}</div><div>${done === total ? '<p class="ui-status">모든 단계를 끝냈습니다. 바꿀 것이 있으면 단계를 눌러 다시 열 수 있습니다.</p>' : ''}${detail(at)}</div>`;
+  }
+  // 단계에서 다른 화면으로 가면 아래쪽에 돌아오는 줄을 띄웁니다.
+  document.body.insertAdjacentHTML('beforeend', '<div class="su-back" id="suBack" role="region" aria-label="학교 시작하기" hidden></div>');
+  const RETURN = 'campusview-start-step', where = trial() ? RETURN + '-trial' : RETURN;
+  const keep = k => { try { k ? sessionStorage.setItem(where, k) : sessionStorage.removeItem(where); } catch { } };
+  const kept = () => { try { return sessionStorage.getItem(where) || ''; } catch { return ''; } };
+  function back() {
+    const k = kept(), box = el('suBack'), show = !!(k && STEPS[k] && info && auth().authenticated && window.CampusUI.current() !== 'start');
+    box.hidden = !show; if (!show) return;
+    const text = `<span>학교 시작하기 · <b>${h(STEPS[k].t)}</b>${info.done[k] ? ' 끝냄' : ' 하는 중'}</span><button type="button" class="primary" data-b="back">돌아가기</button><button type="button" data-b="close" aria-label="닫기">✕</button>`;
+    if (box.dataset.now !== text) { box.dataset.now = text; box.innerHTML = text; }
+  }
+  el('suBack').onclick = e => { const b = e.target.closest('[data-b]')?.dataset.b; if (!b) return; at = kept() || at; keep(''); back(); if (b === 'back') open(at); };
+  const leaveFor = fn => { keep(at); fn(); setTimeout(back, 300); };
+  screen.body.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const s = STEPS[at], d = b.dataset;
+    if (d.suStep) { at = d.suStep; paint(); if (window.innerWidth < 900) el('suTitle').scrollIntoView({ block: 'start' }); }
+    else if ('suOpen' in d) leaveFor(s.open[1]);
+    else if ('suMore' in d) leaveFor(s.more[1]);
+    else if ('suAi' in d) leaveFor(s.ai[3]);
+    else if (d.suMark) save({ step: at, done: d.suMark === '1' }, d.suMark === '1');
+    else if ('suLater' in d) save({ step: at, later: true }, true);
+    else if ('suCopy' in d) { const t = el('suNotice'); t.select(); (navigator.clipboard?.writeText(t.value) || Promise.reject()).catch(() => document.execCommand('copy')); b.textContent = '복사했습니다'; }
+  };
+
+  // ---------------------------------------------------------------- 홈과 관리 화면의 한 줄
+  function card(id, view) {
+    if (!el(id)) {
+      el(view)?.querySelector('.hm-hero')?.insertAdjacentHTML('afterend', `<section class="hm-card su-card" id="${id}" hidden></section>`);
+      if (!el(id)) return null;
+      el(id).onclick = e => {
+        const b = e.target.closest('button'); if (!b) return;
+        if (b.hasAttribute('data-su-admin')) return location.assign('/welcome.html');
+        if (b.hasAttribute('data-su-go')) return open();
+        if (b.dataset.suHide) save({ hidden: b.dataset.suHide === '1' });
+      };
     }
-    return box;
+    return el(id);
   }
   function render() {
-    const a = auth(), home = card('home'), adm = card('admin');
+    const a = auth(), home = card('setupCard', 'homeView'), adm = card('setupCardAdmin', 'adminView');
     if (!home) return;
     if (a.needsSetup) {
       home.hidden = false;
       home.innerHTML = a.canSetup
-        ? `<h2>처음 설정을 시작하세요</h2><p>이 현황판에는 아직 관리자가 없습니다. 먼저 관리자 계정을 만들면 학교 이름, 사용할 기능, 조회 비밀번호를 차례로 정할 수 있는 순서표가 여기에 나옵니다.</p>
-           <button type="button" class="primary" data-su-admin>관리자 계정 만들기</button>`
-        : `<h2>아직 관리자가 없습니다</h2><p>관리자 계정은 현황판을 설치한 서버 컴퓨터에서만 만들 수 있습니다. 그 컴퓨터에서 브라우저로 http://localhost:8766/ 을 열고 「관리자 메뉴」를 누르세요.</p>`;
+        ? '<div><b>아직 관리자가 없습니다</b><p>관리자 계정을 만들면 학교 이름, 명렬, 지도, 시간표를 차례로 넣을 수 있습니다.</p></div><button type="button" class="primary" data-su-admin>우리 학교 시작하기</button>'
+        : '<div><b>아직 관리자가 없습니다</b><p>관리자 계정은 현황판을 설치한 서버 컴퓨터에서만 만들 수 있습니다. 그 컴퓨터에서 브라우저로 http://localhost:8766/ 을 여세요.</p></div>';
       if (adm) adm.hidden = true;
       return;
     }
     if (!a.authenticated || !info) { home.hidden = true; if (adm) adm.hidden = true; return; }
-    const { done, total, rows } = stepsHtml(), all = done === total;
-    const head = `<h2><span>처음 설정 순서 <small>${done}/${total} 끝냄</small></span>`;
-    home.hidden = info.hidden || all;
-    home.innerHTML = `${head}<button type="button" data-su-hide="1">순서표 숨기기</button></h2>
-      <p>위에서부터 차례로 하면 됩니다. 순서표는 관리 화면에서도 볼 수 있습니다.</p><ul class="su-list">${rows}</ul>`;
-    if (adm) {
-      adm.hidden = false;
-      adm.innerHTML = info.hidden && !all
-        ? `${head}<button type="button" data-su-hide="0">홈에 다시 보이기</button></h2><ul class="su-list">${rows}</ul>`
-        : `${head}</h2>${all ? '<p>처음 설정을 모두 끝냈습니다.</p>' : ''}<ul class="su-list">${rows}</ul>`;
-    }
+    const [done, total] = progress(), on = next('');
+    const text = `<div><b>학교 시작하기 ${done}/${total}</b><p>${on ? `다음 단계는 「${h(STEPS[on].t)}」입니다.` : done === total ? '모든 단계를 끝냈습니다.' : '남은 단계는 모두 나중으로 미뤄 두었습니다.'}</p></div>`;
+    home.hidden = info.hidden || !on;
+    home.innerHTML = `${text}<div class="ui-row-actions"><button type="button" data-su-hide="1">홈에서 숨기기</button><button type="button" class="primary" data-su-go>이어서 하기</button></div>`;
+    if (adm) { adm.hidden = false; adm.innerHTML = `${text}<div class="ui-row-actions">${info.hidden && on ? '<button type="button" data-su-hide="0">홈에 다시 보이기</button>' : ''}<button type="button" data-su-go>단계 보기</button></div>`; }
   }
   async function load() {
-    if (!auth().authenticated) { info = null; render(); return; }
-    try { info = await api('/api/setup-steps'); } catch { info = null; }
-    render();
+    if (!auth().authenticated) info = null;
+    else try { info = await api('/api/setup-steps'); } catch { info = null; }
+    render(); paint(); back();
   }
-  async function save(body) {
-    if (busy) return; busy = true;
-    try { info = await api('/api/setup-steps', body); } catch (e) { if (typeof toast === 'function') toast(e.message); }
-    busy = false; render();
-  }
-  function onClick(e) {
-    const b = e.target.closest('button'); if (!b) return;
-    if (b.hasAttribute('data-su-admin')) return el('adminMenu')?.click();
-    if (b.dataset.suGo) return STEPS[b.dataset.suGo].go();
-    if (b.dataset.suDone) return save({ step: b.dataset.suDone, done: b.dataset.v === '1' });
-    if (b.dataset.suHide) return save({ hidden: b.dataset.suHide === '1' });
+  const save = (body, onward) => screen.act(async () => { info = await api('/api/setup-steps', body); if (onward) at = next(at) || at; render(); paint(); });
+  function open(step) { if (step) at = step; keep(''); el('startNav').click(); }
+
+  // ---------------------------------------------------------------- 학교 설정 › 사용할 기능: 체험 학교를 열어 둘지
+  if (!trial()) {
+    el('featSave').parentElement.insertAdjacentHTML('beforeend', `<label class="hm-feat" id="trialShownRow" hidden><span><b>체험 학교</b><small>「CampusView 소개」(/welcome.html)에서 누구나 가상 학교를 써 볼 수 있습니다. 우리 학교 자료는 보이지 않습니다. 새로 온 선생님께 연습용으로 알려 주기 좋습니다. 바꾸면 바로 저장됩니다.</small></span><input type="checkbox" id="trialShown"></label>`);
+    el('settingsNav').addEventListener('click', async () => {
+      try { const s = await api('/api/trial/state'); el('trialShown').checked = s.shown; el('trialShownRow').hidden = false; } catch { /* 체험 자료가 없는 서버 */ }
+    });
+    el('trialShown').onchange = async e => {
+      const box = e.target, want = box.checked;
+      try { await api('/api/trial/shown', { shown: want }); el('featMsg').textContent = want ? '체험 학교를 열었습니다.' : '체험 학교를 닫았습니다.'; }
+      catch (err) { box.checked = !want; el('featMsg').textContent = err.message; }
+    };
   }
 
-  // 로그인·로그아웃, 학교 설정 창을 닫을 때(조회 비밀번호를 켰을 수 있음) 다시 읽습니다.
-  let was = null;
+  // 로그인·로그아웃, 설정 창을 닫을 때, 다른 화면에서 자료를 올린 뒤에 다시 읽습니다.
+  let was = null, greeted = false;
   new MutationObserver(() => { const now = document.body.classList.contains('is-admin'); if (now !== was) { was = now; load(); } })
     .observe(document.body, { attributes: true, attributeFilter: ['class'] });
-  el('adminDialog')?.addEventListener('close', () => setTimeout(load, 300));
-  el('settingsDialog')?.addEventListener('close', () => setTimeout(load, 300));
-  // 관리자가 아직 없는 동안은 app.js가 받아 오는 authState를 보고 카드를 맞춥니다.
-  setInterval(() => { if (auth().needsSetup || !info) render(); }, 3000);
-  window.CampusSetup = { reload: load, version: () => version };
+  for (const id of ['adminDialog', 'settingsDialog', 'staffDialog', 'ttDialog', 'assetDialog', 'printerDialog', 'makerDialog']) el(id)?.addEventListener('close', () => setTimeout(load, 300));
+  setInterval(() => { if (auth().needsSetup || !info) render(); back(); }, 2000);
+  setInterval(() => { if (kept() && window.CampusUI.current() !== 'start') load(); }, 6000);
+  window.CampusSetup = { reload: load, open, version: () => version };
   loadVersion(); setTimeout(load, 500);
 })();

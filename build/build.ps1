@@ -68,6 +68,11 @@ else { [IO.File]::WriteAllText((Join-Path $Stage 'server\seed-assets.json'), '{"
 $staffSeed = Join-Path $SchoolDir 'staff-seed.json'
 if (Test-Path $staffSeed) { Copy-Item $staffSeed (Join-Path $Stage 'server') }
 else { [IO.File]::WriteAllText((Join-Path $Stage 'server\staff-seed.json'), '{}') }
+# The fictional school for the trial ("demo"): always the public sample, whatever school this package is for.
+$DemoDir = Join-Path $Stage 'demo'
+New-Item -ItemType Directory -Force (Join-Path $DemoDir 'files') | Out-Null
+foreach ($f in 'school.js', 'data.js', 'seed.json', 'staff-seed.json', 'timetable-seed.json', 'demo.json', 'school-logo.png', 'school-plan.png') { Copy-Item (Join-Path $Repo "schools\sample\$f") $DemoDir }
+Copy-Item (Join-Path $Repo 'schools\sample\files\*') (Join-Path $DemoDir 'files')
 # Optional sample timetable (fictional sample school only; a real school imports its own from NEIS).
 $timetableSeed = Join-Path $SchoolDir 'timetable-seed.json'
 if (Test-Path $timetableSeed) { Copy-Item $timetableSeed (Join-Path $Stage 'server') }
@@ -112,10 +117,12 @@ if ($Test) {
         # A visitor who is not signed in must not receive the cameras (default setting).
         $ok = $state.camerasHidden -and (@($state.cameras).Count -eq 0) -and (@($state.structure.buildings).Count -gt 0) -and ($page.Content -match 'school\.js')
         $brand = Invoke-RestMethod "http://127.0.0.1:$port/api/plans/branding" -UseBasicParsing
-        if ($null -eq $brand.logo) { $ok = $false }
+        if ($null -eq $brand.PSObject.Properties['logo']) { $ok = $false }
+        $trial = Invoke-RestMethod "http://127.0.0.1:$port/api/trial/state" -UseBasicParsing
+        if (-not $trial.available -or $trial.on) { $ok = $false }
         $staffData = Invoke-RestMethod "http://127.0.0.1:$port/api/staff/data" -UseBasicParsing
         if ($null -eq $staffData.onboarding) { $ok = $false }
-        foreach ($asset in 'app.js', 'plans.js', 'ai-school.js', 'place.js', 'guide.js', 'grants.js', 'devices-printer.js', 'devices-map.js', 'access.js', 'staff.js', 'home.js', 'timetable.js', 'swaps.js', 'alerts.js', 'ui.js', 'ui.css', 'reminders.js', 'tray.js', 'hours.js', 'maker.js', 'setup.js', 'map3d.js', 'CampusTray.exe', 'lock.html', 'lock.js', 'site-editor.js', 'sync.js', 'props/icons/top/sink.svg', 'school.js', 'school-ui.js', 'data.js', 'style.css', 'school-logo.png', 'school-plan.png') {
+        foreach ($asset in 'app.js', 'plans.js', 'ai-school.js', 'place.js', 'guide.js', 'grants.js', 'devices-printer.js', 'devices-map.js', 'access.js', 'staff.js', 'home.js', 'timetable.js', 'swaps.js', 'alerts.js', 'ui.js', 'ui.css', 'trial.js', 'welcome.html', 'welcome.js', 'reminders.js', 'tray.js', 'hours.js', 'maker.js', 'setup.js', 'map3d.js', 'CampusTray.exe', 'lock.html', 'lock.js', 'site-editor.js', 'sync.js', 'props/icons/top/sink.svg', 'school.js', 'school-ui.js', 'data.js', 'style.css', 'school-logo.png', 'school-plan.png') {
           $r = Invoke-WebRequest "http://127.0.0.1:$port/$asset" -UseBasicParsing
           if ($r.StatusCode -ne 200) { $ok = $false }
         }

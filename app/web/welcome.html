@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CampusView 소개</title><link rel="stylesheet" href="/ui.css?v=6"></head>
+<body class="welcome">
+<main class="wc">
+ <section class="wc-top">
+  <h1>학교 안의 일을 한 화면에서</h1>
+  <p>시간표와 수업 교체, 기한 알림, 학교 지도, 기기 관리를 학교 서버 한 대로 씁니다. 자료는 학교 밖으로 나가지 않습니다.</p>
+ </section>
+ <section class="ui-section" id="wcTrial" hidden>
+  <h2>가상 학교에서 먼저 써 보기</h2>
+  <p>지어낸 선생님과 시간표가 들어 있는 학교입니다. 무엇을 바꾸거나 지워도 우리 학교에는 반영되지 않고, 이 브라우저에만 보입니다. 네 시간 쓰지 않으면 저절로 지워집니다.</p>
+  <ul class="ui-rows">
+   <li class="ui-row wide"><div><b>선생님으로</b><small>내 시간표, 수업 교체 요청에 답하기, 기한 알림, 프린터 연결</small></div><button type="button" class="primary" data-role="teacher">선생님으로 체험하기</button></li>
+   <li class="ui-row wide"><div><b>시간표 담당으로</b><small>교체 승인, 시간표 만들기, 교사별 시수 점검</small></div><button type="button" data-role="officer">시간표 담당으로 체험하기</button></li>
+   <li class="ui-row wide"><div><b>관리자로</b><small>학교 시작하기 순서, 명렬 올리기, 지도와 기기 배치, 권한 나누기</small></div><button type="button" data-role="admin">관리자로 체험하기</button></li>
+  </ul>
+ </section>
+ <section class="ui-section" id="wcStart">
+  <h2 id="wcStartTitle">우리 학교로 시작하기</h2>
+  <p id="wcStartText"></p>
+  <form id="wcForm" class="ui-form" hidden>
+   <div class="ui-fields">
+    <label class="ui-field">관리자 아이디<input id="wcUser" autocomplete="username" minlength="3" maxlength="40" pattern="[A-Za-z0-9_.\-]+" required><small>영문과 숫자 3자 이상</small></label>
+    <label class="ui-field">비밀번호<input id="wcPass" type="password" autocomplete="new-password" minlength="12" maxlength="128" required><small>12자 이상. 잊으면 되찾을 수 없으니 적어 두세요.</small></label>
+   </div>
+   <div class="ui-bar"><button class="primary">관리자 계정 만들고 시작하기</button></div>
+  </form>
+  <div class="ui-bar" id="wcGo" hidden><a class="ui-button" href="/">우리 학교 현황판 열기</a></div>
+ </section>
+ <p class="ui-status bad" id="wcError" role="alert"></p>
+ <section class="ui-section">
+  <h2>누가 무엇을 하나요</h2>
+  <ul class="ui-rows">
+   <li class="ui-row"><b>선생님</b><div>오늘 내 수업과 다가온 기한을 봅니다. 수업을 바꿀 때 가능한 시간을 찾아 상대 선생님께 요청합니다. PC 알림 프로그램을 연결하면 화면을 닫아도 알려 줍니다.</div></li>
+   <li class="ui-row"><b>담당 부장</b><div>NEIS에서 받은 시간표를 올려 확정하고 교체를 승인합니다. 시수표로 새 시간표를 만들 수도 있습니다.</div></li>
+   <li class="ui-row"><b>관리자</b><div>학교 이름, 명렬, 지도, 기기를 한 단계씩 넣습니다. 단계마다 필요한 파일과 예시 파일이 있습니다.</div></li>
+  </ul>
+ </section>
+ <p class="ui-note" id="wcVersion"></p>
+</main>
+<script src="/welcome.js?v=1"></script>
+</body></html>

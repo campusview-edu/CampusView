@@ -37,7 +37,7 @@
       { go: home, at: ['#staffLoginButton'], t: '내 계정', d: '비밀번호 바꾸기와 로그아웃은 여기에 있습니다.' },
     ],
     admin: [
-      { go: home, at: ['#setupCard'], t: '처음 설정 순서', d: '위에서부터 차례로 하면 됩니다. 끝낸 단계에는 표시가 남습니다.' },
+      { go: home, at: ['#setupCard', '#startNav'], t: '학교 시작하기', d: '빈 학교를 채우는 순서입니다. 단계마다 필요한 파일과 예시 파일이 있습니다.' },
       { go: click('adminNav'), at: ['#adTodo'], t: '확인할 것', d: '위치를 정하지 않은 CCTV, 고장 난 기기처럼 지금 손볼 일이 여기에 모입니다.' },
       { at: ['#adQuick'], t: '자주 하는 편집', d: '누르면 해당 화면이 편집할 수 있는 상태로 열립니다.' },
       { go: click('settingsNav'), at: ['#setMenu'], t: '학교 설정', d: '학교 이름, 사용할 기능, 시간표를 볼 수 있는 사람을 정합니다.' },
@@ -52,7 +52,7 @@
   const NAMES = { guest: '처음 오셨나요?', staff: '선생님, 처음이신가요?', admin: '관리자 화면이 처음이신가요?' };
 
   // ---------------------------------------------------------------- 봤는지 기억
-  const KEY = 'campusview-guide-';
+  const KEY = window.CampusTrial.on ? 'campusview-trial-guide-' : 'campusview-guide-';
   const seen = r => { try { return !!localStorage.getItem(KEY + r); } catch { return true; } };   // 기억할 수 없는 브라우저에는 자꾸 권하지 않습니다
   const remember = r => { try { localStorage.setItem(KEY + r, '1'); } catch { } };
 
@@ -150,7 +150,7 @@
   let offered = '';
   function consider() {
     const r = role(), modal = document.querySelector('dialog[open]:not(.ui-screen)');
-    const ok = !run && !seen(r) && !modal && window.CampusHome.view() === 'home' && !window.CampusUI.current()
+    const ok = !run && !window.CampusTrial.on && !seen(r) && !modal && window.CampusHome.view() === 'home' && !window.CampusUI.current()
       && !(typeof authState !== 'undefined' && authState.needsSetup) && !busyText();
     if (!ok) { offer.hidden = true; return; }
     if (offered === r) { offer.hidden = false; return; }

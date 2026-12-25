@@ -65,6 +65,7 @@
     el('tabs').querySelector('[data-tab=view]').hidden = !s.viewLocked;
     el('guest').hidden = !!s.viewLocked;
   }).catch(() => {});
+  fetch('/api/trial/state', { credentials: 'same-origin' }).then(r => r.json()).then(t => { el('intro').hidden = !t.available; }).catch(() => {});
   fetch('/api/version', { credentials: 'same-origin' }).then(r => r.json()).then(v => {
     if (v.version && el('version')) el('version').textContent = 'CampusView ' + v.version;
     // 서버에 프로그램이 있고 Windows PC일 때만 보입니다(tray.js와 같은 기준).

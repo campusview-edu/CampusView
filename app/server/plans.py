@@ -102,13 +102,13 @@ def convert(raw, current, validate):
     if not validate(proposed):raise ValueError('AI 초안에 범위를 벗어난 좌표 또는 공간이 있습니다. 설명을 보완해 다시 생성하세요.')
     return {'structure':structure,'interiors':interiors,'notes':raw['notes']}
 
-def brand(db):
+def brand(db,blank=False):
     row=db.execute('SELECT * FROM school_brand WHERE id=1').fetchone()
-    if not row:return {'name':'','logo':'school-logo.png'}
+    if not row:return {'name':'','logo':None if blank else 'school-logo.png'}
     return {'name':row['name'],'logo':'/api/plans/logo?v='+hashlib.sha256(row['body']).hexdigest()[:16] if row['body'] else None}
 
 def get(handler, db, path):
-    if path=='/api/plans/branding':return handler.reply(200,brand(db))
+    if path=='/api/plans/branding':return handler.reply(200,brand(db,handler.store.blank))
     if path=='/api/plans/logo':
         row=db.execute('SELECT mime,body FROM school_brand WHERE id=1').fetchone()
         if not row or not row['body']:return handler.fail(404,'등록된 로고가 없습니다.')
@@ -137,7 +137,8 @@ def mutate(handler, db, path, data, validate):
             name=data.get('name')
             if not isinstance(name,str) or not 1<=len(name.strip())<=80:raise ValueError('학교 이름을 1~80자로 입력하세요.')
             row=db.execute('SELECT mime,body FROM school_brand WHERE id=1').fetchone()
-            mime,body=(row['mime'],row['body']) if row else ('image/png',(Path(__file__).resolve().parent.parent/'dist/school-logo.png').read_bytes())
+            store=handler.store
+            mime,body=(row['mime'],row['body']) if row else (None,None) if store.blank else ('image/png',((store.package or Path(__file__).resolve().parent.parent/'dist')/'school-logo.png').read_bytes())
             if data.get('base64'):
                 encoded=data['base64'];mime=data.get('mime')
                 if not isinstance(encoded,str) or len(encoded)>3*1024*1024:raise ValueError('로고는 2MB 이하 이미지를 선택하세요.')

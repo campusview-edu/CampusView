@@ -62,7 +62,8 @@ class SetupSteps(Base):
         a = self.admin()
         status, out = a.get('/api/setup-steps')
         self.assertEqual(status, 200, out)
-        self.assertEqual(out['steps'], ['admin', 'brand', 'features', 'lock', 'staff', 'timetable', 'lan'])
+        self.assertEqual(out['steps'][:5], ['admin', 'brand', 'features', 'map', 'staff'])
+        self.assertFalse(out['done']['staff'])  # the fictional sample staff do not count
         self.assertTrue(out['done']['admin'])
         self.assertFalse(out['done']['lan'])  # tests listen on 127.0.0.1 only
         self.assertEqual(out['port'], self.port)
