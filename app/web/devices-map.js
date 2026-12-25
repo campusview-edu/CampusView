@@ -343,25 +343,29 @@
     el('asStatus').innerHTML = statuses.map(k => `<option>${h(k)}</option>`).join('');
     el('asB').innerHTML = '<option value="">-</option>' + opts;
   }
+  // 기기가 천 줄이 넘는 학교에서는 글자를 칠 때마다 표를 다 그리느라 멈칫합니다. 앞쪽만 그리고 나머지는 누르면 보여 줍니다.
+  const SOME = 200, order = new Intl.Collator('ko').compare; let allRows = false;
   function drawAssets() {
     const q = el('asSearch').value.trim().toLowerCase(), k = el('asKindFilter').value, s = el('asStatusFilter').value, b = el('asBuildingFilter').value;
     const list = assets.filter(a => (!k || a.kind === k) && (!s || a.status === s) && (!b || a.b === b)
       && (!q || [a.name, a.model, a.owner, a.serial, a.mgmtNo, a.ip, a.spec, a.host, a.os, where(a), a.note].join(' ').toLowerCase().includes(q)))
-      .sort((x, y) => x.kind.localeCompare(y.kind, 'ko') || where(x).localeCompare(where(y), 'ko') || x.name.localeCompare(y.name, 'ko'));
+      .map(a => [a, where(a)]).sort(([x, xw], [y, yw]) => order(x.kind, y.kind) || order(xw, yw) || order(x.name, y.name)).map(([a]) => a);
+    const part = allRows ? list : list.slice(0, SOME), rest = list.length - part.length;
     const total = list.reduce((n, a) => n + a.qty, 0);
     el('asCount').textContent = `${list.length}줄 · ${total}대`;
     const byKind = {};
     for (const a of assets) { const v = byKind[a.kind] ??= { all: 0, store: 0 }; v.all += a.qty; if (a.status === '보관') v.store += a.qty; }
     el('asChips').innerHTML = Object.entries(byKind).map(([kk, v]) => `<span>${h(kk)} <b>${v.all}</b>${v.store ? ` (보관 ${v.store})` : ''}</span>`).join('') || '<span>등록된 기기가 없습니다</span>';
-    el('asRows').innerHTML = list.length ? list.map(a => `<tr>
+    el('asRows').innerHTML = list.length ? part.map(a => `<tr>
       <td>${h(a.kind)}</td>
       <td><b>${h(a.name)}</b>${a.mgmtNo ? `<br><span class="dv-muted">${h(a.mgmtNo)}</span>` : ''}${a.model || a.acquired ? `<br><span class="dv-muted">${h([a.model, a.acquired && a.acquired + ' 도입'].filter(Boolean).join(' · '))}</span>` : ''}${a.note ? `<br><span class="dv-muted">${h(a.note)}</span>` : ''}</td>
       <td data-l="수량">${a.qty}</td><td data-l="위치">${h(where(a))}${a.ip ? `<br><span class="dv-muted">${h(a.ip)}</span>` : ''}</td><td data-l="사용자">${h(a.owner)}</td>
       <td data-l="상태"><span class="dv-pill ${toneOf(a.status)}">${h(a.status)}</span></td>
-      <td>${placed(a) ? `<button data-locate="${h(a.id)}">지도</button>` : ''} ${window.CampusFaults?.usable() ? `<button type="button" data-fx-report="${h(a.id)}">고장 신고</button>` : ''} ${admin() ? `<button data-edit="${h(a.id)}">수정</button>` : ''}</td></tr>`).join('')
+      <td>${placed(a) ? `<button data-locate="${h(a.id)}">지도</button>` : ''} ${window.CampusFaults?.usable() ? `<button type="button" data-fx-report="${h(a.id)}">고장 신고</button>` : ''} ${admin() ? `<button data-edit="${h(a.id)}">수정</button>` : ''}</td></tr>`).join('') + (rest > 0 ? `<tr><td colspan="7"><button type="button" data-all-rows>나머지 ${rest}줄 보기</button></td></tr>` : '')
       : `<tr><td colspan="7" class="dv-muted">${assets.length ? '조건에 맞는 기기가 없습니다.' : '등록된 기기가 없습니다. 관리자로 로그인한 뒤 [기기 등록]을 누르세요.'}</td></tr>`;
   }
   el('asRows').onclick = e => {
+    if (e.target.closest('[data-all-rows]')) { allRows = true; drawAssets(); allRows = false; return; }
     const l = e.target.closest('[data-locate]'); if (l) { el('assetDialog').close(); return locate(assets.find(a => a.id === l.dataset.locate)); }
     const ed = e.target.closest('[data-edit]'); if (ed) openAsset(assets.find(a => a.id === ed.dataset.edit));
   };

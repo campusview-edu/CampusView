@@ -490,3 +490,4 @@ body .du-board{min-width:0}body .du-board th:first-child{width:128px}body .du-bo
 /* 도면 화면은 길어서 맨 아래 상태 글이 보이지 않습니다. 할 말이 있을 때만 화면 아래에 붙여 둡니다 */
 #plan #planStatus:not(:empty){position:sticky;bottom:var(--spacing-4);z-index:5;margin:var(--spacing-3) 0;padding:var(--spacing-3) var(--spacing-4);border:1px solid var(--color-border);border-radius:var(--radius-container);background:var(--color-background-surface);box-shadow:var(--shadow-med)}
 body:has(.su-back:not([hidden])) #plan #planStatus{bottom:calc(var(--spacing-8) * 3)}
+body main>dialog .dv-scroll:has(#asRows){max-height:62vh}
