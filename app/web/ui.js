@@ -190,6 +190,12 @@
     input.dispatchEvent(new Event('change', { bubbles: true }));
   });
 
+  // 등록 칸은 <form>이 아니라 Enter가 듣지 않았습니다. 한글을 조합하는 중의 Enter는 글자를 맺는 것이라 저장하지 않습니다.
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || e.isComposing || e.repeat || !e.target.matches?.('input:not([type=checkbox],[type=file],[type=button])')) return;
+    e.target.closest('#stForm,#asForm,#dvForm')?.querySelector('#stSave,#asSave,#dvSave')?.click();
+  });
+
   // 학교망 주소(http)에서는 navigator.clipboard를 쓸 수 없어 안 보이는 칸으로 복사합니다. 되었는지를 돌려줍니다.
   async function copy(text) {
     const t = Object.assign(document.createElement('textarea'), { value: text }), back = document.activeElement;

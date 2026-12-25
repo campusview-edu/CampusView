@@ -392,7 +392,7 @@
       e.preventDefault(); if (!hits.length) return;
       pick = (pick + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length;
       box.querySelectorAll('[data-hit]').forEach(b => b.classList.toggle('on', +b.dataset.hit === pick));
-    } else if (e.key === 'Enter') { e.preventDefault(); choose(pick); } else if (e.key === 'Escape') box.hidden = true;
+    } else if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); choose(pick); } else if (e.key === 'Escape') box.hidden = true;
   });
   el('hmResults').onclick = e => { const b = e.target.closest('[data-hit]'); if (b) choose(+b.dataset.hit); };
   document.addEventListener('click', e => { if (!e.target.closest('.hm-search')) el('hmResults').hidden = true; });

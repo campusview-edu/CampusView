@@ -819,7 +819,7 @@
     openRoom(hit.key, hit.s.id);
     if (hits.length > 1) say(el('roomPlanDialog'), `${hits.length}곳이 검색되어 첫 번째를 표시했습니다: ` + hits.slice(0, 5).map(x => x.s.name).join(', '));
   }
-  el('seatSearch').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); findSeat(el('seatSearch').value); } });
+  el('seatSearch').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); findSeat(el('seatSearch').value); } });
   el('seatSearch').addEventListener('change', () => { if (el('seatNames').querySelector(`option[value="${CSS.escape(el('seatSearch').value)}"]`)) findSeat(el('seatSearch').value); });
   el('dvLayerToggle').onchange = el('seatLayerToggle').onchange = () => { redraw(); window.Map3D?.sync(); };
   el('dvPickCancel').onclick = () => endPick(null);
