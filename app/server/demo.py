@@ -24,10 +24,11 @@ from pathlib import Path
 COOKIE = 'campusview_trial'          # which copy; the browser's scripts cannot read it
 MARK = 'campusview_mode'             # readable: lets an open page notice that another tab started or left a trial
 IDLE = 4 * 3600
-MAX_COPIES = 40
+MAX_COPIES = 120                     # 전교 연수에서 모두가 함께 체험해도 남의 체험이 밀려나지 않게
 MAX_BYTES = 40 * 1024 * 1024         # one copy, uploads included
+MAX_TOTAL = 1600 * 1024 * 1024       # all copies: with many of them each may hold less
 MAX_BODY = 12 * 1024 * 1024
-STARTS = (12, 900)                   # new trials for one address in this many seconds
+STARTS = (80, 900)                   # new trials for one address in this many seconds
 KEY = 'demoMode'
 ADMIN = 'demo-admin'
 ROLES = {'teacher': '선생님', 'officer': '시간표 담당 부장교사', 'admin': '관리자', 'guest': '로그인 전'}
@@ -147,9 +148,9 @@ class Trials:
         if token and self.find(token):
             self._drop(self._name(token))
 
-    @staticmethod
-    def full(copy):
-        return sum(f.stat().st_size for f in copy['home'].rglob('*') if f.is_file()) > MAX_BYTES
+    def full(self, copy):
+        room = min(MAX_BYTES, MAX_TOTAL // max(1, len(self.copies)))
+        return sum(f.stat().st_size for f in copy['home'].rglob('*') if f.is_file()) > room
 
 
 # ------------------------------------------------------------------ setting of the real school

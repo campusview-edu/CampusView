@@ -183,6 +183,11 @@ class Trial(Base):
 
     def test_starts_are_limited(self):
         b = self.browser()
+        demo = self.server.trials.start.__globals__
+        self.assertGreaterEqual(demo['STARTS'][0], 60, 'a whole staff room behind one router')
+        self.assertGreaterEqual(demo['MAX_COPIES'], 100)
+        self.addCleanup(demo.__setitem__, 'STARTS', demo['STARTS'])
+        demo['STARTS'] = (12, 900)
         for _ in range(12):
             b.enter('guest', fresh=True)
         self.assertEqual(b.post('/api/trial/enter', {'role': 'guest', 'fresh': True})[0], 429)
