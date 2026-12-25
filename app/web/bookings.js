@@ -120,8 +120,8 @@ window.CampusBookings = (function () {
     const box = el('bsBox'); let r; try { r = await get('/settings'); } catch (e) { box.textContent = e.message; return; }
     const s = r.settings;
     box.innerHTML = `<form class="ui-form"><fieldset><legend>예약을 받는 교실</legend>${r.rooms.length ? `<div class="bk-rooms">${r.rooms.map(x => `<label><input type="checkbox" value="${h(x.id)}" ${x.on ? 'checked' : ''}> ${h(x.name)}</label>`).join('')}</div>` : '<p class="ui-note">교실 목록이 비어 있습니다. 「학교 생활 안내」의 교실 현황에서 먼저 추가하세요.</p>'}</fieldset>
-      <div class="ui-fields"><label class="ui-field">며칠 앞까지<input type="number" name="ahead" min="1" max="200" value="${s.ahead}" required></label>
-      <label class="ui-field">한 사람이 한 주에 몇 번 <small>0이면 제한 없음</small><input type="number" name="weekly" min="0" max="50" value="${s.weekly}" required></label></div>
+      <div class="ui-fields"><label class="ui-field">며칠 앞까지<input type="number" inputmode="numeric" name="ahead" min="1" max="200" value="${s.ahead}" required></label>
+      <label class="ui-field">한 사람이 한 주에 몇 번 <small>0이면 제한 없음</small><input type="number" inputmode="numeric" name="weekly" min="0" max="50" value="${s.weekly}" required></label></div>
       <label class="ui-field">예약 확인<select name="approval"><option value="off">바로 예약됨</option><option value="manager" ${s.approval === 'manager' ? 'selected' : ''}>교실의 관리 선생님이 확인</option></select><small>관리 선생님이 없는 교실은 언제나 바로 예약됩니다.</small></label>
       <fieldset><legend>방과 후 시간</legend><div id="bsAfter"></div><button type="button" data-bs-add>시간 추가</button><p class="ui-note">시간표의 마지막 교시 뒤에 이 이름으로 나옵니다. 시작 시각은 비워 두어도 됩니다.</p></fieldset>
       <fieldset><legend>수업이 없는 날의 예약</legend><div class="bk-rooms">${[['saturday', '토요일'], ['vacation', '방학'], ['holiday', '공휴일·휴업일']].map(([k, t]) => `<label><input type="checkbox" name="${k}" ${s[k] ? 'checked' : ''}> ${t}</label>`).join('')}</div><p class="ui-note">방학과 공휴일은 학사일정에 넣은 날짜를 따릅니다. 일요일은 받지 않습니다.</p></fieldset>

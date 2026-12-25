@@ -485,11 +485,11 @@
     const draw = () => {
       box.innerHTML = `<div class="tt-set">
        <label>수업 요일<select id="tsDays"><option value="5" ${s.days === 5 ? 'selected' : ''}>월~금</option><option value="6" ${s.days === 6 ? 'selected' : ''}>월~토</option></select></label>
-       <label>기본 교시 수<input type="number" id="tsDefault" min="1" max="12" value="${s.defaultPeriods}"></label>
-       <label>수업 시간(분)<input type="number" id="tsLength" min="20" max="120" value="${s.length}"></label>
+       <label>기본 교시 수<input type="number" inputmode="numeric" id="tsDefault" min="1" max="12" value="${s.defaultPeriods}"></label>
+       <label>수업 시간(분)<input type="number" inputmode="numeric" id="tsLength" min="20" max="120" value="${s.length}"></label>
        <h4>학년·요일별 교시 수</h4><p class="tt-note">학년마다 요일별로 몇 교시까지 있는지 적습니다. 따로 적지 않은 학년은 기본 교시 수를 씁니다.</p>
        <table><thead><tr><th>학년</th>${days.map(d => `<th>${DAY[d]}</th>`).join('')}</tr></thead><tbody>
-        ${grades.map(g => `<tr><th>${h(g)}학년</th>${days.map(d => `<td><input type="number" min="0" max="12" data-g="${h(g)}" data-d="${d}" value="${s.periods[g] ? s.periods[g][d] : d < s.days ? s.defaultPeriods : 0}"></td>`).join('')}</tr>`).join('')
+        ${grades.map(g => `<tr><th>${h(g)}학년</th>${days.map(d => `<td><input type="number" inputmode="numeric" min="0" max="12" data-g="${h(g)}" data-d="${d}" value="${s.periods[g] ? s.periods[g][d] : d < s.days ? s.defaultPeriods : 0}"></td>`).join('')}</tr>`).join('')
           || '<tr><td colspan="7" class="tt-note">학교 정보에 학년이 없습니다.</td></tr>'}
        </tbody></table>
        <h4>교시 시작 시각</h4><div>${range(12).map(i => `<label>${i + 1}교시<input type="time" data-t="${i}" value="${h(s.times[i] || '')}"></label>`).join('')}</div>

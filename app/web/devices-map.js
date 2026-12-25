@@ -275,7 +275,7 @@
    <fieldset id="asForm" hidden><legend id="asFormTitle">기기 등록</legend>
     <label>종류*<select id="asKind"></select></label>
     <label>이름<input id="asName" maxlength="60" placeholder="예: 3학년 1반 교사용 PC"></label>
-    <label>수량<input id="asQty" type="number" min="1" max="9999" step="1" value="1" style="width:90px"></label>
+    <label>수량<input id="asQty" type="number" inputmode="numeric" min="1" max="9999" step="1" value="1" style="width:90px"></label>
     <label>상태<select id="asStatus"></select></label>
     <label>사용자·담당<input id="asOwner" maxlength="60" placeholder="예: 홍길동 선생님"></label>
     <label>관리번호<input id="asMgmt" maxlength="60" placeholder="예: PC-2023-01"></label>
@@ -309,21 +309,21 @@
    <div class="dv-bar" data-admin-only>
     <button id="rpAdd">자리 추가</button>
     <span>가구</span><select id="rpKind" aria-label="추가할 가구"></select><button id="rpFAdd">가구 추가</button>
-    <span>격자로 추가</span><input id="rpRows" type="number" min="1" max="20" value="2" style="width:60px"> 줄 × <input id="rpCols" type="number" min="1" max="20" value="4" style="width:60px"> 칸 <button id="rpGrid">추가</button>
+    <span>격자로 추가</span><input id="rpRows" type="number" inputmode="numeric" min="1" max="20" value="2" style="width:60px"> 줄 × <input id="rpCols" type="number" inputmode="numeric" min="1" max="20" value="4" style="width:60px"> 칸 <button id="rpGrid">추가</button>
     <span style="flex:1"></span><button class="primary" id="rpSave">저장</button>
    </div>
    <p role="status"></p>
    <svg id="rpSvg" aria-label="실 배치도"></svg>
    <fieldset id="rpFurnForm" hidden data-admin-only><legend>선택한 가구</legend>
-    <label>폭 m<input id="rpFW" type="number" min="0.1" step="0.1" style="width:80px"></label>
-    <label>깊이 m<input id="rpFD" type="number" min="0.1" step="0.1" style="width:80px"></label>
+    <label>폭 m<input id="rpFW" type="number" inputmode="decimal" min="0.1" step="0.1" style="width:80px"></label>
+    <label>깊이 m<input id="rpFD" type="number" inputmode="decimal" min="0.1" step="0.1" style="width:80px"></label>
     <div class="dv-bar"><button id="rpFRot">↻ 90° 돌리기</button><button id="rpFDel">가구 삭제</button></div>
    </fieldset>
    <fieldset id="rpSeatForm" hidden data-admin-only><legend>선택한 자리</legend>
     <label>선생님 이름<input id="rpName" maxlength="40" placeholder="비워 두면 빈 자리"></label>
     <label>메모<input id="rpNote" maxlength="80" placeholder="예: 3학년 부장, 내선 123"></label>
-    <label>폭 %<input id="rpW" type="number" min="1" max="100" step="0.5" style="width:80px"></label>
-    <label>깊이 %<input id="rpD" type="number" min="1" max="100" step="0.5" style="width:80px"></label>
+    <label>폭 %<input id="rpW" type="number" inputmode="decimal" min="1" max="100" step="0.5" style="width:80px"></label>
+    <label>깊이 %<input id="rpD" type="number" inputmode="decimal" min="1" max="100" step="0.5" style="width:80px"></label>
     <div class="dv-bar"><button id="rpDelete">자리 삭제</button></div>
    </fieldset>
    <div class="dv-scroll"><table><thead><tr><th>자리</th><th>메모</th><th>이 실의 기기</th></tr></thead><tbody id="rpRowsList"></tbody></table></div>

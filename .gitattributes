@@ -4,3 +4,4 @@
 *.iss text eol=crlf
 *.txt text eol=crlf
 *.png binary
+*.woff2 binary

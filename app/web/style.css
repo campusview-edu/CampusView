@@ -78,3 +78,5 @@ body #pins3d .pl-aim{background:#fff;color:#1d4ed8;border-color:#2563eb;z-index:
 .viewer.placing-on #gl3d{width:calc(100% - 304px);margin-left:304px}.viewer.placing-on :is(#labels3d,#pins3d){left:304px}.viewer.placing-on #room3dPlan{display:none}
 @media(max-width:700px){#placePanel{top:auto;left:8px;right:8px;bottom:8px;width:auto;max-width:none;height:52%}#plTip{display:none}.viewer.placing-on .canvas-wrap{height:88vh}.viewer.placing-on #gl3d{width:100%;height:46%;margin-left:0}.viewer.placing-on :is(#labels3d,#pins3d){left:0;bottom:54%}.viewer.placing-on #room3d{left:50%;top:8px;bottom:auto;max-width:calc(100% - 16px)}}
 body.no-cctv [data-pl-tab=cctv]{display:none}
+/* 처음 열 때: 자료가 모이면 form.js가 한 번에 보여 주고, 그러지 못해도 1.2초 뒤에는 보입니다 */
+body.booting>*{visibility:hidden;animation:boot-show 0s 1.2s forwards}@keyframes boot-show{to{visibility:visible}}

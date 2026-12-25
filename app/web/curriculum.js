@@ -30,7 +30,7 @@ window.CampusCurriculum = (function () {
     const c = data.curriculum, some = c.grades.length > 0;
     return `<section class="ui-section"><h2>교육과정 편제표 올리기</h2>
       <p>교육과정부의 편제표 엑셀을 그대로 올리면 학년별 과목과 시수, 선택 과목을 읽습니다. 입학연도가 적힌 편제표는 맞는 학년에만 넣으니, 학년마다 하나씩 올리면 됩니다.</p>
-      <div class="ui-fields"><label class="ui-field">학년도<input type="number" min="2020" max="2100" data-cs="year" value="${c.year}"></label>
+      <div class="ui-fields"><label class="ui-field">학년도<input type="number" inputmode="numeric" min="2020" max="2100" data-cs="year" value="${c.year}"></label>
         <label class="ui-field">학기<select data-cs="term"><option value="1" ${c.term === 1 ? 'selected' : ''}>1학기</option><option value="2" ${c.term === 2 ? 'selected' : ''}>2학기</option></select></label>
         <label class="ui-field">넣을 학년<select id="cuGrade">${[['', '저절로'], ...[1, 2, 3, 4, 5, 6].map(g => [g, g + '학년만'])].map(([v, t]) => `<option value="${v}" ${String(v) === grade ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
       <div class="ui-drop" data-kind="엑셀(.xlsx)"><button type="button" ${some ? '' : 'class="primary"'} data-cu="pick">편제표 올리기</button><input type="file" id="cuFile" accept=".xlsx" hidden></div>
@@ -42,8 +42,8 @@ window.CampusCurriculum = (function () {
       ${news.length ? `<p class="ui-status">${news.map(h).join('<br>')}</p>` : ''}${helper()}</section>
       ${c.pools.length ? `<section class="ui-section"><h2>선택 과목 묶기 <small>과목군과 분반</small></h2>
         <p>「택3」이면 학생이 세 과목을 고르므로 같은 시간에 함께 여는 과목군이 세 개 필요합니다. 과목마다 신청 인원을 적고 [인원으로 나누기]를 누르면 분반 수를 정해 과목군에 고르게 나눕니다. 표의 숫자는 직접 고쳐도 됩니다.</p>
-        <div class="ui-fields"><label class="ui-field">한 분반은 많아도(명)<input type="number" min="5" max="60" data-cs="size" value="${c.size}"></label>
-          <label class="ui-field">한 과목을 나눠 맡는 선생님은 많아도(명)<input type="number" min="1" max="6" data-cs="split" value="${c.split}"></label></div>
+        <div class="ui-fields"><label class="ui-field">한 분반은 많아도(명)<input type="number" inputmode="numeric" min="5" max="60" data-cs="size" value="${c.size}"></label>
+          <label class="ui-field">한 과목을 나눠 맡는 선생님은 많아도(명)<input type="number" inputmode="numeric" min="1" max="6" data-cs="split" value="${c.split}"></label></div>
         <p id="cuPoolNote" role="status"></p>${c.pools.map(p => poolTable(data, p.key)).join('')}</section>` : ''}
       <section class="ui-section"><h2>시수표 뼈대 만들기</h2><p>편제표에 맞춰 학급·과목·시수·선택군을 채운 시수표를 만듭니다. 이미 적어 둔 선생님은 같은 수업에 그대로 남고, 비어 있는 교사 칸만 채우면 됩니다.</p>
         ${some && !c.hasClasses ? '<p class="ui-status bad">학년과 학급이 아직 없습니다. 학교 생활 안내의 「학교 정보·교실」에서 학급 수를 먼저 적어 주세요.</p>' : ''}
@@ -64,7 +64,7 @@ window.CampusCurriculum = (function () {
     const people = p.subjects.reduce((n, s) => n + s.people, 0), each = p.pick ? Math.round(people / p.pick) : 0;
     return `<div class="cu-pool" data-pool="${h(key)}"><h3>${p.grade}학년 묶음 ${h(p.pool)} <small>${p.pick ? `택${p.pick}, ` : ''}과목마다 주 ${p.hours}시간</small></h3>
       <div class="ui-scroll"><table class="ui-table"><thead><tr><th>과목</th><th>신청 인원</th>${cols.map(i => `<th><input data-name="${i}" value="${h(p.names[i])}" maxlength="2" aria-label="${i + 1}번째 과목군 이름"></th>`).join('')}</tr></thead>
-        <tbody>${p.subjects.map((s, n) => `<tr><td>${h(s.subject)}</td><td><input type="number" min="0" max="2000" data-people="${n}" value="${s.people || ''}" aria-label="${h(s.subject)} 신청 인원"></td>${cols.map(i => `<td><input type="number" min="0" max="20" data-room="${n}:${i}" value="${s.rooms[i] || ''}" aria-label="${h(s.subject)} ${h(p.names[i])} 분반 수"></td>`).join('')}</tr>`).join('')}</tbody>
+        <tbody>${p.subjects.map((s, n) => `<tr><td>${h(s.subject)}</td><td><input type="number" inputmode="numeric" min="0" max="2000" data-people="${n}" value="${s.people || ''}" aria-label="${h(s.subject)} 신청 인원"></td>${cols.map(i => `<td><input type="number" inputmode="numeric" min="0" max="20" data-room="${n}:${i}" value="${s.rooms[i] || ''}" aria-label="${h(s.subject)} ${h(p.names[i])} 분반 수"></td>`).join('')}</tr>`).join('')}</tbody>
         <tfoot><tr><th>분반 합계</th><td>${people || ''}</td>${cols.map(i => `<td>${totals(p, i)}개${people ? ` · 약 ${seats(p, i)}명` : ''}</td>`).join('')}</tr></tfoot></table></div>
       ${each ? `<p class="ui-note">신청 인원으로 보면 학생은 약 ${each}명입니다. 과목군마다 이 인원이 모두 들어가야 하고, 가장 많은 과목군을 열 때 교실이 ${Math.max(...cols.map(i => totals(p, i)))}개 필요합니다${g?.classes ? `(이 학년 학급은 ${g.classes}개)` : ''}.</p>` : ''}
       <div class="ui-bar"><button type="button" data-cu="auto">인원으로 나누기</button><button type="button" data-cu="more">과목군 더하기</button>${p.names.length > 1 ? '<button type="button" data-cu="less">과목군 빼기</button>' : ''}<span class="ui-fill"></span><button type="button" data-cu="pool">저장</button></div></div>`;

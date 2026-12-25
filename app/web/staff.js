@@ -144,7 +144,7 @@
     <form id="slForm"><label>비밀번호<input id="slPassword" type="password" autocomplete="current-password" maxlength="128" required></label>
      <div id="slNew" hidden><p>처음 등록입니다. 앞으로 쓸 본인 비밀번호(8자 이상)를 정하세요. 등록이 끝나면 이 계정에서는 초기 비밀번호를 다시 쓸 수 없습니다.</p>
       <label>새 비밀번호<input id="slNew1" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>
-      <label>새 비밀번호 확인<input id="slNew2" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label></div>
+      <label>새 비밀번호 확인<input id="slNew2" data-same="slNew1" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label></div>
      <button class="primary" id="slSubmit" type="submit" style="margin-top:12px">로그인</button></form>
     <div class="sl-tray" id="slTray" data-feature="reminders" hidden><a class="ui-button" href="/CampusTray.exe" download>알림 프로그램(CampusTray.exe) 내려받기</a>
      <p class="st-muted">Windows PC용입니다. 로그인하면 프로그램에 붙여 넣을 연결 글자를 드립니다.</p></div>
@@ -483,8 +483,8 @@
 
   document.body.insertAdjacentHTML('beforeend', `<dialog id="roPreview" aria-label="인쇄 미리보기">
     <div class="modal-title"><h2 id="roPreviewTitle">인쇄 미리보기</h2><button type="button" class="close" aria-label="닫기">✕</button></div>
-    <div class="ro-tools">${[['top', '위'], ['bottom', '아래'], ['left', '왼쪽'], ['right', '오른쪽']].map(([k, t]) => `<label>${t} 여백<input type="number" data-pv="${k}" min="5" max="40" step="1">mm</label>`).join('')}
-      <label>배율<input type="number" data-pv="scale" min="50" max="130" step="1">%</label>
+    <div class="ro-tools">${[['top', '위'], ['bottom', '아래'], ['left', '왼쪽'], ['right', '오른쪽']].map(([k, t]) => `<label>${t} 여백<input type="number" inputmode="numeric" data-pv="${k}" min="5" max="40" step="1">mm</label>`).join('')}
+      <label>배율<input type="number" inputmode="numeric" data-pv="scale" min="50" max="130" step="1">%</label>
       <button type="button" id="roDefaults">기본값으로</button><button type="button" class="primary" id="roPrintGo">인쇄</button></div>
     <p class="st-muted" id="roPrintInfo" role="status"></p>
     <p class="st-muted">브라우저 인쇄 창에서는 용지 A4, 여백 「기본」, 배율 100%를 그대로 두어야 아래 모양대로 나옵니다. 프린터에 따라 가장자리 몇 mm는 찍히지 않을 수 있습니다. 여기서 정한 쪽·여백·배율은 엑셀 내려받기에는 적용되지 않습니다.</p>
@@ -683,7 +683,7 @@
       if (type === 'eventCats') return `<label><span>${lab}</span><input data-f="${k}" list="stEventCats" maxlength="20" value="${h(v)}" placeholder="${h(hint || '')}"><datalist id="stEventCats">${['시험', '수능', '모의고사', '방학', '휴업일', '공휴일', '행사', '기타'].map(c => `<option value="${c}">`).join('')}</datalist></label>`;
       if (type === 'targets') return `<label><span>${lab}</span><select data-f="${k}">${opts(data.targets, v, TARGET_LABEL)}</select></label>`;
       const t = { date: 'date', secretDate: 'date', number: 'number' }[type] || 'text';
-      return `<label><span>${lab}</span><input data-f="${k}" type="${t}" value="${h(k === 'password' ? '' : v)}" placeholder="${h(hint || '')}" ${k === 'id' && id ? 'disabled' : ''}></label>`;
+      return `<label><span>${lab}</span><input data-f="${k}" type="${t}" ${k === 'extension' ? 'inputmode="tel"' : t === 'number' ? 'inputmode="numeric"' : ''} value="${h(k === 'password' ? '' : v)}" placeholder="${h(hint || '')}" ${k === 'id' && id ? 'disabled' : ''}></label>`;
     };
     el('stBody').insertAdjacentHTML('afterbegin', `<fieldset id="stForm"><legend>${KIND[kind]} ${id ? '수정' : '추가'}</legend>${FORMS[kind].map(field).join('')}
       <div class="st-bar"><button class="primary" id="stSave">저장</button><button id="stCancel">취소</button><span style="flex:1"></span>${id ? '<button id="stDelete" style="color:#b33333">삭제</button>' : ''}</div>
@@ -711,11 +711,11 @@
   function schoolForm() {
     const sc = JSON.parse(JSON.stringify(data.school));
     const draw = () => {
-      el('stSchoolForm').querySelector('#stGrades').innerHTML = sc.grades.map((g, gi) => `<div class="st-card"><b>${g.grade}학년</b> 학급 수 <input type="number" min="0" max="40" value="${g.classes.length}" data-gclasses="${gi}" style="width:70px;display:inline-block">
-        <button data-gdel="${gi}">학년 삭제</button><div>${g.classes.map((c, ci) => `<span style="display:inline-block;margin:4px 10px 4px 0">${c.no}반 남<input type="number" min="0" max="99" value="${c.boys}" data-cb="${gi}:${ci}" style="width:56px;display:inline-block"> 여<input type="number" min="0" max="99" value="${c.girls}" data-cg="${gi}:${ci}" style="width:56px;display:inline-block"></span>`).join('')}</div></div>`).join('');
+      el('stSchoolForm').querySelector('#stGrades').innerHTML = sc.grades.map((g, gi) => `<div class="st-card"><b>${g.grade}학년</b> 학급 수 <input type="number" inputmode="numeric" min="0" max="40" value="${g.classes.length}" data-gclasses="${gi}" style="width:70px;display:inline-block">
+        <button data-gdel="${gi}">학년 삭제</button><div>${g.classes.map((c, ci) => `<span style="display:inline-block;margin:4px 10px 4px 0">${c.no}반 남<input type="number" inputmode="numeric" min="0" max="99" value="${c.boys}" data-cb="${gi}:${ci}" style="width:56px;display:inline-block"> 여<input type="number" inputmode="numeric" min="0" max="99" value="${c.girls}" data-cg="${gi}:${ci}" style="width:56px;display:inline-block"></span>`).join('')}</div></div>`).join('');
     };
     el('stBody').insertAdjacentHTML('afterbegin', `<fieldset id="stSchoolForm"><legend>학교 기본정보·학생 수</legend>
-      ${[['level', '학교급', '예: 고등학교'], ['address', '주소'], ['phone', '대표 전화'], ['fax', '팩스']].map(([k, t, p]) => `<label>${t}<input data-s="${k}" value="${h(sc[k])}" placeholder="${h(p || '')}"></label>`).join('')}
+      ${[['level', '학교급', '예: 고등학교'], ['address', '주소'], ['phone', '대표 전화'], ['fax', '팩스']].map(([k, t, p]) => `<label>${t}<input data-s="${k}" ${/phone|fax/.test(k) ? 'inputmode="tel"' : ''} value="${h(sc[k])}" placeholder="${h(p || '')}"></label>`).join('')}
       <label class="wide">기타 안내<textarea data-s="note" rows="3">${h(sc.note)}</textarea></label>
       <div id="stGrades"></div><div class="st-bar"><button id="stGradeAdd">학년 추가</button><span style="flex:1"></span><button class="primary" id="stSchoolSave">저장</button><button id="stSchoolCancel">취소</button></div></fieldset>`);
     draw();

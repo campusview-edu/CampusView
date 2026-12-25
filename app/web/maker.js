@@ -106,9 +106,9 @@
     const at = o => `${DAY[o.day]}요일 ${o.period ? o.period + '교시' : '하루 종일'}`;
     const daySel = `<select name="day" aria-label="요일">${days.map(d => `<option value="${d}">${DAY[d]}요일</option>`).join('')}</select>`;
     const perSel = all => `<select name="period" aria-label="교시">${all ? '<option value="0">하루 종일</option>' : ''}${range(max).map(p => `<option>${p + 1}</option>`).join('')}</select>`;
-    return `<section class="ui-section"><h2>선생님 하루</h2><div class="ui-fields"><label class="ui-field">하루 수업은 많아도<input type="number" min="1" max="12" data-rule="maxDay" value="${r.maxDay}"></label>
-        <label class="ui-field">이어서 하는 수업은 되도록<input type="number" min="1" max="12" data-rule="maxRun" value="${r.maxRun}"></label>
-        <label class="ui-field">점심은 몇 교시 뒤인가요<input type="number" min="0" max="12" data-rule="lunchAfter" value="${r.lunchAfter}"></label></div>
+    return `<section class="ui-section"><h2>선생님 하루</h2><div class="ui-fields"><label class="ui-field">하루 수업은 많아도<input type="number" inputmode="numeric" min="1" max="12" data-rule="maxDay" value="${r.maxDay}"></label>
+        <label class="ui-field">이어서 하는 수업은 되도록<input type="number" inputmode="numeric" min="1" max="12" data-rule="maxRun" value="${r.maxRun}"></label>
+        <label class="ui-field">점심은 몇 교시 뒤인가요<input type="number" inputmode="numeric" min="0" max="12" data-rule="lunchAfter" value="${r.lunchAfter}"></label></div>
         <div class="ui-checks"><label><input type="checkbox" data-rule="useRooms" ${r.useRooms ? 'checked' : ''}>교과교실 규칙을 지켜 같은 특별실을 동시에 쓰지 않게 하기</label></div></section>
       <section class="ui-section"><h2>수업을 비우는 시간</h2><p>교과협의회, 부장회의, 시간강사 출근하지 않는 날처럼 수업을 넣지 않을 시간입니다.</p>
         ${r.off.length ? `<ul class="ui-rows">${r.off.map((o, i) => `<li class="ui-row wide"><div><b>${h(who(o))}</b><small>${at(o)}</small></div><div class="ui-row-actions"><button type="button" class="ui-danger" data-off="${i}">지우기</button></div></li>`).join('')}</ul>` : ''}

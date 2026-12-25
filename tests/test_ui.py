@@ -145,5 +145,31 @@ class FloorLimits(unittest.TestCase):
         self.assertIn('92vw', rule)
 
 
+class Details(unittest.TestCase):
+    """The small things every screen shares: saving shown on the button, checks on leaving a field, keypad, font."""
+    def text(self, name):
+        return (WEB / name).read_text(encoding='utf-8')
+
+    def test_number_fields_open_a_number_keypad(self):
+        for file in sorted([*WEB.glob('*.js'), WEB / 'index.html']):
+            for tag in re.findall(r'<input\b[^>]*type="number"[^>]*', file.read_text(encoding='utf-8')):
+                if 'min="-' not in tag:                # a telephone keypad has no minus sign
+                    self.assertIn('inputmode="', tag, f'{file.name}: {tag}')
+
+    def test_form_js_comes_before_whatever_saves(self):
+        for name in ('index.html', 'lock.html', 'welcome.html'):
+            first = re.search(r'<script src="/?([a-z0-9-]+\.js)', self.text(name))
+            self.assertEqual(first[1], 'form.js', name)
+
+    def test_the_page_shows_itself_even_without_scripts(self):
+        self.assertIn('<body class="booting">', self.text('index.html'))
+        self.assertRegex(self.text('style.css'), r'body\.booting>\*\{visibility:hidden;animation:boot-show 0s [\d.]+s forwards\}')
+
+    def test_the_font_ships_with_its_licence(self):
+        self.assertIn('SIL Open Font License', (WEB / 'fonts/SUIT-LICENSE.txt').read_text(encoding='utf-8'))
+        self.assertEqual((WEB / 'fonts/SUIT-Variable.woff2').read_bytes()[:4], b'wOF2')
+        for name in ('ui.css', 'lock.html'):
+            self.assertIn("url('/fonts/SUIT-Variable.woff2?v=2')", self.text(name))
+
 if __name__ == '__main__':
     unittest.main()

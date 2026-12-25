@@ -1,10 +1,13 @@
 /* 화면 규약(docs/UI-GUIDE.md). 이름과 값은 Meta의 오픈소스 디자인 시스템 Astryx(MIT)를 따르고, 강조색만 CampusView의 파랑을 씁니다.
    간격·둥글기·글자 크기는 아래 변수로만 씁니다(tests/test_ui.py가 확인합니다). 이 파일은 <body>에서 불러와 다른 스타일보다 나중에 적용됩니다. */
+/* 글꼴은 수트(SUIT, SIL OFL 1.1). 인터넷 없이도 어느 PC에서나 같게 보이도록 함께 넣습니다. 드물게 없는 글자는 뒤의 글꼴이 그립니다. */
+@font-face{font-family:SUIT;src:url('/fonts/SUIT-Variable.woff2?v=2') format('woff2');font-weight:100 900;font-display:swap}
 :root{
+  --font:SUIT,'Malgun Gothic','Apple SD Gothic Neo','Segoe UI',sans-serif;--font-size-input:var(--font-size-base);
   --spacing-1:4px;--spacing-2:8px;--spacing-3:12px;--spacing-4:16px;--spacing-5:20px;--spacing-6:24px;--spacing-8:32px;--spacing-10:40px;
   --radius-inner:4px;--radius-element:6px;--radius-container:8px;--radius-full:999px;
   --font-size-sm:12px;--font-size-base:14px;--font-size-lg:17px;--font-size-2xl:24px;
-  --size-element:36px;
+  --size-element:36px;--size-tight:32px;--size-hit:44px;
   --color-background-body:#f1f4f7;--color-background-surface:#fff;--color-background-muted:#f5f7f9;--color-background-hover:#eef2f7;
   --color-border:#e3e8ee;--color-border-control:#b9c2cd;
   --color-text-primary:#0a1317;--color-text-secondary:#445564;
@@ -15,7 +18,8 @@
 }
 
 /* 바탕과 누르는 것: 한 줄에 놓인 단추·입력 칸은 모두 같은 높이 */
-body{font:var(--font-size-base)/1.5 'Segoe UI','Malgun Gothic','Apple SD Gothic Neo',sans-serif;color:var(--color-text-primary);background:var(--color-background-body)}
+body{font:var(--font-size-base)/1.5 var(--font);font-variant-numeric:tabular-nums;color:var(--color-text-primary);background:var(--color-background-body)}
+body :is(button,input,select,textarea){font-family:inherit;font-variant-numeric:inherit}
 body button,body .ui-button{min-height:var(--size-element);padding:0 var(--spacing-3);border:1px solid var(--color-border-control);border-radius:var(--radius-element);font-size:var(--font-size-base);color:var(--color-text-primary)}
 body .ui-button{display:inline-flex;align-items:center;background:var(--color-background-surface);text-decoration:none}
 body button:hover,body .ui-button:hover{background:var(--color-background-hover)}
@@ -23,8 +27,21 @@ body button.primary{background:var(--color-accent);border-color:var(--color-acce
 body button.primary:hover{background:var(--color-text-accent)}
 body button.ui-danger{color:var(--color-error)}
 body button.ui-link{border:0;padding:0;background:none;color:var(--color-text-accent)}
-body :is(select,textarea,input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=color])){min-height:var(--size-element);padding:0 var(--spacing-3);border:1px solid var(--color-border-control);border-radius:var(--radius-element);font-size:var(--font-size-base);color:var(--color-text-primary)}
+body :is(select,textarea,input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=color])){min-height:var(--size-element);padding:0 var(--spacing-3);border:1px solid var(--color-border-control);border-radius:var(--radius-element);font-size:var(--font-size-input);color:var(--color-text-primary)}
 body textarea{padding-block:var(--spacing-2)}
+/* 손가락으로 쓰는 기기: 누르는 자리는 44px, 입력 글자는 16px(더 작으면 아이폰이 화면을 멋대로 키웁니다) */
+@media(hover:none) and (pointer:coarse){:root{--size-element:var(--size-hit);--size-tight:var(--size-hit);--font-size-input:16px}}
+/* 저장하는 동안(form.js): 단추 크기는 그대로 두고 글자 자리에 도는 표시 */
+body button.ui-wait{position:relative;cursor:progress}body button.ui-wait,body button.ui-wait *{color:transparent}
+body button.ui-wait::before{content:'';position:absolute;top:50%;left:50%;width:16px;height:16px;margin:-8px 0 0 -8px;box-sizing:border-box;border:2px solid var(--color-text-accent);border-right-color:transparent;border-radius:50%;animation:ui-turn .8s linear infinite}
+body button.primary.ui-wait::before{border-color:#fff;border-right-color:transparent}
+@keyframes ui-turn{to{transform:rotate(1turn)}}
+/* 칸을 떠난 뒤 알리는 말(form.js) */
+.ui-wrong{display:block;margin:var(--spacing-1) 0 0;font-size:var(--font-size-sm);font-weight:400;color:var(--color-error)}
+body :is(input,textarea)[aria-invalid=true]{border-color:var(--color-error)}
+/* 창은 살짝 떠오르며 열립니다. 어디서 새로 나온 것인지 보이기만 하면 되므로 짧게 */
+@media(prefers-reduced-motion:no-preference){dialog.ui-modal[open]{animation:ui-rise .16s ease-out}}
+@keyframes ui-rise{from{opacity:0;transform:translateY(8px)}}
 body :is(button,a,input,select,textarea,summary):focus-visible{outline:2px solid var(--color-accent);outline-offset:2px}
 body{word-break:keep-all;overflow-wrap:anywhere}
 body p{color:var(--color-text-secondary)}
@@ -166,6 +183,7 @@ body .hm-main>.hm-card{margin:0;padding:var(--spacing-4) var(--spacing-5);border
 body .hm-side>.hm-card{margin:0 0 var(--spacing-5);padding:var(--spacing-3) 0 0;border:0;border-top:1px solid var(--color-border-control);border-radius:0;background:none}
 body .hm-cols>div>.hm-first{border-top:0}body .hm-side>.hm-first{padding-top:0}
 body #homeView .al-when{padding:0;background:none;font-weight:400;font-size:var(--font-size-base);color:var(--color-text-secondary);font-variant-numeric:tabular-nums}
+body #homeView .hm-main .ui-row b[title]{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 body #homeView .hm-main :is(.ui-row,.al-item){grid-template-columns:72px minmax(0,1fr) auto;align-items:start;padding:var(--spacing-2) 0;gap:var(--spacing-3)}
 body #homeView .ui-row>:not(.ui-row-actions){padding-top:var(--spacing-1)}
 body #homeView .hm-main .ui-rows+.ui-rows{margin-top:var(--spacing-2);padding-top:var(--spacing-2)}
@@ -221,7 +239,7 @@ body .viewer-bar{position:relative;z-index:8;flex-wrap:wrap;justify-content:flex
 .map-tools,body .viewer-bar .edit-tools{display:flex;align-items:center;gap:var(--spacing-1)}.map-tools{margin-left:auto}
 body .viewer-bar .edit-tools{flex:1 0 100%;flex-wrap:wrap;padding-top:var(--spacing-2);border-top:1px solid var(--color-border)}
 .viewer:not(:has(.is3d)) #placeStart{display:none}
-.bar3d{position:relative}.bar3d>summary{display:flex;align-items:center;min-height:32px;padding:0 var(--spacing-3);border:1px solid var(--color-border-control);border-radius:var(--radius-element);background:var(--color-background-surface);color:var(--color-text-primary);white-space:nowrap;cursor:pointer;list-style:none}
+.bar3d{position:relative}.bar3d>summary{display:flex;align-items:center;min-height:var(--size-tight);padding:0 var(--spacing-3);border:1px solid var(--color-border-control);border-radius:var(--radius-element);background:var(--color-background-surface);color:var(--color-text-primary);white-space:nowrap;cursor:pointer;list-style:none}
 .bar3d>summary::-webkit-details-marker{display:none}.bar3d>summary:hover,.bar3d[open]>summary{background:var(--color-background-hover)}
 .bar3d-pop{position:absolute;right:0;top:calc(100% + var(--spacing-1));display:grid;gap:var(--spacing-3);width:min(340px,86vw);max-height:60vh;overflow:auto;padding:var(--spacing-4);border:1px solid var(--color-border);border-radius:var(--radius-container);background:var(--color-background-surface);box-shadow:var(--shadow-med)}
 .bar3d-pop label{display:flex;align-items:center;gap:var(--spacing-2);white-space:nowrap}body .bar3d-pop input[type=checkbox]{flex:none;width:auto;margin:0}.bar3d-pop select{width:auto}body .view-tabs button:not(.selected){color:var(--color-text-secondary)}.bar3d-pop :is(small,output){color:var(--color-text-secondary);font-size:var(--font-size-sm)}.bar3d-pop select{margin-left:auto}.bar3d-pop .explode3d input{flex:1}
@@ -235,7 +253,7 @@ body #hmTodo{border:0;background:var(--color-warning-muted);color:var(--color-te
 body :is(.viewer-bar,.viewer-bar button,.viewer-bar>div:last-child button,.view-tabs button,.scene-caption,.hint,.viewer-footer,.floor-layers button,.floor-layers button small,#layerSummary,.stats span,.stats small,.list-heading h3 span,.filters select,table,td button,.source-box,.help,#editBanner){font-size:var(--font-size-sm)!important}
 body :is(.scene-caption small,.compass,.compass small,td small){font-size:var(--font-size-sm);color:var(--color-text-secondary)}
 body table:not(.tt-grid):not(.tt-wide table):not(.tt-mini table) th{color:var(--color-text-secondary)}
-body :is(.viewer-bar button,.view-tabs button,td button,.floor-layers button){min-height:32px;padding:0 var(--spacing-3)}
+body :is(.viewer-bar button,.view-tabs button,td button,.floor-layers button){min-height:var(--size-tight);padding:0 var(--spacing-3)}
 body :is(.viewer,.list-section){border-color:var(--color-border);border-radius:var(--radius-container)}
 
 
@@ -493,7 +511,7 @@ body:has(.su-back:not([hidden])) #plan #planStatus{bottom:calc(var(--spacing-8) 
 body main>dialog .dv-scroll:has(#asRows){max-height:62vh}
 /* 창이 길어도 저장 단추와 안 된 까닭은 늘 보입니다 */
 .ui-modal>.ui-form>:is(.ui-actions,.ui-bar.end):last-child{position:sticky;bottom:calc(-1 * var(--spacing-6));z-index:2;margin:0;padding:var(--spacing-3) 0;background:var(--color-background-surface);border-top:1px solid var(--color-border)}
-.ui-modal>.ui-form>.ui-status:not(:empty):has(+:is(.ui-actions,.ui-bar.end)){position:sticky;bottom:calc(var(--spacing-8) + var(--spacing-1));z-index:2;margin:0}
+.ui-modal>.ui-form>.ui-status:not(:empty):has(+:is(.ui-actions,.ui-bar.end)){position:sticky;bottom:var(--size-element);z-index:2;margin:0}
 /* 기기·프린터 등록: 칸 폭을 맞춘 격자. 지도 위치·메모·단추는 한 줄을 다 씁니다 */
 body :is(#asForm,#dvForm):not([hidden]){display:grid;grid-template-columns:repeat(auto-fill,minmax(176px,1fr));gap:var(--spacing-3) var(--spacing-4);align-items:end;padding:var(--spacing-4);background:var(--color-background-surface)}
 body :is(#asForm,#dvForm)>br{display:none}

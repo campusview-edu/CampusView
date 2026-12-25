@@ -18,7 +18,7 @@ window.CampusProctor = (function () {
     <form class="ui-form" id="pnForm"><label class="ui-field" id="pnEventBox">학사일정에서 고르기<select id="pnEvent"></select></label>
       <label class="ui-field">시험 이름<input id="pnName" maxlength="40" required autocomplete="off" placeholder="예: 1학기 1차 지필평가"></label>
       <div class="ui-fields"><label class="ui-field">첫날<input type="date" id="pnFirst" required></label><label class="ui-field">마지막 날 <small>주말은 뺍니다</small><input type="date" id="pnLast" required></label>
-        <label class="ui-field">하루 교시 수<input type="number" id="pnCount" min="1" max="12" value="3" required></label><label class="ui-field">고사실과 기준<select id="pnFrom"></select></label></div>
+        <label class="ui-field">하루 교시 수<input type="number" inputmode="numeric" id="pnCount" min="1" max="12" value="3" required></label><label class="ui-field">고사실과 기준<select id="pnFrom"></select></label></div>
       <p class="ui-status bad" id="pnSay" role="status"></p><div class="ui-actions"><button type="button" id="pnCancel">취소</button><button class="primary">시험 만들기</button></div></form></dialog>
   <dialog id="pxSeat" class="ui-modal" aria-labelledby="psTitle"><div class="ui-head"><div><h1 id="psTitle"></h1><p id="psNow"></p></div><button type="button" id="psClose">닫기</button></div>
     <div class="ui-bar" id="psBar"></div><p class="ui-status" id="psSay" role="status"></p><input type="search" id="psFind" placeholder="이름이나 부서로 찾기" aria-label="선생님 찾기"><div class="px-people" id="psList"></div></dialog>`);
@@ -72,8 +72,8 @@ window.CampusProctor = (function () {
     return `<section class="ui-section"><label class="ui-field px-title">시험 이름<input maxlength="40" data-title value="${h(x.name)}"></label><h2>날짜와 교시</h2><p>과목은 학년마다 다르게 적습니다. 과목을 비운 학년은 그 교시에 시험이 없는 것으로 보고 감독을 넣지 않습니다. 자습에도 감독이 필요하면 「자습」이라고 적으세요. 과목을 하나도 안 적은 교시는 모든 고사실에 감독을 넣습니다.</p>
       ${plan.days.map((d, i) => `<div class="px-day"><div class="ui-bar"><input type="date" data-day="${i}" value="${h(d.date)}" aria-label="시험 날짜"><b>${h(nice(d.date))}</b><span class="ui-fill"></span><button type="button" data-px="period" data-i="${i}">교시 더하기</button><button type="button" class="ui-danger" data-px="day-del" data-i="${i}">날짜 지우기</button></div>
         <div class="ui-scroll"><table class="ui-table px-edit"><thead><tr><th>교시</th><th>시작</th><th>끝</th>${gs.map(g => `<th>${g}학년 과목</th>`).join('')}<th>복도 감독</th><th></th></tr></thead><tbody>${d.periods.map((p, k) => { const at = `data-day="${i}" data-p="${k}"`; return `<tr>
-          <td><input type="number" min="1" max="12" ${at} data-k="no" value="${p.no}" aria-label="교시"></td><td><input type="time" ${at} data-k="start" value="${h(p.start)}" aria-label="시작"></td><td><input type="time" ${at} data-k="end" value="${h(p.end)}" aria-label="끝"></td>
-          ${gs.map(g => `<td><input maxlength="40" ${at} data-g="${g}" value="${h(p.subjects[g] || '')}" aria-label="${g}학년 과목"></td>`).join('')}<td><input type="number" min="0" max="20" ${at} data-k="halls" value="${p.halls}" aria-label="복도 감독 수"></td>
+          <td><input type="number" inputmode="numeric" min="1" max="12" ${at} data-k="no" value="${p.no}" aria-label="교시"></td><td><input type="time" ${at} data-k="start" value="${h(p.start)}" aria-label="시작"></td><td><input type="time" ${at} data-k="end" value="${h(p.end)}" aria-label="끝"></td>
+          ${gs.map(g => `<td><input maxlength="40" ${at} data-g="${g}" value="${h(p.subjects[g] || '')}" aria-label="${g}학년 과목"></td>`).join('')}<td><input type="number" inputmode="numeric" min="0" max="20" ${at} data-k="halls" value="${p.halls}" aria-label="복도 감독 수"></td>
           <td><button type="button" class="ui-danger" data-px="period-del" data-i="${i}" data-p="${k}">지우기</button></td></tr>`; }).join('')}</tbody></table></div></div>`).join('') || '<p class="ui-empty">시험 날짜가 없습니다. [날짜 더하기]를 누르세요.</p>'}
       <button type="button" data-px="day">날짜 더하기</button>${saveBar('places')}</section>`;
   }
@@ -90,10 +90,10 @@ window.CampusProctor = (function () {
     return `<section class="ui-section"><h2>고사실 <small>${plan.places.length}곳, 교시마다 감독 ${plan.places.reduce((n, p) => n + p.need, 0)}명</small></h2>
       <p>학급은 확정 시간표에서 가져옵니다. 시험을 안 보는 학년은 빼고, 별도 고사실은 더해 주세요.</p>
       <div class="ui-bar">${all.map(g => { const on = list.classes.filter(c => +c.split('-')[0] === g).every(c => has.has(c)); return `<button type="button" data-px="grade" data-g="${g}" data-on="${on ? 1 : ''}">${g}학년 학급 ${on ? '빼기' : '넣기'}</button>`; }).join('') || '<span class="ui-note">확정한 시간표나 학교 정보에 학급이 없어 직접 더해야 합니다.</span>'}
-        <span class="ui-fill"></span>${plan.places.length ? '<label class="px-all">감독 수 한꺼번에 <input type="number" id="pxNeedAll" min="0" max="5" placeholder="1"></label>' : ''}<button type="button" data-px="place">고사실 더하기</button></div>
+        <span class="ui-fill"></span>${plan.places.length ? '<label class="px-all">감독 수 한꺼번에 <input type="number" inputmode="numeric" id="pxNeedAll" min="0" max="5" placeholder="1"></label>' : ''}<button type="button" data-px="place">고사실 더하기</button></div>
       ${plan.places.length ? `<div class="ui-scroll"><table class="ui-table px-edit"><thead><tr><th>고사실</th><th>시험 보는 학년</th><th>감독 수</th><th></th></tr></thead><tbody>${plan.places.map((p, i) => `<tr><td><input maxlength="20" data-place="${i}" data-k="name" value="${h(p.name)}" aria-label="고사실 이름"></td>
         <td><select data-place="${i}" data-k="grade" aria-label="학년"><option value="0">여러 학년</option>${[...Array(12)].map((_, g) => g + 1).filter(g => all.includes(g) || g === p.grade || !all.length && g < 7).map(g => `<option value="${g}" ${g === p.grade ? 'selected' : ''}>${g}학년</option>`).join('')}</select></td>
-        <td><input type="number" min="0" max="5" data-place="${i}" data-k="need" value="${p.need}" aria-label="감독 수"></td><td><button type="button" class="ui-danger" data-px="place-del" data-i="${i}">지우기</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="ui-empty">고사실이 없습니다.</p>'}
+        <td><input type="number" inputmode="numeric" min="0" max="5" data-place="${i}" data-k="need" value="${p.need}" aria-label="감독 수"></td><td><button type="button" class="ui-danger" data-px="place-del" data-i="${i}">지우기</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="ui-empty">고사실이 없습니다.</p>'}
       ${saveBar('who')}</section>`;
   }
 
@@ -117,7 +117,7 @@ window.CampusProctor = (function () {
     return `<section class="ui-section"><h2>되도록 지킬 기준</h2><p>한 사람이 같은 시간에 두 곳을 맡지 않고, 빼 달라고 한 시간은 언제나 지킵니다. 아래 기준은 사람이 모자라면 어길 수 있고, 어긴 자리는 배정표에 까닭이 나옵니다.</p>
       <div class="px-rules">${box('fair', '감독 시간을 고르게', '지난 시험의 누적까지 더해 비슷하게 맞춥니다')}${box('homeroom', '담임 반 피하기', '명렬의 담임 학급을 봅니다')}${box('subject', '자기 과목 시험 시간 피하기', '확정 시간표에서 그 학년에 그 과목을 가르치는 선생님입니다')}${box('run', '이어서 맡는 교시 제한', '쉬는 시간이 30분보다 길면 이어지지 않은 것으로 봅니다')}</div>
       <h2>수업 시간 빼기</h2><div class="px-rules">${box('lessons', '시험이 없는 학년의 수업 시간에는 넣지 않기', '그날 과목을 하나도 안 적은 학년은 평소처럼 수업하는 것으로 봅니다. 그 학년이 등교하지 않는 날이면 끄세요. 이 기준은 사람이 모자라도 어기지 않습니다')}</div>
-      <div class="ui-form"><div class="ui-fields"><label class="ui-field">이어서 맡는 것은 되도록 몇 교시까지<input type="number" min="1" max="12" data-rule="maxRun" value="${r.maxRun}"></label>
+      <div class="ui-form"><div class="ui-fields"><label class="ui-field">이어서 맡는 것은 되도록 몇 교시까지<input type="number" inputmode="numeric" min="1" max="12" data-rule="maxRun" value="${r.maxRun}"></label>
         <label class="ui-field">누적을 세기 시작할 날 <small>비우면 학년도 첫날(3월 1일)</small><input type="date" data-rule="since" value="${h(r.since)}"></label></div></div>${saveBar('board')}</section>
       <section class="ui-section"><h2>지난 감독 누적 <small>${list.before ? `${list.before}명 넣음` : '넣은 것 없음'}</small></h2><p>여기서 확정한 시험은 저절로 더합니다. 전에 다른 방법으로 배정한 감독 시간이 있으면 엑셀로 넣어 주세요. 새로 올리면 전에 올린 것을 모두 바꿉니다.</p>
       <div class="ui-bar"><a class="ui-button" href="/api/proctor/before.xlsx" download>엑셀 양식 내려받기</a>${list.before ? '<button type="button" class="ui-danger" data-px="before-clear">넣은 누적 지우기</button>' : ''}</div>

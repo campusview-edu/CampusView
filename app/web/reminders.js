@@ -37,7 +37,7 @@
     const progress = i.total > 1 ? `${i.doneCount}/${i.total}명 완료` : '';
     return `<li class="ui-row ${a ? 'new' : ''} ${past ? 'past' : ''}" data-id="${h(i.id)}">
       <span class="ui-pill ${past ? '' : i.over ? 'bad' : a ? 'accent' : ''}">${past ? '끝남' : h(i.when)}</span>
-      <div><b>${h(i.title)}</b><small>${h([i.dateText, from, progress].filter(Boolean).join(' · '))}</small>
+      <div><b${small ? ` title="${h(i.title)}"` : ''}>${h(i.title)}</b><small>${h([i.dateText, from, progress].filter(Boolean).join(' · '))}</small>
         ${!small && i.note ? `<p>${h(i.note)}</p>` : ''}
         ${!small && wait.length && wait.length < i.total ? `<small>아직: ${h(wait.slice(0, 12).join(', '))}${wait.length > 12 ? ` 외 ${wait.length - 12}명` : ''}</small>` : ''}</div>
       <div class="ui-row-actions">${i.receiving && !i.closed ? `<button type="button" data-rm="${i.done ? 'undone' : 'done'}">${i.done ? '완료 취소' : '완료'}</button>` : ''}
@@ -328,7 +328,7 @@
       <label class="ui-field">제목<input name="title" maxlength="80" required value="${h(c?.title || '')}" ${c?.closed ? 'disabled' : ''}></label>
       <label class="ui-field">안내 문구<textarea name="note" rows="3" maxlength="500">${h(c?.note || '')}</textarea></label>
       <div class="ui-fields"><label class="ui-field">대상<input name="target" maxlength="200" value="${h(c?.target || '')}" placeholder="예: 전 교직원"></label>
-        <label class="ui-field">필수 시간 <small>안내용 · 합산하지 않음</small><input type="number" name="hours" min="0" max="1000" required value="${c ? c.hours : 0}"></label>
+        <label class="ui-field">필수 시간 <small>안내용 · 합산하지 않음</small><input type="number" inputmode="numeric" name="hours" min="0" max="1000" required value="${c ? c.hours : 0}"></label>
         <label class="ui-field">인정 기간 시작<input type="date" name="start" required value="${h(c?.start || '')}" ${c?.closed ? 'disabled' : ''}></label>
         <label class="ui-field">인정 기간 끝<input type="date" name="end" required value="${h(c?.end || '')}" ${c?.closed ? 'disabled' : ''}></label></div>
       ${c?.courses.length ? `<p class="ui-note">지금 목록: ${h(c.courses.map(x => x.name).join(', '))}<br>이미 넣은 연수는 지우거나 이름을 바꿀 수 없습니다.</p>` : ''}

@@ -19,7 +19,7 @@ window.CampusLoans = (function () {
   <dialog id="lnForm" class="ui-modal" aria-labelledby="lfTitle"><div class="ui-head"><div><h1 id="lfTitle">기기 빌리기</h1><p>내 이름으로 빌립니다. 학생 이름은 적지 마세요.</p></div></div>
     <form class="ui-form" id="lfForm"><div class="ui-fields"><label class="ui-field">빌리는 날<input type="date" id="lfFrom" required></label><label class="ui-field">돌려주는 날<input type="date" id="lfTo" required></label></div>
       <fieldset><legend>빌릴 기기</legend><input id="lfFind" autocomplete="off" aria-label="기기 찾기" placeholder="이름, 종류, 관리번호로 찾기"><div class="ln-items" id="lfItems"></div></fieldset>
-      <label class="ui-field" id="lfQtyBox">몇 대<input type="number" id="lfQty" min="1" step="1" required></label>
+      <label class="ui-field" id="lfQtyBox">몇 대<input type="number" inputmode="numeric" id="lfQty" min="1" step="1" required></label>
       <label class="ui-field">어디에 쓰나요<input id="lfWhat" maxlength="60" required autocomplete="off" placeholder="예: 2학년 과학 탐구 발표"></label>
       <p class="ui-status" id="lfSay" role="status"></p>
       <div class="ui-actions"><button type="button" id="lfCancel">취소</button><button class="primary" id="lfSave">빌리기</button></div></form></dialog>
@@ -117,7 +117,7 @@ window.CampusLoans = (function () {
   async function settingsBox(saved) {
     const root = el('lsBox'); let r = saved; try { r = r || await get('settings'); } catch (e) { root.textContent = e.message; return; }
     const s = r.settings, chosen = new Set(r.devices.filter(d => d.on).map(d => d.id));
-    root.innerHTML = `<form class="ui-form"><div class="ui-fields"><label class="ui-field">한 번에 며칠까지<input type="number" name="days" min="1" max="200" value="${s.days}" required></label><label class="ui-field">며칠 앞까지 <small>0이면 오늘만</small><input type="number" name="ahead" min="0" max="200" value="${s.ahead}" required></label></div>
+    root.innerHTML = `<form class="ui-form"><div class="ui-fields"><label class="ui-field">한 번에 며칠까지<input type="number" inputmode="numeric" name="days" min="1" max="200" value="${s.days}" required></label><label class="ui-field">며칠 앞까지 <small>0이면 오늘만</small><input type="number" inputmode="numeric" name="ahead" min="0" max="200" value="${s.ahead}" required></label></div>
       <label class="ui-field">빌려 주는 기기<select name="how"><option value="auto">상태가 「보관」인 기기 모두</option><option value="pick" ${s.items ? 'selected' : ''}>직접 고르기</option></select><small>「점검 필요」, 「고장」, 「폐기 예정」인 기기는 어느 쪽이든 새로 빌릴 수 없습니다.</small></label>
       <fieldset id="lsPick"><legend></legend><input name="find" autocomplete="off" aria-label="기기 찾기" placeholder="이름, 종류, 위치, 관리번호로 찾기"><div class="ln-items"></div></fieldset>
       <p class="ui-status" role="status">${saved ? '저장했습니다.' : ''}</p><div class="ui-actions"><button class="primary">대여 설정 저장</button></div></form>`;

@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>학교 현황판</title>
 <style>
- body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f5f7fb;font:15px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#21344d}
+ @font-face{font-family:SUIT;src:url('/fonts/SUIT-Variable.woff2?v=2') format('woff2');font-weight:100 900;font-display:swap}
+ body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f5f7fb;font:15px SUIT,'Malgun Gothic','Apple SD Gothic Neo','Segoe UI',sans-serif;color:#21344d}
  main{background:white;border:1px solid #e2e8f0;border-radius:14px;box-sizing:border-box;padding:30px clamp(20px,6vw,32px);margin:16px 0;width:min(446px,92vw);box-shadow:0 20px 60px #17365d1a}
  h1{font-size:20px;margin:6px 0 4px}
  p{color:#78879b;font-size:13px;line-height:1.6}
@@ -23,6 +24,11 @@
  #staffPickList button.on{border-color:#2563eb;background:#eff6ff}
  .tray{margin:16px 0 0;padding-top:12px;border-top:1px solid #e2e8f0;font-size:12px}.tray a{color:#2563eb;font-weight:600}
  [hidden]{display:none!important}
+ .ui-wrong{color:#b33333}input[aria-invalid=true]{border-color:#b33333}
+ @media(hover:none) and (pointer:coarse){input{font-size:16px}#tabs button,button.link{min-height:44px}}
+ button.ui-wait{position:relative;color:transparent;cursor:progress}
+ button.ui-wait::before{content:'';position:absolute;top:50%;left:50%;width:16px;height:16px;margin:-8px 0 0 -8px;box-sizing:border-box;border:2px solid #fff;border-right-color:transparent;border-radius:50%;animation:turn .8s linear infinite}
+ @keyframes turn{to{transform:rotate(1turn)}}
 </style>
 </head>
 <body>
@@ -42,7 +48,7 @@
   <div id="staffNew" hidden>
    <p>처음 등록입니다. 앞으로 쓸 본인 비밀번호(8자 이상)를 정하세요. 등록이 끝나면 초기 비밀번호는 다시 쓸 수 없습니다.</p>
    <label>새 비밀번호<input id="staffNew1" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>
-   <label>새 비밀번호 확인<input id="staffNew2" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>
+   <label>새 비밀번호 확인<input id="staffNew2" data-same="staffNew1" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>
   </div>
   <button id="staffSubmit">로그인</button>
   <p class="hint">처음이면 학교에서 안내받은 <b>초기 비밀번호</b>를 넣으세요.</p>
@@ -63,6 +69,7 @@
  <p id="tray" class="tray" hidden><a href="/CampusTray.exe" download>알림 프로그램(CampusTray.exe) 내려받기</a><br>선생님 PC(Windows)에 기한을 알려 줍니다. 받은 뒤 로그인하면 연결 방법이 나옵니다.</p>
  <p id="version" style="margin-top:18px;font-size:12px;color:#64748b"></p>
 </main>
+<script src="/form.js"></script>
 <script src="/lock.js"></script>
 </body>
 </html>

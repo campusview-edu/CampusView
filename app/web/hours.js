@@ -65,10 +65,10 @@
     r.rows.forEach(x => { const k = `${x.cls.split('-')[0]}|${x.subject}`; if (!seen.has(k) || seen.get(k) < x.weekly) seen.set(k, x.weekly); });
     const cats = (key, title, note) => `<fieldset><legend>${title} <small>${note}</small></legend><div class="ui-checks">${CATEGORIES.map(c => `<label><input type="checkbox" name="${key}" value="${c}" ${s[key].includes(c) ? 'checked' : ''}>${c}</label>`).join('')}</div></fieldset>`;
     return `<form class="ui-section ui-form" id="hrSet"><div class="ui-fields"><label class="ui-field">학기 시작<input type="date" name="from" required value="${s.from}"></label><label class="ui-field">학기 끝<input type="date" name="to" required value="${s.to}"></label>
-        <label class="ui-field">기준 주수 <small>과목 기준 = 주당 시수 × 주수</small><input type="number" name="weeks" min="1" max="30" required value="${s.weeks}"></label><label class="ui-field">기준 수업일수 <small>0이면 비교하지 않음</small><input type="number" name="schoolDays" min="0" max="220" required value="${s.schoolDays}"></label></div>
+        <label class="ui-field">기준 주수 <small>과목 기준 = 주당 시수 × 주수</small><input type="number" inputmode="numeric" name="weeks" min="1" max="30" required value="${s.weeks}"></label><label class="ui-field">기준 수업일수 <small>0이면 비교하지 않음</small><input type="number" inputmode="numeric" name="schoolDays" min="0" max="220" required value="${s.schoolDays}"></label></div>
       ${cats('offCategories', '쉬는 날', '수업일수에서 뺍니다')}${cats('noLessonCategories', '수업 없는 날', '수업일수에는 넣고 시수에서 뺍니다')}
       <fieldset><legend>과목별 기준 시수 <small>비워 두면 주당 시수 × 주수로 셉니다</small></legend>${table([['학년'], ['과목'], ['주당', 1], ['기준 시수']],
-        [...seen].map(([k, w]) => { const [g, sub] = k.split(/\|(.*)/s); return `<tr><td>${g}학년</td><td>${h(sub)}</td>${num(w)}<td><input type="number" min="0" max="400" data-target="${h(k)}" value="${s.targets[k] ?? ''}" placeholder="${w * s.weeks}" aria-label="${g}학년 ${h(sub)} 기준 시수"></td></tr>`; }).join(''))}</fieldset>
+        [...seen].map(([k, w]) => { const [g, sub] = k.split(/\|(.*)/s); return `<tr><td>${g}학년</td><td>${h(sub)}</td>${num(w)}<td><input type="number" inputmode="numeric" min="0" max="400" data-target="${h(k)}" value="${s.targets[k] ?? ''}" placeholder="${w * s.weeks}" aria-label="${g}학년 ${h(sub)} 기준 시수"></td></tr>`; }).join(''))}</fieldset>
       <div class="ui-bar end"><button class="primary">저장하고 다시 세기</button></div></form>`;
   }
 
