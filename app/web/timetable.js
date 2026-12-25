@@ -599,16 +599,21 @@
     if (!data.version) return { state: 'none' };
     const mine = myTeacher();
     if (!mine?.t) return { state: mine ? 'nolessons' : 'signin' };
-    const d = (new Date().getDay() + 6) % 7;
-    const info = await weekChanges(mondayOf()).catch(() => ({ changes: [] }));
+    const now = iso(new Date()), d = (new Date().getDay() + 6) % 7;
+    // 다음 수업일은 요일로만 셉니다(금요일과 주말 다음은 월요일). 쉬는 날인지는 시간표가 알지 못합니다.
+    const then = addDays(now, d + 1 < S().days ? 1 : 7 - d), [day, next] = await Promise.all([now, then].map(x => dayOf(mine.t.key, x)));
+    return { state: 'ok', name: mine.t.name, live: mine.live, schoolDay: d < S().days, times: S().times, ...day, next: { date: then, times: S().times, ...next } };
+  }
+  async function dayOf(key, date) {
+    const d = (new Date(date + 'T00:00').getDay() + 6) % 7, info = await weekChanges(mondayOf(date)).catch(() => ({ changes: [] }));
     const o = overlay(data.baseSlots, info.changes), rows = {};
-    o.slots.filter(x => (x.tid || x.t) === mine.t.key && x.d === d).forEach(x => {
+    o.slots.filter(x => (x.tid || x.t) === key && x.d === d).forEach(x => {
       const r = rows[x.p] ||= { p: x.p, time: S().times[x.p - 1] || '', classes: new Set(), subjects: new Set(), room: roomName(x.r), swapped: false };
       if (x.c) r.classes.add(x.c); r.subjects.add(x.s); r.swapped ||= !!x.swp;
     });
-    return { state: 'ok', name: mine.t.name, live: mine.live, schoolDay: d < S().days, total: d < S().days ? periodsOf(0, d) : 0, times: S().times,
+    return { total: d < S().days ? periodsOf(0, d) : 0,
       rows: Object.values(rows).sort((a, b) => a.p - b.p).map(r => ({ ...r, classes: [...r.classes].sort(byCls).join('·'), subjects: [...r.subjects].join('/') })),
-      gone: o.gone.filter(g => g.key === mine.t.key && g.d === d) };
+      gone: o.gone.filter(g => g.key === key && g.d === d) };
   }
 
   window.CampusTimetable = { isPublic: () => !!data?.version && S()?.visibility === 'all', today, roomDay, open, openWeek, reload: () => load(true), searchItems, call, data: () => data, weekSlots, mondayOf, addDays, refreshTabs: () => { if (data && el('ttDialog').open) renderTabs(); } };

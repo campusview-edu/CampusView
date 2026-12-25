@@ -295,13 +295,14 @@
     if (on('timetable') && t?.state === 'ok' && t.schoolDay) {
       const next = t.rows.find(r => r.time && r.time > clock());
       out.push(t.rows.length ? `오늘 수업 ${t.rows.length}시간` : '오늘은 수업이 없습니다');
+      if (over(t)) out[out.length - 1] += t.rows.length ? ' 마침' : '';
       if (next) out.push(`다음은 ${next.p}교시(${h(next.time)}) ${h(`${next.classes} ${next.subjects}`.trim())}`);
     }
     const html = out.join(' · ') + (swaps ? `<span class="hm-sep"> · </span><button type="button" class="ui-link" data-hm-swaps>답하거나 승인할 교체 요청 ${swaps}건</button>` : '');
     if (el('hmNow').dataset.was !== html) { el('hmNow').dataset.was = html; el('hmNow').innerHTML = html; }
     // 시간표 띠에서 지난 교시는 흐리게, 지금 교시는 굵은 줄로. 끝나는 시각은 모르므로 다음 교시가 시작할 때 넘어갑니다.
     const times = t?.times || [], at = times.filter(x => x && x <= clock()).length;
-    document.querySelectorAll('#hmToday .hm-day li').forEach(li => { const p = +li.dataset.p; li.classList.toggle('past', p < at); li.classList.toggle('now', p === at && (!!times[p] || clock() < plus(times[p - 1], 60))); });
+    document.querySelectorAll('#hmToday:not([data-ahead="1"]) .hm-day li').forEach(li => { const p = +li.dataset.p; li.classList.toggle('past', p < at); li.classList.toggle('now', p === at && (!!times[p] || clock() < plus(times[p - 1], 60))); });
   }
   const plus = (time, min) => { const [a, b] = time.split(':').map(Number), n = a * 60 + b + min; return `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`; };
   function dayStrip(t) {
@@ -311,7 +312,10 @@
       return `<li data-p="${p}" class="${r ? 'own' : g ? 'gone' : 'free'}">${head}${r ? `<b>${h(r.classes || '전체')} ${h(r.subjects)}</b><span>${h(r.room)}${r.swapped ? `${r.room ? ' · ' : ''}<em>교체</em>` : ''}</span>`
         : g ? `<b>${h(g.c)} ${h(g.s)}</b><span>${h(g.to)} 선생님이 대신</span>` : ''}</li>`; }).join('')}</ol>`;
   }
+  // 수업이 없는 요일이거나 오늘 마지막 수업이 끝났으면(시작하고 한 시간 뒤) 다음 수업일을 보여 줍니다.
+  const over = t => { const last = t?.state === 'ok' && t.schoolDay ? t.rows.at(-1) : null; return t?.state === 'ok' && (!t.schoolDay || !!last?.time && clock() >= plus(last.time, 60)); };
   function paintToday() {
+    const ahead = over(today) && today.next.rows.length ? today.next : null;
     const t = today, box = el('hmToday'), note = text => `<p class="hm-empty">${text}</p>`, out = t && (t.state === 'signin' || t.state === 'hidden');
     // 로그인 전 안내는 「할 일」 칸이 이미 하고, 관리자 로그인에는 자기 수업이 없습니다.
     box.hidden = !!out && (adminOnly() || on('reminders'));
@@ -320,9 +324,11 @@
       : out ? note('교직원 로그인을 하면 오늘 수업이 보입니다.') + '<button type="button" data-hm-login>교직원 로그인</button>'
       : t.state === 'nolessons' ? note('확정된 시간표에 선생님 수업이 없습니다.')
       : t.state === 'error' ? note('시간표를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.')
+      : ahead ? dayStrip(ahead)
       : !t.schoolDay ? note('오늘은 수업이 없는 요일입니다.')
       : t.rows.length || t.gone.length ? dayStrip(t) : note('오늘은 수업이 없습니다.');
-    box.innerHTML = `<h2>오늘 내 수업${t?.state === 'ok' ? `<small>${h(t.name)} 선생님${t.live ? '' : ' (이 PC에서 마지막으로 로그인)'}</small><span class="ui-fill"></span><button type="button" class="ui-link" data-hm-week>이번 주 시간표</button>` : ''}</h2>${inside}`;
+    box.innerHTML = `<h2>${ahead ? h(`${+ahead.date.slice(5, 7)}월 ${+ahead.date.slice(8)}일 ${'일월화수목금토'[new Date(ahead.date + 'T00:00').getDay()]}요일 내 수업`) : '오늘 내 수업'}${t?.state === 'ok' ? `<small>${h(t.name)} 선생님${t.live ? '' : ' (이 PC에서 마지막으로 로그인)'}</small><span class="ui-fill"></span><button type="button" class="ui-link" data-hm-week>이번 주 시간표</button>` : ''}</h2>${inside}`;
+    box.dataset.ahead = ahead ? '1' : '';
     renderNow(); window.CampusHomeSet?.settle();
   }
   el('homeView').addEventListener('click', e => {
