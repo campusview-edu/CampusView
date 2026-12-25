@@ -254,8 +254,8 @@
    <fieldset id="asWaiting" hidden></fieldset>
    <div class="dv-chips" id="asChips"></div>
    <div class="dv-bar">
-    <input id="asSearch" placeholder="이름·모델·사용자·위치 검색" size="22">
-    <select id="asKindFilter"></select><select id="asStatusFilter"></select><select id="asBuildingFilter"></select>
+    <input id="asSearch" aria-label="기기 찾기" placeholder="이름·모델·사용자·위치 검색" size="22">
+    <select id="asKindFilter" aria-label="종류"></select><select id="asStatusFilter" aria-label="상태"></select><select id="asBuildingFilter" aria-label="건물"></select>
     <span id="asCount" class="dv-muted"></span>
     <span style="flex:1"></span>
     <button data-admin-only class="primary" id="asAdd">기기 등록</button>
