@@ -610,20 +610,24 @@
         if (pos) { Object.assign(item, pos); mapNote = [mapNote0, '지도 위치 자동'].filter(Boolean).join(', '); }
         else if (fin.room && typeof fin.f === 'number') mapNote = '지도에서 실을 찾지 못함';
       }
-      if (!old && !error && assets.some(a => a.kind === item.kind && a.name === (item.name || item.kind) && a.b === (item.b ?? '') && a.f === (item.f ?? null) && a.room === (item.room ?? '')))
-        warn.push('같은 기기가 이미 있음 — 같은 파일을 두 번 올렸다면 이 줄을 지우거나 관리번호를 적으세요');
-      checked.push({ line, item, warn, error, mapNote, fin, kind: error ? '오류' : old ? '수정' : '신규' });
+      const twin = !old && !error && assets.some(a => a.kind === item.kind && a.name === (item.name || item.kind) && a.b === (item.b ?? '') && a.f === (item.f ?? null) && a.room === (item.room ?? ''));
+      if (twin) warn.push('종류·이름·위치가 같은 기기가 이미 있음');
+      checked.push({ line, item, warn, error, twin, mapNote, fin, kind: error ? '오류' : old ? '수정' : '신규' });
     });
     if (!checked.length) throw Error('엑셀에 기기 줄이 없습니다.');
-    const good = checked.filter(c => !c.error), cnt = k => checked.filter(c => c.kind === k).length;
+    const good = checked.filter(c => !c.error), cnt = k => checked.filter(c => c.kind === k).length, twins = good.filter(c => c.twin).length;
     el('asXlsxOut').innerHTML = `<p>신규 <b>${cnt('신규')}</b>줄 · 수정 <b>${cnt('수정')}</b>줄 · 오류 <b class="${cnt('오류') ? 'dv-error' : ''}">${cnt('오류')}</b>줄 (오류 줄은 제외하고 반영합니다)</p>
      <div class="dv-scroll" style="max-height:30vh"><table><thead><tr><th>줄</th><th>구분</th><th>종류</th><th>이름</th><th>수량</th><th>위치</th><th>확인</th></tr></thead><tbody>${
       checked.map(c => `<tr><td>${c.line}</td><td>${c.kind === '오류' ? '<span class="dv-error">오류</span>' : h(c.kind)}</td><td>${h(c.item.kind ?? byId.get(c.item.id)?.kind)}</td><td>${h(c.item.name)}</td><td>${h(c.item.qty)}</td>
        <td>${h([bname(c.fin.b), floorText(c.fin.f), c.fin.room].filter(Boolean).join(' '))}</td><td class="${c.error ? 'dv-error' : 'dv-muted'}">${h(c.error || [c.mapNote, ...c.warn].filter(Boolean).join(', '))}</td></tr>`).join('')
     }</tbody></table></div>
-     <div class="dv-bar"><button class="primary" id="asXlsxApply" ${good.length ? '' : 'disabled'}>${good.length}줄 반영하기</button></div>`;
+     ${twins ? `<div class="ui-checks"><label><input type="checkbox" id="asSkipTwin" checked> 이미 있는 기기와 종류·이름·위치가 같은 ${twins}줄은 넣지 않기</label></div><p class="dv-muted">같은 파일을 두 번 올려도 목록이 두 배가 되지 않게 합니다. 정말 한 대 더 있는 기기면 표시를 끄세요.</p>` : ''}
+     <div class="dv-bar"><button class="primary" id="asXlsxApply"></button></div>`;
+    const chosen = () => el('asSkipTwin')?.checked ? good.filter(c => !c.twin) : good;
+    const count = () => { const n = chosen().length; el('asXlsxApply').textContent = n ? `${n}줄 반영하기` : '반영할 줄이 없습니다'; el('asXlsxApply').disabled = !n; };
+    count(); if (twins) el('asSkipTwin').onchange = count;
     el('asXlsxApply').onclick = () => act(el('assetDialog'), async () => {
-      const r = await api('/assets/import', { items: good.map(c => c.item) });
+      const r = await api('/assets/import', { items: chosen().map(c => c.item) });
       assets = r.assets; drawAssets(); redraw(); el('asXlsx').hidden = true;
       say(el('assetDialog'), `엑셀을 반영했습니다. 새로 ${r.added}줄, 수정 ${r.updated}줄` + (r.skipped.length ? `, 제외 ${r.skipped.length}줄: ${r.skipped.join(' / ')}` : '.')
         + (r.added ? ' 더 고칠 때는 양식을 다시 내려받아 쓰세요(새 줄에 시스템번호가 붙습니다).' : ''), r.skipped.length > 0);
