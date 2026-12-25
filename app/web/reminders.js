@@ -129,13 +129,13 @@
       <fieldset><legend>언제 알릴까요</legend><div class="ui-checks">${LEADS.map(([k, t]) => `<label><input type="checkbox" name="lead" value="${k}" ${leads.has(k) ? 'checked' : ''}>${t}</label>`).join('')}</div></fieldset>
       <fieldset><legend>누구에게 알릴까요</legend>
         <div class="ui-bar"><input type="search" id="rmFind" placeholder="이름으로 찾기" aria-label="이름으로 찾기"><select id="rmDept" aria-label="부서"><option value="">모든 부서</option>${depts.map(x => `<option>${h(x)}</option>`).join('')}</select>
-          <button type="button" data-all="1">보이는 사람 모두</button><button type="button" data-all="">모두 빼기</button></div>
+          ${known.has(info.me) ? '<button type="button" data-only-me>나만</button>' : ''}<button type="button" data-all="1">보이는 사람 모두</button><button type="button" data-all="">모두 빼기</button></div>
         <div class="ui-people" id="rmPeople"></div><p class="ui-note" id="rmChosen" aria-live="polite"></p>
         ${gone.length ? `<p class="ui-note">교직원 명렬에서 빠진 선생님 ${gone.length}명은 저장하면 받는 사람에서도 빠집니다.</p>` : ''}</fieldset>
       <p class="ui-status" role="alert"></p>
       <div class="ui-bar end"><button type="button" data-cancel>취소</button><button type="submit" class="primary">${item ? '저장' : '만들기'}</button></div></form>`;
     const form = d.querySelector('form'), status = d.querySelector('.ui-status');
-    const shown = () => info.people.filter(p => (!el('rmDept').value || p.dept === el('rmDept').value) && (p.name + p.dept + p.subject).includes(el('rmFind').value.trim()));
+    const shown = () => info.people.filter(p => (!el('rmDept').value || p.dept === el('rmDept').value) && (p.name + p.dept + p.subject).includes(el('rmFind').value.trim())).sort((a, b) => (b.id === info.me) - (a.id === info.me));     // 본인을 맨 앞에
     const count = () => {
       const names = info.people.filter(p => chosen.has(p.id)).map(p => p.name);
       el('rmChosen').textContent = names.length ? `${names.length}명: ${names.slice(0, 15).join(', ')}${names.length > 15 ? ` 외 ${names.length - 15}명` : ''}` : '아직 고른 선생님이 없습니다.';
@@ -152,6 +152,7 @@
     d.onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.matches('.close,[data-cancel]')) d.close();
+      else if (b.matches('[data-only-me]')) { chosen.clear(); chosen.add(info.me); people(); }
       else if (b.dataset.all !== undefined) { if (b.dataset.all) shown().forEach(p => chosen.add(p.id)); else chosen.clear(); people(); }
     };
     form.onsubmit = async e => {
@@ -159,7 +160,7 @@
       try {
         await send('save', { ...(item ? { id: item.id } : {}), title: form.title.value, note: form.note.value, date: form.date.value, time: form.time.value,
           leads: [...form.querySelectorAll('[name=lead]:checked')].map(x => x.value).concat(other.filter(l => l[0] !== 'm' || form.time.value)), people: [...chosen] });
-        d.close(); toast(item ? '기한을 고쳤습니다.' : `${chosen.size}명에게 알리도록 기한을 만들었습니다.`);
+        d.close(); toast(item ? '기한을 고쳤습니다.' : chosen.size === 1 && chosen.has(info.me) ? '내 할 일에 넣었습니다.' : `${chosen.size}명에게 알리도록 기한을 만들었습니다.`);
       } catch (x) { status.textContent = x.message; status.classList.add('bad'); } finally { go.disabled = false; }
     };
     d.showModal(); form.title.focus();

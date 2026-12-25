@@ -304,7 +304,7 @@ body .mk-move{margin-top:var(--spacing-1);border-style:dashed;border-color:var(-
   :is(#assetDialog>.dv-scroll,#printerDialog>.dv-scroll,.list-section>.table-wrap) tr{display:flex;flex-wrap:wrap;gap:var(--spacing-1) var(--spacing-4);padding:var(--spacing-3);border-top:1px solid var(--color-border)}
   body :is(#assetDialog>.dv-scroll,#printerDialog>.dv-scroll,.list-section>.table-wrap) td{display:block;padding:0;border:0}body :is(#assetDialog>.dv-scroll,#printerDialog>.dv-scroll,.list-section>.table-wrap) td:not([data-l]){flex:1 0 100%}body :is(#assetDialog>.dv-scroll,#printerDialog>.dv-scroll,.list-section>.table-wrap) td:last-child:not(:only-child){margin-top:var(--spacing-2);text-align:left}
   :is(#assetDialog>.dv-scroll,#printerDialog>.dv-scroll,.list-section>.table-wrap) td[data-l]:empty{display:none}:is(#assetDialog>.dv-scroll,#printerDialog>.dv-scroll,.list-section>.table-wrap) td[data-l]::before{content:attr(data-l) ' ';color:var(--color-text-secondary)}
-  body fieldset{min-width:0}
+  body fieldset{min-width:0}body #fxForm button{flex:none;white-space:nowrap}
   body .map-seat{flex:1 0 100%}body .map-seat input{flex:1;width:auto;min-width:0}
   body .list-section>.table-wrap{max-height:none}body .list-section #rows td:not([data-l]):first-child:not(:only-child){flex:none;font-weight:600}body .list-section #rows td:nth-child(2){flex:1 0 80%;font-weight:600}.list-section>.table-wrap td[data-l] small{display:inline;margin-left:var(--spacing-1)}
   body #homeView :is(.ui-link,.hm-links button,.hm-links a){min-height:var(--size-element)}
