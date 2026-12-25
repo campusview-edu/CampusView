@@ -493,6 +493,43 @@
    }
   }
  ],
+ "collect": [
+  {
+   "by": "T001",
+   "in": 4,
+   "item": {
+    "title": "교직원 협의회 참석 조사",
+    "note": "장소를 정하려고 합니다. (가상)",
+    "kind": "line",
+    "choices": ["참석", "불참", "늦게 참석"],
+    "open": true,
+    "rules": [{"type": "all", "who": ""}]
+   },
+   "answers": {"T002": "참석", "T003": "참석", "T004": "늦게 참석", "T008": "불참"}
+  },
+  {
+   "by": "T001",
+   "in": 9,
+   "item": {
+    "title": "2학기 동아리 계획",
+    "note": "양식을 받아 한 줄에 동아리 하나씩 적어 주세요. (가상)",
+    "kind": "table",
+    "formName": "동아리 계획 양식.xlsx",
+    "rules": [{"type": "all", "who": ""}]
+   },
+   "form": "collect-form.xlsx"
+  },
+  {
+   "by": "T006",
+   "in": 6,
+   "item": {
+    "title": "실험실 안전 점검 결과",
+    "note": "점검표를 찍은 사진이나 PDF를 올려 주세요. (가상)",
+    "kind": "file",
+    "rules": [{"type": "head", "who": ""}, {"type": "person", "who": "T014"}, {"type": "person", "who": "T022"}]
+   }
+  }
+ ],
  "bookings": [
   {
    "by": "T008",

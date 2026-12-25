@@ -34,7 +34,8 @@
   body.no-printers :is(#printerNav,[data-feature=printers]),
   body.no-assets :is(#assetNav,[data-feature=assets]),
   body.no-seats :is(.hm-seat,[data-feature=seats]),
-  body:not(.is-admin):not(.has-staff) :is(#trainingNav,#hoursNav,#proctorNav),
+  body.no-collect :is(#collectNav,[data-feature=collect]),
+  body:not(.is-admin):not(.has-staff) :is(#trainingNav,#collectNav,#hoursNav,#proctorNav),
   body.no-devlayer .hm-devlayer,
   body.no-cctv :is(#cameraNav,.stats,.list-section,#add,#cameraRecallForm,.hm-cctv,[data-feature=cctv],.viewer-footer>span:first-child){display:none!important}
   .hm-hero{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:18px}
@@ -185,6 +186,7 @@
     body.classList.toggle('no-faults', f.faults === 'off');
     body.classList.toggle('no-loans', f.loans === 'off');
     body.classList.toggle('no-proctor', f.proctor === 'off');
+    body.classList.toggle('no-collect', f.collect === 'off');
     body.classList.toggle('no-printers', f.printers === 'off');
     body.classList.toggle('no-assets', f.assets === 'off');
     body.classList.toggle('no-seats', f.seats === 'off');
@@ -305,7 +307,7 @@
       go: () => (placed(a) && window.CampusDeviceMap ? window.CampusDeviceMap.locate(a) : el('assetNav')?.click()) }));
     if (on('cctv')) camList().forEach(c => out.push({ k: 'CCTV', t: `${c.number ?? ''}번 ${c.name || ''}`, d: [c.monitor, c.status].filter(Boolean).join(' · '), q: [c.number, c.name, c.monitor, c.note].join(' '), go: () => findCamera(c) }));
     if (on('timetable')) (window.CampusTimetable?.searchItems?.() || []).forEach(x => out.push(x));
-    [['기한 알림', 'remindersNav', 'reminders'], ['연수 이수증', 'trainingNav'], ['학교 지도', 'sceneNav'], ['학교 생활 안내', 'staffNav', 'staff'], ['시간표', 'timetableNav', 'timetable'], ['시수 점검', 'hoursNav', 'timetable'], ['시험 감독', 'proctorNav', 'proctor'], ['프린터', 'printerNav', 'printers'], ['정보화기기·보관', 'assetNav', 'assets'],
+    [['기한 알림', 'remindersNav', 'reminders'], ['연수 이수증', 'trainingNav'], ['자료 취합', 'collectNav', 'collect'], ['학교 지도', 'sceneNav'], ['학교 생활 안내', 'staffNav', 'staff'], ['시간표', 'timetableNav', 'timetable'], ['시수 점검', 'hoursNav', 'timetable'], ['시험 감독', 'proctorNav', 'proctor'], ['프린터', 'printerNav', 'printers'], ['정보화기기·보관', 'assetNav', 'assets'],
       ['CCTV 목록', 'cameraNav', 'cctv'], ['학교 도면 원본', 'planNav'], ['자료 기준 및 확인사항', 'sourceNav']]
       .filter(([, id, f]) => el(id) && (!f || on(f)) && getComputedStyle(el(id)).display !== 'none' && !(adminOnly() && id === 'remindersNav')).forEach(([t, id]) => out.push({ k: '메뉴', t, d: '', q: t, go: () => el(id).click() }));
     if (window.CampusBookings?.usable()) out.push({ k: '메뉴', t: '특별실 예약', d: '교실별 빈 교시와 내 예약', q: '특별실 예약 교실 빌리기 빈 교실', go: () => window.CampusBookings.open() });
@@ -364,7 +366,7 @@
   }
   function todos() {
     const out = [], cams = camList();
-    if (backupInfo && !backupInfo.running && (backupInfo.last?.ok === false || backupInfo.last?.missingCount)) out.push({ t: backupInfo.last.ok === false ? '서버 백업이 실패했습니다' : `백업에 담지 못한 이수증 ${backupInfo.last.missingCount}개`,
+    if (backupInfo && !backupInfo.running && (backupInfo.last?.ok === false || backupInfo.last?.missingCount)) out.push({ t: backupInfo.last.ok === false ? '서버 백업이 실패했습니다' : `백업에 담지 못한 이수증·취합 파일 ${backupInfo.last.missingCount}개`,
       d: backupInfo.last.ok === false ? backupInfo.last.error : '저장 폴더에서 파일을 찾지 못했습니다. 폴더를 옮기거나 지웠는지 확인해 주세요.', go: () => openSettings('backup') });
     if (features.cctv === 'all') out.push({ t: 'CCTV 위치가 로그인 없이 보입니다', d: '학교 네트워크에 연결된 누구나 볼 수 있습니다. 교직원만 보게 바꿀 수 있습니다.', go: () => openSettings('features') });
     if (window.CampusTimetable?.isPublic?.()) out.push({ t: '선생님별 시간표가 로그인 없이 보입니다', d: '학교 설정의 「시간표」에서 교직원만 보게 바꿀 수 있습니다.', go: () => { openSettings(); el('setMenu').querySelector('[data-sec="timetable"]')?.click(); } });
@@ -425,6 +427,7 @@
     ['faults', '기기 고장 접수', '선생님이 고장을 신고하고, 담당 선생님이나 학교 밖의 기사님이 처리 내용을 적습니다.'],
     ['loans', '기기 대여', '선생님이 보관 중인 노트북·태블릿 등을 날짜를 정해 빌립니다. 「정보화기기·보관」을 함께 켜야 씁니다.'],
     ['proctor', '시험 감독', '시험 날짜와 고사실을 넣으면 감독을 고르게 배정하고, 확정하면 선생님마다 자기 감독 시간을 알립니다.'],
+    ['collect', '자료 취합', '선생님이 파일·한 줄 답·엑셀 표를 걷고, 마감 뒤 정한 날에 저절로 지웁니다. 꺼도 지우는 일은 계속합니다.'],
     ['printers', '프린터', '프린터 위치와 드라이버 안내'],
     ['assets', '정보화기기·보관', '노트북·태블릿 등 기기 목록과 위치'],
   ];
@@ -458,7 +461,7 @@
        <li>교내(사설) 주소를 쓰는 PC만 이름으로 접속됩니다. 최초 관리자 등록은 계속 서버 컴퓨터의 localhost에서만 합니다.</li>
       </ul></section>
      <section data-sec="backup" hidden><h3>백업·복원</h3><div id="bkBox"><h4>서버 전체 백업</h4>
-      <p class="hm-lead">교직원·시간표·기기·연수 이수증 PDF까지 모두 담습니다. 서버가 켜져 있으면 하루에 한 번 저절로 만듭니다.</p>
+      <p class="hm-lead">교직원·시간표·기기·연수 이수증 PDF·취합 파일까지 모두 담습니다. 서버가 켜져 있으면 하루에 한 번 저절로 만듭니다.</p>
       <p id="bkLast" role="status">확인하는 중…</p><button type="button" id="bkNow">지금 백업하기</button>
       <p class="hm-lead">서버 컴퓨터의 <code id="bkFolder"></code> 폴더에 있습니다. 이 컴퓨터가 고장 나도 쓸 수 있도록 폴더 전체를 가끔 USB나 다른 PC에 복사해 두세요. 되돌릴 때는 서버를 끄고 <b>05-Restore.cmd</b>를 실행합니다.</p></div>
       <h4>지도 편집 자료</h4><p class="hm-lead">건물·실내·CCTV만 파일로 내려받거나 다시 불러옵니다.</p></section>
@@ -512,7 +515,7 @@
     el('bkLast').textContent = b.running ? '백업하는 중…'
       : last.ok === false ? `마지막 백업이 실패했습니다: ${last.error}`
       : !newest ? '아직 백업이 없습니다.'
-      : `마지막 백업 ${when(newest.at)} · 보관 중 ${b.count}개${last.pdfs ? ` · 이수증 PDF ${last.pdfs}개` : ''}${last.missingCount ? ` · 저장 폴더에서 찾지 못한 이수증 ${last.missingCount}개(${last.missing.slice(0, 3).join(', ')}${last.missingCount > 3 ? ' 등' : ''})` : ''}`;
+      : `마지막 백업 ${when(newest.at)} · 보관 중 ${b.count}개${last.pdfs ? ` · 이수증·취합 파일 ${last.pdfs}개` : ''}${last.missingCount ? ` · 저장 폴더에서 찾지 못한 파일 ${last.missingCount}개(${last.missing.slice(0, 3).join(', ')}${last.missingCount > 3 ? ' 등' : ''})` : ''}`;
   }
   async function loadPcs() {          // 관리 화면을 열 때마다: 선생님이 등록했지만 확인이 필요한 PC(pcs.py)
     if (!isAdmin() || features.assets === 'off') return;

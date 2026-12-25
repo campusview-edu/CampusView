@@ -92,6 +92,8 @@ demo = _module('demo')
 setup = _module('setup')
 setup.bind(timetable, grants)
 grants.bind(staff, timetable, features)
+collect = _module('collect')
+collect.bind(staff, reminders, training, grants, features, timetable)
 faults = _module('faults')
 faults.bind(staff, devices, reminders, features, grants, _module('relay'), pcs, timetable)
 staff.grants = features.grants = timetable.grants = grants
@@ -445,6 +447,7 @@ class Store:
             pcs.initialize(db)
             maker.initialize(db)
             training.initialize(db)
+            collect.initialize(db)
             seed = {'schema': SCHEMA, 'cameras': [], 'interiors': {}, 'structure': json.loads(json.dumps(MINIMAL_STRUCTURE))} if self.blank else load_seed(seeds)
             if not validate_state(seed):
                 raise RuntimeError('Invalid bundled seed' + seed_problem(seed))
@@ -877,6 +880,8 @@ class Handler(BaseHTTPRequestHandler):
                     return maker.get(self, db, path)
                 if path.startswith('/api/training/'):
                     return training.get(self, db, path)
+                if path.startswith('/api/collect/'):
+                    return collect.get(self, db, path)
                 if path == '/api/version':
                     version = updates.installed_version(ROOT)
                     tray = (ROOT / 'dist/CampusTray.exe').exists()
@@ -899,6 +904,7 @@ class Handler(BaseHTTPRequestHandler):
                     force = parse_qs(urlsplit(self.path).query).get('force') == ['1']
                     return self.reply(200, updates.status(self.store, ROOT, force))
                 if path == '/api/session':
+                    collect.sweep(self, db)          # every screen starts here, so what is due for deletion goes even with 자료 취합 off
                     session = self.session(db)
                     needs_setup = db.execute('SELECT COUNT(*) FROM admins').fetchone()[0] == 0
                     return self.reply(200, {'authenticated': bool(session), 'username': session['username'] if session else None, 'csrfToken': session['csrf'] if session else None, 'needsSetup': needs_setup, 'canSetup': needs_setup and self.local_setup(),
@@ -931,7 +937,7 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r'/props/((?:icons/(?:top|device)|textures)/[a-z0-9_]{1,40}\.svg)', path)
         if m:
             return self.send_static('props/' + m[1]) if (ROOT / 'dist/props' / m[1]).is_file() else self.fail(404, '파일이 없습니다.')
-        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/trial.js': 'trial.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/place.js': 'place.js', '/ai-school.js': 'ai-school.js', '/guide.js': 'guide.js', '/grants.js': 'grants.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/reminders.js': 'reminders.js', '/tray.js': 'tray.js', '/hours.js': 'hours.js', '/curriculum.js': 'curriculum.js', '/rooms.js': 'rooms.js', '/bookings.js': 'bookings.js', '/faults.js': 'faults.js', '/loans.js': 'loans.js', '/proctor.js': 'proctor.js', '/maker.js': 'maker.js', '/setup.js': 'setup.js', '/map3d.js': 'map3d.js', '/ui.js': 'ui.js', '/ui.css': 'ui.css', '/CampusTray.exe': 'CampusTray.exe', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/welcome.html': 'welcome.html', '/welcome.js': 'welcome.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
+        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/trial.js': 'trial.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/place.js': 'place.js', '/ai-school.js': 'ai-school.js', '/guide.js': 'guide.js', '/grants.js': 'grants.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/reminders.js': 'reminders.js', '/tray.js': 'tray.js', '/hours.js': 'hours.js', '/curriculum.js': 'curriculum.js', '/rooms.js': 'rooms.js', '/bookings.js': 'bookings.js', '/faults.js': 'faults.js', '/collect.js': 'collect.js', '/loans.js': 'loans.js', '/proctor.js': 'proctor.js', '/maker.js': 'maker.js', '/setup.js': 'setup.js', '/map3d.js': 'map3d.js', '/ui.js': 'ui.js', '/ui.css': 'ui.css', '/CampusTray.exe': 'CampusTray.exe', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/welcome.html': 'welcome.html', '/welcome.js': 'welcome.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
         if path not in allowed or (path == '/CampusTray.exe' and not (ROOT / 'dist/CampusTray.exe').exists()):
             return self.fail(404, '파일이 없습니다.')
         if path in ('/', '/index.html') or path in LOCKED_FILES:
@@ -985,11 +991,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.trial and int(self.headers.get('Content-Length') or 0) > 4096 and self.server.trials.full(self.trial):
             return self.refuse_unread(507, '체험 학교에 넣을 수 있는 양을 다 썼습니다. 위쪽 [처음으로 되돌리기]를 눌러 주세요.')
-        if path not in training.UPLOAD_PATHS:
+        gate = next((m for m in (training, collect) if path in m.UPLOAD_PATHS), None)
+        if not gate:
             return self.accept(path, False)
         # The large limit and the long wait are only for a signed-in sender, known from the headers alone.
         with self.store.connect() as db:
-            refusal = training.upload_refusal(self, db, path)
+            refusal = gate.upload_refusal(self, db, path)
         if refusal:
             return self.refuse_unread(*refusal)
         if not self.server.upload_slots.acquire(timeout=training.UPLOAD_WAIT):
@@ -1066,7 +1073,7 @@ class Handler(BaseHTTPRequestHandler):
             # 학사일정 알림 (staff, timetable officers) and the NEIS import (administrator). Authorised in alerts.py.
             with self.store.connect() as db:
                 return alerts.mutate(self, db, path, data)
-        for prefix, module in (('/api/reminders/', reminders), ('/api/bookings/', bookings), ('/api/faults/', faults), ('/api/loans/', loans), ('/api/proctor/', proctor), ('/api/hours/', hours), ('/api/maker/', maker), ('/api/training/', training),
+        for prefix, module in (('/api/reminders/', reminders), ('/api/bookings/', bookings), ('/api/faults/', faults), ('/api/loans/', loans), ('/api/proctor/', proctor), ('/api/hours/', hours), ('/api/maker/', maker), ('/api/training/', training), ('/api/collect/', collect),
                                ('/api/roster/', roster)):
             if path.startswith(prefix) and self.command == 'POST':
                 # Deadlines (teachers), 시수 점검 and 시간표 만들기 (timetable officers) authorise themselves.
@@ -1245,7 +1252,7 @@ class Inside(Handler):
         (bookings if path.startswith('/api/bookings/') else proctor if path.startswith('/api/proctor/') else swaps).get(self, db, path)
 
     def ask_post(self, db, path, data):
-        for prefix, module in (('/api/reminders/', reminders), ('/api/training/', training), ('/api/swaps/', swaps), ('/api/bookings/', bookings), ('/api/faults/', faults), ('/api/loans/', loans), ('/api/proctor/', proctor), ('/api/staff/', staff)):
+        for prefix, module in (('/api/reminders/', reminders), ('/api/training/', training), ('/api/collect/', collect), ('/api/swaps/', swaps), ('/api/bookings/', bookings), ('/api/faults/', faults), ('/api/loans/', loans), ('/api/proctor/', proctor), ('/api/staff/', staff)):
             if path.startswith(prefix):
                 return module.mutate(self, db, path, data)
         session = self.require_admin(db, mutation=True)

@@ -33,7 +33,7 @@ import json
 import re
 import zipfile
 import xml.etree.ElementTree as ET
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlsplit, parse_qs
 
@@ -637,7 +637,34 @@ def parse_sheets(sheets, prefer=None):
 
 
 # ------------------------------------------------------------------ xlsx reading (all sheets, merged cells)
-def read_workbook(blob):
+def _date_styles(root, ns):
+    """Numbers of the cell styles that show a number as a date or a time."""
+    codes = {int(x.get('numFmtId')): x.get('formatCode') or '' for x in root.findall('m:numFmts/m:numFmt', ns)}
+
+    def is_date(n):
+        if n not in codes:
+            return 14 <= n <= 22 or 27 <= n <= 36 or 45 <= n <= 47 or 50 <= n <= 58      # built in, the last two groups for Korean Excel
+        if re.search(r'\[[hms]+\]', codes[n], re.I):
+            return False                                                                # a length of time, not a moment
+        return bool(re.search(r'[ymdhs]', re.sub(r'"[^"]*"|\\.|\[[^\]]*\]|_.|General', '', codes[n]), re.I))
+    return {i for i, xf in enumerate(root.findall('m:cellXfs/m:xf', ns)) if is_date(int(xf.get('numFmtId') or 0))}
+
+
+def _shown(text, dated, base):
+    """A stored number as a person reads it: 46093 -> 2026-03-12 in a date cell, 0.30000000000000004 -> 0.3."""
+    try:
+        v = float(text)
+        if dated and 0 <= v < 2958466:
+            moment = base + timedelta(seconds=round(v * 86400))
+            clock = moment.strftime('%H:%M')
+            return clock if v < 1 else moment.date().isoformat() + ('' if v == int(v) else ' ' + clock)
+        return text if len(text) < 16 else f'{v:.15g}'
+    except (ValueError, OverflowError):
+        return text
+
+
+def read_workbook(blob, shown=False):
+    """The visible sheets as rows of text. shown: dates and long decimals as a person sees them (collect.py)."""
     if len(blob) > XLSX_MAX_BYTES:
         raise ValueError('엑셀 파일은 8MB 이하만 올릴 수 있습니다.')
     try:
@@ -670,6 +697,9 @@ def read_workbook(blob):
         shared = []
         if 'xl/sharedStrings.xml' in z.namelist():
             shared = [''.join(t.text or '' for t in si.iter(M + 't')) for si in xml('xl/sharedStrings.xml').findall('m:si', ns)]
+        dated = _date_styles(xml('xl/styles.xml'), ns) if shown and 'xl/styles.xml' in z.namelist() else set()
+        since_1904 = shown and (props := wb.find('m:workbookPr', ns)) is not None and props.get('date1904') in ('1', 'true')
+        base = datetime(1904, 1, 1) if since_1904 else datetime(1899, 12, 30)
         out = []
         for sheet in wb.findall('m:sheets/m:sheet', ns)[:MAX_SHEETS]:
             if sheet.get('state') in ('hidden', 'veryHidden'):
@@ -696,6 +726,8 @@ def read_workbook(blob):
                         val = v.text if v is not None and v.text else ''
                         if re.fullmatch(r'-?\d+\.0+', val):
                             val = val.split('.')[0]
+                        if shown and t in (None, 'n'):
+                            val = _shown(val, int(c.get('s') or 0) in dated, base)
                     if val != '':
                         grid[(r, ci)] = _CTRL.sub('', val)
             for mc in root.iter(M + 'mergeCell'):

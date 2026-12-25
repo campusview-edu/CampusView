@@ -8,6 +8,7 @@ While the trial cookie is there, server.py answers every web request from the co
 everything that reaches outside the copy is refused here (BLOCKED): the network, the server's disk, real accounts, AI keys.
 The Windows tray program (/api/agent/...) never belongs to a trial.
 """
+import base64
 import json
 import re
 import secrets
@@ -197,6 +198,11 @@ def fill(store, ask, data):
                                                     'leads': r['leads'], 'people': everyone if r['to'] == 'all' else r['to']})
     for t in data['training']:
         ask(store, t['by'], '/api/training/save', {**t['item'], 'start': f'{today.year}-01-01', 'end': f'{today.year}-12-31'})
+    for c in data.get('collect', []):
+        form = {'form': base64.b64encode((store.package / 'files' / c['form']).read_bytes()).decode()} if c.get('form') else {}
+        made = ask(store, c['by'], '/api/collect/save', {**c['item'], **form, 'due': _shift(c['in'])})
+        for who, text in c.get('answers', {}).items():
+            ask(store, who, '/api/collect/answer', {'id': made['id'], 'answer': text})
     _covers(store, ask, data.get('covers', []), today)
     _swaps(store, ask, data['swaps'], today)
     for b in data.get('bookings', []):

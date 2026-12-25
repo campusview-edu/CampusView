@@ -1,9 +1,10 @@
-"""서버 자료 백업: a copy of the database and of every 연수 이수증 PDF, made by hand (03-Backup.cmd) or once a day by the server.
+"""서버 자료 백업: a copy of the database and of every 연수 이수증 PDF and 자료 취합 file, made by hand (03-Backup.cmd) or once a day by the server.
 
 backups/
   campus-<stamp>.sqlite3        made by hand; never deleted by this program
   campus-auto-<stamp>.sqlite3   made by the server; the newest KEEP_AUTO are kept
   certificates/<file id>.pdf    each PDF once, however many databases refer to it (an id never gets other contents)
+  certificates/<file id>.file   the same for 자료 취합; gone from here with the last backup that refers to it
   status.json                   what the last run did, for the screens
 
 A restore puts one database back together with the PDFs it refers to; the current data is moved aside, never deleted.
@@ -46,15 +47,19 @@ def _read(path):
 def _pdf_rows(path):
     db = _read(path)
     try:
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='tr_files'").fetchone():
-            return []
-        return [dict(r) for r in db.execute('SELECT * FROM tr_files')]
+        return [{'root': '', **dict(r), 'table': table} for table in ('tr_files', 'cl_files')
+                if db.execute('SELECT 1 FROM sqlite_master WHERE name=?', (table,)).fetchone() for r in db.execute(f'SELECT * FROM {table}')]
     finally:
         db.close()
 
 
 def _live(row, default_root):
-    return (Path(row['root']) if row['root'] else default_root) / row['folder'] / row['filename']
+    base = default_root if row['table'] == 'tr_files' else default_root.with_name('collect')
+    return (Path(row['root']) if row['root'] else base) / row['folder'] / row['filename']
+
+
+def _kept(store, row):
+    return store / (row['id'] + ('.pdf' if row['table'] == 'tr_files' else '.file'))
 
 
 def _copy(src, dst):
@@ -119,7 +124,7 @@ def _make(db_path, folder, auto):
     if not db_path.exists():
         raise BackupError('아직 자료가 없습니다. 서버를 한 번 켠 뒤 백업해 주세요.')
     default_root, store = db_path.parent / 'training', folder / 'certificates'
-    waiting = [(r, _live(r, default_root)) for r in _pdf_rows(db_path) if FILE_ID.fullmatch(r['id']) and not (store / f'{r["id"]}.pdf').exists()]
+    waiting = [(r, _live(r, default_root)) for r in _pdf_rows(db_path) if FILE_ID.fullmatch(r['id']) and not _kept(store, r).exists()]
     need = db_path.stat().st_size + sum(p.stat().st_size for _, p in waiting if p.is_file())
     if shutil.disk_usage(folder).free < need + SPARE:
         raise BackupError(f'디스크에 남은 공간이 모자라 백업하지 못했습니다. 이번 백업에 약 {need // 1048576 + 1}MB가 필요합니다.')
@@ -140,7 +145,7 @@ def _make(db_path, folder, auto):
         store.mkdir(exist_ok=True)
         rows, missing = _pdf_rows(temp), []
         for r in rows:
-            kept = store / f'{r["id"]}.pdf'
+            kept = _kept(store, r)
             if FILE_ID.fullmatch(r['id']) and not kept.exists():
                 try:
                     _copy(_live(r, default_root), kept)
@@ -164,8 +169,8 @@ def _prune(folder):
         wanted = {r['id'] for b in listing(folder) for r in _pdf_rows(folder / b['name'])}
     except sqlite3.Error:
         return                      # a backup that cannot be read: keep every PDF
-    for f in (folder / 'certificates').glob('*.pdf'):
-        if FILE_ID.fullmatch(f.stem) and f.stem not in wanted:
+    for f in (folder / 'certificates').iterdir():
+        if f.suffix in ('.pdf', '.file') and FILE_ID.fullmatch(f.stem) and f.stem not in wanted:
             f.unlink(missing_ok=True)
 
 
@@ -227,7 +232,7 @@ def _restore_pdfs(db_path, store):
     db = sqlite3.connect(db_path)
     try:
         for r in _pdf_rows(db_path):
-            live, kept = _live(r, default_root), store / f'{r["id"]}.pdf'
+            live, kept = _live(r, default_root), _kept(store, r)
             if live.is_file() and live.stat().st_size == r['size']:
                 continue
             if not kept.is_file():
@@ -240,11 +245,15 @@ def _restore_pdfs(db_path, store):
                 _copy(kept, target)
                 root = r['root']
             except OSError:         # the school's own folder is not on this PC: use the usual one
+                if r['table'] != 'tr_files':
+                    raise
                 place = default_root / r['folder']
                 place.mkdir(parents=True, exist_ok=True)
                 target, root = _unused(place, filename), ''
                 _copy(kept, target)
-            if (root, target.name) != (r['root'], filename):
+            if r['table'] == 'cl_files':
+                db.execute('UPDATE cl_files SET filename=? WHERE id=?', (target.name, r['id']))
+            elif (root, target.name) != (r['root'], filename):
                 db.execute('UPDATE tr_files SET root=?, filename=? WHERE id=?', (root, target.name, r['id']))
             back += 1
         db.commit()

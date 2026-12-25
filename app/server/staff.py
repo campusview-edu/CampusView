@@ -801,6 +801,10 @@ def release(db, sid, name=None):
     proctor.release(db, sid, kept)
     # 고장 신고는 학교 기록이라 이름만 남깁니다.
     db.execute('UPDATE fx_tickets SET by_id=? WHERE by_id=?', (kept, sid))
+    # 자료 취합: 이수증처럼 낸 답과 파일은 이름과 함께 남고(정한 날에 지워짐), 만든 취합은 관리자만 봅니다. 「개인」으로 고른 것은 풉니다.
+    for table, column in (('cl_items', 'owner'), ('cl_answers', 'staff_id'), ('cl_files', 'staff_id')):
+        db.execute(f'UPDATE {table} SET {column}=? WHERE {column}=?', (kept, sid))
+    _rewrite(db, 'cl_items', 'id', 'rules', lambda rules: [r for r in rules if (r['type'], r['who']) != ('person', sid)])
     db.execute("UPDATE pc_devices SET staff_id='' WHERE staff_id=?", (sid,))      # PC는 학교 것이라 기록은 남고 이름만 떨어집니다
 
     # 시간표 담당, 학사일정 알림 수신자
