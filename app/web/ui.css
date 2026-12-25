@@ -232,7 +232,7 @@ body #rows small.wish{color:var(--color-text-accent)}body #rows .pill{padding:0;
 body #hmTodo{border:0;background:var(--color-warning-muted);color:var(--color-text-warning)}
 
 /* 지도·CCTV 화면의 작은 글자(9~11px)를 읽히는 크기로 */
-body :is(.viewer-bar,.viewer-bar button,.viewer-bar>div:last-child button,.view-tabs button,.scene-caption,.hint,.viewer-footer,.floor-layers button,.floor-layers button small,#layerSummary,.camera-recall,.stats span,.stats small,.list-heading h3 span,.filters select,table,td button,.source-box,.help,#editBanner){font-size:var(--font-size-sm)!important}
+body :is(.viewer-bar,.viewer-bar button,.viewer-bar>div:last-child button,.view-tabs button,.scene-caption,.hint,.viewer-footer,.floor-layers button,.floor-layers button small,#layerSummary,.stats span,.stats small,.list-heading h3 span,.filters select,table,td button,.source-box,.help,#editBanner){font-size:var(--font-size-sm)!important}
 body :is(.scene-caption small,.compass,.compass small,td small){font-size:var(--font-size-sm);color:var(--color-text-secondary)}
 body table:not(.tt-grid):not(.tt-wide table):not(.tt-mini table) th{color:var(--color-text-secondary)}
 body :is(.viewer-bar button,.view-tabs button,td button,.floor-layers button){min-height:32px;padding:0 var(--spacing-3)}
@@ -240,11 +240,11 @@ body :is(.viewer,.list-section){border-color:var(--color-border);border-radius:v
 
 
 body:has(.trial-bar) .viewer{scroll-margin-top:64px}/* 체험 띠에 가리지 않게 */
-.camera-recall label{white-space:nowrap}body .camera-recall{padding:var(--spacing-2) var(--spacing-3);gap:var(--spacing-2) var(--spacing-3)}body .camera-recall select{width:auto;min-width:110px}body .camera-recall small{flex:0 1 auto}
+.camera-recall[hidden]{display:none}.recall-go{display:flex;flex-wrap:wrap;align-items:center;gap:var(--spacing-3);margin:var(--spacing-2) 0 var(--spacing-4);padding-bottom:var(--spacing-4);border-bottom:1px solid var(--color-border)}.recall-go small{color:var(--color-text-secondary)}
 /* 지도 편집: 입력 칸은 지도 왼쪽에 두고 따로 스크롤합니다. 편집하는 동안 못 쓰는 단추 줄은 숨깁니다 */
 .viewer:has(>.edit-dock:not([hidden])){--dock-height:clamp(480px,calc(100vh - 150px),960px);display:grid;grid-template-columns:320px minmax(0,1fr)}
 .viewer:has(>.edit-dock:not([hidden]))>*{grid-column:1/-1}
-.viewer:has(>.edit-dock:not([hidden])) :is(.edit-tools,#cameraRecallForm){display:none!important}
+.viewer:has(>.edit-dock:not([hidden])) .edit-tools{display:none!important}
 .viewer>.edit-dock:not([hidden]){grid-column:1;height:var(--dock-height);overflow-y:auto;padding:0 var(--spacing-4) var(--spacing-4);border:0;border-right:1px solid var(--color-border);background:var(--color-background-surface);font-size:var(--font-size-sm)}
 .viewer>.edit-dock:not([hidden])~.canvas-wrap{grid-column:2;height:var(--dock-height)}
 .edit-dock .layout-heading{position:sticky;top:0;z-index:2;gap:var(--spacing-2);margin:0 calc(-1*var(--spacing-4)) var(--spacing-3);padding:var(--spacing-3) var(--spacing-4);border-bottom:1px solid var(--color-border);background:var(--color-background-surface)}

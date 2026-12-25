@@ -22,7 +22,7 @@
   body.view-home main>*:not(#homeView):not(dialog):not(#connectionNotice):not(#saveRecovery):not(footer),
   body.view-admin main>*:not(#adminView):not(dialog):not(#connectionNotice):not(#saveRecovery):not(footer){display:none!important}
   body:not(.view-home) #homeView,body:not(.view-admin) #adminView,body:not(.view-map) #mapSideTools{display:none}
-  body:not(.edit-mode) :is(.edit-tools,#cameraRecallForm){display:none!important}
+  body:not(.edit-mode) .edit-tools{display:none!important}
   #editModeToggle[aria-pressed=true]{background:#fef3c7;border-color:#f59e0b;color:#92400e;font-weight:600}
   body.no-staff :is(#staffNav,#staffLoginButton,[data-feature=staff]),
   body.no-timetable :is(#timetableNav,#hoursNav,#makerNav,[data-feature=timetable]),
@@ -37,7 +37,7 @@
   body.no-collect :is(#collectNav,[data-feature=collect]),
   body:not(.is-admin):not(.has-staff) :is(#trainingNav,#collectNav,#hoursNav,#proctorNav),
   body.no-devlayer .hm-devlayer,
-  body.no-cctv :is(#cameraNav,.stats,.list-section,#add,#cameraRecallForm,.hm-cctv,[data-feature=cctv],.viewer-footer>span:first-child){display:none!important}
+  body.no-cctv :is(#cameraNav,.stats,.list-section,#add,.hm-cctv,[data-feature=cctv],.viewer-footer>span:first-child){display:none!important}
   .hm-hero{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:18px}
   .hm-search{position:relative;margin-bottom:22px}
   .hm-search input{width:100%;box-sizing:border-box;font-size:16px;padding:15px 18px;border:1px solid #cbd5e1;border-radius:11px;background:white}

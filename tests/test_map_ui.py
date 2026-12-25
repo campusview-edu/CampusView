@@ -279,8 +279,20 @@ class Page(unittest.TestCase):
     def test_edit_panel_sits_right_above_the_3d_canvas_and_versions_were_raised(self):
         index = (WEB / 'index.html').read_text(encoding='utf-8')
         self.assertLess(index.index('id="solidPanel"'), index.index('id="stage3d"'))
-        for needle in ('style.css?v=24', 'app.js?v=47', 'devices-map.js?v=14', 'map3d.js?v=17', 'place.js?v=4'):
+        for needle in ('style.css?v=25', 'app.js?v=48', 'devices-map.js?v=14', 'map3d.js?v=17', 'place.js?v=4'):
             self.assertIn(needle, index)
+
+    def test_recall_lives_in_the_add_window_and_stays_usable_there(self):
+        """「CCTV 등록」 창이 열려 있으면 editBusy()가 참이므로, 창 안의 번호로 놓기는 editBusy()로 막으면 안 된다."""
+        index = (WEB / 'index.html').read_text(encoding='utf-8')
+        window = index[index.index('<dialog id="editor">'):]
+        self.assertLess(window.index('id="cameraRecall"'), window.index('</dialog>'))
+        self.assertEqual(window.count('form="cameraRecallForm"'), 4)
+        app = (WEB / 'app.js').read_text(encoding='utf-8')
+        body = app[app.index('function recallCamera()'):app.index("$('recallNumber').oninput")]
+        self.assertNotIn('editBusy()', body)
+        line = next(x for x in app.splitlines() if "'recallNumber','recallBuilding'" in x)
+        self.assertNotIn('editBusy()', line)
 
     def test_editors_dock_beside_the_map(self):
         """입력 칸이 지도를 밀어 내리지 않게 네 편집 칸 모두 지도 바로 앞의 .edit-dock이어야 한다."""
