@@ -400,7 +400,7 @@
   // ---------------------------------------------------------------- 관리 화면
   function editOn(buttonId) {
     show('map'); setEdit(true);
-    if (buttonId) later(() => { const b = el(buttonId); if (b && !b.disabled) b.click(); else if (b) say('지금은 이 편집을 시작할 수 없습니다. 진행 중인 편집을 먼저 저장하거나 취소하세요.'); });
+    if (buttonId) later(() => { const b = el(buttonId); if (b && !b.disabled) b.click(); else if (b && !(buttonId === 'editLayout' && ['layoutPanel', 'solidPanel'].some(id => !el(id).hidden))) say('지금은 이 편집을 시작할 수 없습니다. 진행 중인 편집을 먼저 저장하거나 취소하세요.'); });
   }
   function cameraFilter(field, value) {
     show('map'); setEdit(true);
@@ -654,7 +654,7 @@
   }).observe(body, { attributes: true, attributeFilter: ['class'] });
   setInterval(() => { if (view !== 'map' && !document.hidden && !window.CampusUI.current()) { if (view === 'home') renderHome(); else renderAdmin(); } }, 5000);
 
-  window.CampusHome = { seatFind, show, mark, view: () => view, openSettings, reloadFeatures: loadFeatures, links, redraw: () => { if (view === 'home') renderHome(); }, on, adminOnly, features: () => ({ ...features }) };
+  window.CampusHome = { seatFind, editOn, show, mark, view: () => view, openSettings, reloadFeatures: loadFeatures, links, redraw: () => { if (view === 'home') renderHome(); }, on, adminOnly, features: () => ({ ...features }) };
   apply(location.hash.slice(1) || 'home');
   loadFeatures(); refreshData();
 })();

@@ -906,6 +906,21 @@ def _apply_names(db, vid, names):
     return slots, unknown, ambiguous
 
 
+def relink(db):
+    """After the roster changed: lessons that had no teacher on the roster yet find theirs by name.
+    Existing links stay, and so does a name someone left open on purpose in the preview."""
+    if not db.execute("SELECT 1 FROM tt_slots WHERE teacher_id='' AND teacher<>'' LIMIT 1").fetchone():
+        return
+    for v in db.execute('SELECT id, names FROM tt_versions').fetchall():
+        names = json.loads(v['names'])
+        loose = [x for x in slots_of(db, v['id']) if x['teacher'] and not x['teacherId'] and x['teacher'] not in names]
+        match_teachers(db, loose, {})
+        for x in loose:
+            if x['teacherId']:
+                db.execute("UPDATE tt_slots SET teacher_id=? WHERE version_id=? AND day=? AND period=? AND cls=? AND teacher=? AND subject=? AND block=? AND teacher_id=''",
+                           (x['teacherId'], v['id'], x['day'], x['period'], x['cls'], x['teacher'], x['subject'], x['block']))
+
+
 def preview(db, row):
     s = settings(db)
     slots = slots_of(db, row['id'])
@@ -915,7 +930,11 @@ def preview(db, row):
     cur = version(db, status='current')
     d = diff(slots_of(db, cur['id']), slots) if cur else None
     blockers = []
-    if check['clashCount']:
+    no_staff = not _staff_list(db)
+    if check['clashCount'] and no_staff:       # two people of one name look like one person in two rooms
+        blockers.append(f'겹치는 수업이 {check["clashCount"]}곳 있습니다. 교직원 명렬이 비어 있어 이름이 같은 선생님을 나누지 못했을 수 있습니다. '
+                        '명렬을 먼저 올리고 이 화면을 다시 열면 이 초안을 새로 확인합니다.')
+    elif check['clashCount']:
         blockers.append(f'겹치는 수업 {check["clashCount"]}곳을 NEIS나 엑셀에서 고친 뒤 다시 올려 주세요.')
     if check['outsideCount']:
         blockers.append(f'학교 설정의 교시 수를 넘는 수업이 {check["outsideCount"]}개 있습니다. 교시 수를 늘리거나 파일을 고쳐 주세요.')
@@ -926,7 +945,7 @@ def preview(db, row):
             'teacherCount': len({x['teacherId'] or x['teacher'] for x in slots if x['teacher']}),
             'classCount': len({x['cls'] for x in slots if x['cls']}),
             'unknownTeachers': unknown, 'ambiguous': ambiguous, 'names': names, **check,
-            'suggestedPeriods': suggested_periods(slots, s), 'diff': d, 'blockers': blockers, 'canConfirm': not blockers}
+            'suggestedPeriods': suggested_periods(slots, s), 'diff': d, 'blockers': blockers, 'canConfirm': not blockers, 'noStaff': no_staff}
 
 
 # ------------------------------------------------------------------ rooms
@@ -1096,7 +1115,7 @@ def mutate(handler, db, path, data):
             for old in db.execute("SELECT id FROM tt_versions WHERE status='draft'").fetchall():
                 db.execute('DELETE FROM tt_slots WHERE version_id=?', (old['id'],))
                 db.execute('DELETE FROM tt_versions WHERE id=?', (old['id'],))
-            label = _CTRL.sub('', name).strip()[:60] or '가져온 시간표'
+            label = re.sub(r'\.xls[xm]?$', '', _CTRL.sub('', name).strip(), flags=re.I)[:60] or '가져온 시간표'      # teachers read this name
             vid = _store_version(db, found['slots'], 'draft', label, source, _CTRL.sub('', name)[:120], found['layouts'],
                                  found['warnings'], by)
             _apply_names(db, vid, {})
@@ -1132,6 +1151,7 @@ def mutate(handler, db, path, data):
             if not p['canConfirm']:
                 return handler.reply(409, {'error': ' '.join(p['blockers']), 'draft': p})
             db.execute('BEGIN IMMEDIATE')
+            _apply_names(db, row['id'], p['names'])       # the roster may have changed since the upload
             db.execute("UPDATE tt_versions SET status='past' WHERE status='current'")
             db.execute("UPDATE tt_versions SET status='current', label=?, base_date=?, confirmed_at=?, confirmed_by=? WHERE id=?",
                        (_CTRL.sub('', label).strip(), base_date, now(), by, row['id']))

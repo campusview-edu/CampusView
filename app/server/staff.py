@@ -753,6 +753,8 @@ def mutate(handler, db, path, data):
                 merged = {**current_item, **entry['item'], 'id': entry['id']}
                 _store_staff(handler, db, box, by, merged, entry['id'])
                 applied += 1
+            if timetable:
+                timetable.relink(db)
             db.commit()
             return handler.reply(200, {'applied': applied, **public_data(db)})
     except ValueError as e:
@@ -761,7 +763,7 @@ def mutate(handler, db, path, data):
     return handler.fail(404, '요청한 기능이 없습니다.')
 
 
-grants = bookings = loans = proctor = duties = None        # set by server.py
+grants = bookings = loans = proctor = duties = timetable = None        # set by server.py
 
 
 def forget_person(handler, db, by, sid):
@@ -828,6 +830,11 @@ def release(db, sid, name=None):
             db.execute('UPDATE settings SET value=? WHERE key=?', (_dump(fix(json.loads(row['value']))), key))
 
     # 시간표 칸은 이름으로만 남깁니다. 승인된 교체도 같이 바꿔야 계속 맞습니다.
+    # 이름을 「비워 둠」으로 적어 두어, 이름이 같은 다른 선생님이 그 수업을 물려받지 않게 합니다(timetable.relink).
+    for v in db.execute("SELECT id, names FROM tt_versions WHERE status<>'draft'").fetchall():
+        left = {r['teacher']: '' for r in db.execute('SELECT DISTINCT teacher FROM tt_slots WHERE version_id=? AND teacher_id=?', (v['id'], sid))}
+        if left:
+            db.execute('UPDATE tt_versions SET names=? WHERE id=?', (_dump({**json.loads(v['names']), **left}), v['id']))
     for table, column in (('tt_slots', 'teacher_id'), ('sw_changes', 'before_id'), ('sw_changes', 'after_id')):
         db.execute(f"UPDATE {table} SET {column}='' WHERE {column}=?", (sid,))
     _rewrite(db, 'tt_versions', 'id', 'names', lambda names: {n: v for n, v in names.items() if v != sid})
@@ -922,6 +929,8 @@ def _save(handler, db, box, by, data):
         if sid is not None and (not isinstance(sid, str) or not STAFF_ID.fullmatch(sid)):
             return handler.fail(400, '교직원코드는 영문·숫자·-·_ 20자 이내입니다.')
         sid = _store_staff(handler, db, box, by, item, sid)
+        if timetable:
+            timetable.relink(db)
         db.commit()
         return handler.reply(200, {'id': sid, **public_data(db)})
     if kind not in KINDS:

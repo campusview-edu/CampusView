@@ -96,6 +96,7 @@ collect = _module('collect')
 collect.bind(staff, reminders, training, grants, features, timetable)
 faults = _module('faults')
 faults.bind(staff, devices, reminders, features, grants, _module('relay'), pcs, timetable)
+staff.timetable = timetable        # a new teacher finds the lessons already under their name
 staff.grants = features.grants = timetable.grants = grants
 homes = _module('homes')
 homes.bind(staff)

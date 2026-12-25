@@ -203,9 +203,17 @@ class RealUse(Base):
         csrf = b.admin_csrf()
         steps = b.get('/api/setup-steps')[1]
         self.assertEqual([k for k, v in steps['done'].items() if v], ['admin'])
+        # the timetable before the roster: two people of one name look like one, and the message sends the admin to the roster
+        lessons = base64.b64encode((REPO / 'schools/sample/files/timetable.xlsx').read_bytes()).decode()
+        status, out = b.post('/api/timetable/import', {'fileName': 'timetable.xlsx', 'file': lessons, 'source': 'NEIS 내보내기'}, csrf)
+        self.assertEqual((status, out['draft']['noStaff']), (200, True), out)
+        self.assertEqual(out['draft']['version']['label'], 'timetable')
+        self.assertIn('명렬을 먼저 올리고', out['draft']['blockers'][0])
         blob = base64.b64encode((REPO / 'schools/sample/files/staff.xlsx').read_bytes()).decode()
         status, out = b.post('/api/staff/admin/import', {'file': blob, 'apply': True}, csrf)
         self.assertEqual((status, out.get('applied')), (200, 22), out)
+        draft = b.get('/api/timetable/manage')[1]['draft']                 # the same draft, checked again without a new upload
+        self.assertEqual((draft['noStaff'], draft['clashCount']), (False, 0), draft['blockers'])
         steps = b.get('/api/setup-steps')[1]
         self.assertEqual((steps['done']['staff'], steps['facts']['staff']), (True, '교직원 22명'))
         steps = b.post('/api/setup-steps', {'step': 'map', 'later': True}, csrf)[1]

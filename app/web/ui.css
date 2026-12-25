@@ -403,7 +403,11 @@ body .su-now b{margin-right:var(--spacing-2)}
 body .su-step textarea{width:100%;box-sizing:border-box}
 .su-card{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--spacing-3)}.su-card[hidden]{display:none}
 body .su-card p{margin:var(--spacing-1) 0 0}
-.su-back{position:fixed;left:50%;bottom:var(--spacing-5);transform:translateX(-50%);z-index:45;display:flex;align-items:center;gap:var(--spacing-3);max-width:calc(100vw - var(--spacing-8));padding:var(--spacing-2) var(--spacing-3) var(--spacing-2) var(--spacing-5);border:1px solid var(--color-border);border-radius:var(--radius-container);background:var(--color-background-surface);box-shadow:var(--shadow-high)}
+.su-back{position:fixed;left:50%;width:max-content;bottom:var(--spacing-5);transform:translateX(-50%);z-index:45;display:flex;align-items:center;gap:var(--spacing-3);max-width:calc(100vw - var(--spacing-8));padding:var(--spacing-2) var(--spacing-3) var(--spacing-2) var(--spacing-5);border:1px solid var(--color-border);border-radius:var(--radius-container);background:var(--color-background-surface);box-shadow:var(--shadow-high)}
+body .su-back button{flex:none;white-space:nowrap}
+/* left:50%만 두면 휴대폰에서 화면 절반 너비로 눌립니다. 돌아가기 줄이 있으면 말풍선은 그 위에 뜹니다 */
+body #toast{width:max-content;max-width:calc(100vw - var(--spacing-8))}body:has(.su-back:not([hidden])) #toast{bottom:96px}
+html:has(.su-back:not([hidden])){scroll-padding-bottom:96px}body:has(.su-back:not([hidden])){padding-bottom:96px}
 /* 이 프로그램이 스스로 못 하는 일을 AI에 맡기는 안내. 눈에 띄어야 하므로 여기에만 이 색을 씁니다 */
 .ui-ai{margin:var(--spacing-5) 0;padding:var(--spacing-4) var(--spacing-5);border:1px solid var(--color-accent);border-radius:var(--radius-container);background:var(--color-accent-muted)}
 .ui-ai b{color:var(--color-text-accent)}body .ui-ai p{margin:var(--spacing-2) 0 var(--spacing-3);color:var(--color-text-primary);max-width:760px}

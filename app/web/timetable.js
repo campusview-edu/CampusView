@@ -417,7 +417,7 @@
       ${d.blockers.length ? `<ul class="st-error">${list(d.blockers, b => `<li>${h(b)}</li>`)}</ul>` : '<p>겹치는 수업이 없고 교시 수도 맞습니다. 기준일을 정해 확정할 수 있습니다.</p>'}
       ${v.notes.length ? `<ul class="tt-note">${list(v.notes, n => `<li>${h(n)}</li>`)}</ul>` : ''}</div>
      ${d.clashCount ? `<div class="tt-box bad"><h4>겹치는 수업 ${d.clashCount}곳</h4><ul>${list(d.clashes, c => `<li>${h(c.text)}</li>`)}</ul>
-       <p class="tt-note">NEIS에서 고치거나, 「초안 엑셀」을 내려받아 전체판 시트에서 고친 뒤 다시 올려 주세요.</p></div>` : ''}
+       <p class="tt-note">${d.noStaff ? '명렬을 올린 뒤에도 남는 것만 ' : ''}NEIS에서 고치거나, 「초안 엑셀」을 내려받아 전체판 시트에서 고친 뒤 다시 올려 주세요.</p></div>` : ''}
      ${d.outsideCount ? `<div class="tt-box bad"><h4>학교 설정의 교시 수를 넘는 수업 ${d.outsideCount}개</h4><ul>${list(d.outside, o => `<li>${DAY[o.day] || ''} ${o.period}교시 ${h(o.cls)} ${h(o.subject)}</li>`)}</ul>
        ${suggest.length ? `<p>파일에서 읽은 교시 수: ${h(suggest.map(([g, read]) => `${g}학년 ${read.slice(0, s.days).map((n, i) => DAY[i] + n).join(' ')}`).join(' / '))}</p>
         <button type="button" id="ttUsePeriods">읽은 교시 수를 학교 설정에 넣기</button>` : ''}</div>` : ''}
