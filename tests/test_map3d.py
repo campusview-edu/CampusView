@@ -458,8 +458,9 @@ const has = (a, hex) => { const c = [1, 3, 5].map(i => parseInt(hex.slice(i, i +
 const reach = a => { let m = -1e9; for (let i = 2; i < a.length; i += S) m = Math.max(m, a[i]); return m; };
 const south = () => M.partGeo(A, false).floors[0].walls.find(w => w.n[1] === 1).geo.a, roof = () => top(M.partGeo(A, false).roof.a);
 out.canopy = reach(south()) - 39; out.tower = roof(); rooms[99] = [{ id: 'x', type: 'other', x: 40, y: 40, w: 10, d: 10 }]; out.ownRoof = roof(); delete rooms[99];
+A.name = '체육관'; delete rooms[3]; out.gym = [has(M.partGeo(A, false).roof.a, '#9aa196')]; rooms[99] = [{ id: 'x', type: 'other', x: 40, y: 40, w: 10, d: 10 }]; out.gym.push(has(M.partGeo(A, false).roof.a, '#9aa196')); delete rooms[99]; A.name = '본관'; out.gym.push(has(M.partGeo(A, false).roof.a, '#9aa196'));
 CONNS.push({ id: 'c', x: 40, y: 39, w: 20, d: 6, fs: [1] }); out.blocked = reach(south()) - 39; CONNS.length = 0;
-const field = (name, w = 45, d = 38) => { FACILITIES.splice(0, 9, { id: 'f', type: 'field', name, x: 5, y: 55, w, d }); const g = M.groundGeo(false).a; return ['#a8492f', '#e6cfa0', '#5f93a8'].map(c => has(g, c)); };
+const field = (name, w = 45, d = 38) => { FACILITIES.splice(0, 9, { id: 'f', type: 'field', name, x: 5, y: 55, w, d }); const g = M.groundGeo(false).a; return ['#96442f', '#e6cfa0', '#5f93a8'].map(c => has(g, c)); };
 out.fields = { plain: field('운동장'), sand: field('흙 운동장'), court: field('농구장'), small: field('운동장', 12, 12) };
 FACILITIES.splice(0, 9, { id: 'g', type: 'gate', name: '정문', x: 55, y: 90, w: 12, d: 6 }); const paved = () => { const g = M.groundGeo(false).a, c = [0xb9, 0xa6, 0x8a].map(v => v / 255); let m = 0; for (let i = 0; i < g.length; i += S) if (c.every((v, k) => Math.abs(g[i + 6 + k] - v) < 1e-6)) m = Math.max(m, g[i + 2]); return m; };
 out.path = [paved()]; FACILITIES.push({ id: 'f', type: 'field', name: '운동장', x: 0, y: 45, w: 100, d: 40 }); out.path.push(paved()); FACILITIES.pop(); out.finite = [true, false].every(q => M.groundGeo(q).a.every(Number.isFinite)); out.same = M.groundGeo(true).a.length === M.groundGeo(true).a.length;
@@ -483,6 +484,9 @@ class Look(unittest.TestCase):
 
     def test_stair_tower_gives_way_to_roof_rooms(self):
         self.assertGreater(self.out['tower'], self.out['ownRoof'] + 1)
+
+    def test_round_roof_only_for_a_gym_without_roof_rooms(self):
+        self.assertEqual(self.out['gym'], [True, False, False])
 
     def test_field_surface_follows_its_name(self):
         self.assertEqual(self.out['fields'], {'plain': [True, False, False], 'sand': [True, True, False], 'court': [False, False, True], 'small': [False, False, False]})

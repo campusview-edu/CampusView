@@ -34,7 +34,7 @@ body:not(.is-admin) [data-admin-only]{display:none!important}#adminDialog{width:
 
 .brand .school-logo[hidden],#schoolBrandText[hidden]{display:none}#schoolBrandText{font-weight:750;font-size:22px;color:#243B5A;white-space:normal;overflow-wrap:anywhere}
 /* 입체 3D 구조도(map3d.js) */
-#stage3d{position:absolute;inset:0;z-index:6;background:linear-gradient(#bfd2e4,#e6e6e0 38%,#efe6d8)}#stage3d[hidden]{display:none}
+#stage3d{position:absolute;inset:0;z-index:6;background:linear-gradient(#c3cfd8,#e3ddd0 38%,#ecdfca)}#stage3d[hidden]{display:none}
 #gl3d{width:100%;height:100%;display:block;touch-action:none;cursor:grab}#gl3d:active{cursor:grabbing}
 #labels3d{position:absolute;inset:0;pointer-events:none;overflow:hidden}
 .g3d-name{position:absolute;transform:translate(-50%,-50%);padding:2px 8px;border-radius:10px;background:rgba(36,59,90,.85);color:#fff;font-size:12px;white-space:nowrap}

@@ -9,7 +9,7 @@ window.Map3D = (() => {
   const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
   const C = Object.fromEntries(Object.entries({ wall: '#efe7da', wallIn: '#f6f1e8', slab: '#b9b3a8', glass: '#6f93b5', frame: '#f8fafc', roof: '#46566b', desk: '#d9a566', chair: '#6b7f97',
     metal: '#8b98a8', dark: '#27313f', white: '#f7f8fa', board: '#3f6b57', grass: '#a3c285', soil: '#a58a6c', trunk: '#8a6a4b', leaf: '#6f9e5a', leaf2: '#88b36d', stand: '#cbd3dd',
-    base: '#cfc8bb', trim: '#ece2d0', stone: '#a89b88', paver: '#b9a68a', curb: '#cfc4b0', asphalt: '#7b7f89', seat: '#5f8f9e', soil2: '#8d6b4c', track: '#a8492f', lawn: '#7fae5b', lawn2: '#8fbc68', sand: '#e6cfa0', line: '#fbfaf2', court: '#5f93a8', shrub: '#5f9a4a', shrub2: '#9ac45f', conn: '#a9cbe8', pole: '#e5e9ef' }).map(([k, v]) => [k, rgb(v)]));
+    base: '#cfc8bb', trim: '#ece2d0', stone: '#a89b88', paver: '#b9a68a', curb: '#cfc4b0', asphalt: '#7b7f89', seat: '#5f8f9e', metalRoof: '#9aa196', soil2: '#8d6b4c', track: '#96442f', lawn: '#7fae5b', lawn2: '#8fbc68', sand: '#e6cfa0', line: '#fbfaf2', court: '#5f93a8', shrub: '#5f9a4a', shrub2: '#9ac45f', conn: '#a9cbe8', pole: '#e5e9ef' }).map(([k, v]) => [k, rgb(v)]));
   const ROOT = () => document.getElementById('stage3d');
   let picker = null, placing = null, marks = null, needFit = false, auto = false, focus = null, seen = '', watcher = null;
   let gl, cv, labels, main, depth, shadowTex, shadowFb, texArr, fine = null, lite = null, depthCut = null, shadowSeen = null, ok = null, active = false, dirty = true, raf = 0, sig = '', parts = [], ground = null, groundKey = '', VP = null, cones = null, markers = [], cutFloor = null;
@@ -351,6 +351,17 @@ window.Map3D = (() => {
     }
     return { base, full, low };
   }
+  // 이름이 「체육관」인 건물은 둥근 지붕을 얹습니다. 옥상 실을 따로 그렸거나 세 층이 넘으면 평지붕 그대로입니다.
+  const rounded = (b, top) => /체육관/.test(b.name || '') && top <= 3 && !roomsFor(partId(b), ROOF).length;
+  function barrelGeo(g, b, y) {
+    const wide = b.w >= b.d, span = (wide ? b.d : b.w) + .9, len = (wide ? b.w : b.d) + .9, rise = Math.min(3, span * .16), N = 14, cx = b.x + b.w / 2, cz = b.y + b.d / 2;
+    const at = (u, i, e = 0) => { const t = i / N * 2 - 1, h = y + rise * (1 - t * t) + e, v = t * span / 2; return wide ? [cx + u, h, cz + v] : [cx + v, h, cz - u]; };
+    for (let i = 0; i < N; i++) {
+      g.quad(at(-len / 2, i + 1), at(len / 2, i + 1), at(len / 2, i), at(-len / 2, i), C.metalRoof);
+      for (const k of [-1, 1]) { const u = k * (len / 2 - .45), a = at(u, i), c = at(u, i + 1), lo = p => [p[0], y, p[2]]; k > 0 ? g.quad(lo(c), lo(a), a, c, C.wall) : g.quad(lo(a), lo(c), c, a, C.wall); }
+      for (let u = -len / 2; u <= len / 2 + .01; u += len / Math.max(4, Math.round(len / 4))) { const e = .16, q = Math.min(u, len / 2 - e); g.quad(at(q, i + 1, .07), at(q + e, i + 1, .07), at(q + e, i, .07), at(q, i, .07), C.trim); }
+    }
+  }
   const joined = (g, more) => { if (more) for (let i = 0; i < more.a.length; i++) g.a.push(more.a[i]); return g; };
   function roofGeo(b, top, conn) {
     const g = new Geo(), y = floorY(top + 1) - .35, cx = b.x + b.w / 2, cz = b.y + b.d / 2;
@@ -359,6 +370,7 @@ window.Map3D = (() => {
       for (const s of linkWalls(b, top)) { const L = segLength(s), x = (s.a[0] + s.b[0]) / 2 + s.n[0] * .25, z = (s.a[1] + s.b[1]) / 2 + s.n[1] * .25; g.box(x, y + .5, z, s.n[0] ? .3 : L, .8, s.n[0] ? L : .3, C.wall, PARAPET); }
       return g;
     }
+    if (!conn && rounded(b, top)) { barrelGeo(g, b, y + .5); return g; }
     for (const [x, z, w, d] of [[cx, b.y - .25, b.w + .6, .3], [cx, b.y + b.d + .25, b.w + .6, .3], [b.x - .25, cz, .3, b.d + .6], [b.x + b.w + .25, cz, .3, b.d + .6]]) { g.box(x, y + .5, z, w, .8, d, C.wall, PARAPET); g.box(x, y + 1.3, z, w + .12, .1, d + .12, C.trim); }
     // 옥상으로 이어지는 계단실의 머리. 맨 위층에 계단이 있고 옥상 실을 따로 그리지 않은 건물에만 얹습니다.
     if (!conn && !roomsFor(partId(b), ROOF).length) for (const r of roomsFor(partId(b), top).filter(r => r.type === 'stairs')) {
@@ -382,13 +394,13 @@ window.Map3D = (() => {
     g.cyl(0, 0, 0, .17, .17, H + .5, C.trunk); const blobs = [[0, H + 1.5, 0, 1.55]];
     for (let i = 0; i < (far ? 3 : 7); i++) { const a = i * (far ? 2.1 : .9) + R() * .5, r = 1 + R() * .6; blobs.push([Math.cos(a) * r, H + .8 + R() * 1.5, Math.sin(a) * r, .8 + R() * .5]); }
     for (const [x, y, z, r] of blobs) {
-      const N = far || leafy ? 7 : 9, M = far || leafy ? 5 : 6, q = leafy ? .8 : 1.02, ball = (i, j) => { const u = i % N / N * 6.2832, w = j / M * 3.1416, n = [Math.sin(w) * Math.cos(u), Math.cos(w), Math.sin(w) * Math.sin(u)], c = mixc(pal[0], pal[1], leafy ? .1 : Math.max(0, n[1]) * .8 + .2); return [x + n[0] * r * q, y + n[1] * r * q * .92, z + n[2] * r * q, ...n, ...c, 0, 0, MAT.leaf - 1]; };
+      const N = far || leafy ? 7 : 9, M = far || leafy ? 5 : 6, q = leafy ? .8 : 1.02, ball = (i, j) => { const u = i % N / N * 6.2832, w = j / M * 3.1416, n = [Math.sin(w) * Math.cos(u), Math.cos(w), Math.sin(w) * Math.sin(u)], c = leafy ? pal[0].map(v => v * .86) : mixc(pal[0], pal[1], Math.max(0, n[1]) * .8 + .2); return [x + n[0] * r * q, y + n[1] * r * q * .92, z + n[2] * r * q, ...n, ...c, 0, 0, MAT.leaf - 1]; };
       for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) { const p = ball(i, j), b = ball(i + 1, j), d = ball(i + 1, j + 1), f = ball(i, j + 1); g.a.push(...p, ...b, ...d, ...p, ...d, ...f); }
       const n = leafy ? Math.floor(95 * r * r) : 0;
       for (let i = 0; i < n; i++) {
         const v = 1 - 2 * (i + .5) / n, w = Math.sqrt(1 - v * v), a = i * 2.39996 + R() * .4, o = [Math.cos(a) * w, v, Math.sin(a) * w], k = r * (.78 + R() * .3), s = .145 + R() * .125;
         const u = norm([R() - .5, R() - .5, R() - .5]), e1 = norm(cross(norm(o.map(c => c + (R() - .5) * 1.1)), u)), e2 = norm(cross(e1, o)), c = mixc(mixc(pal[0], pal[1], Math.min(1, .3 + (v + 1) * .4)), pal[2], R() * .65 * (v * .5 + .5)), at = (p, t) => [0, 1, 2].map(m => [x, y, z][m] + o[m] * k * (m === 1 ? .92 : 1) + e1[m] * s * p + e2[m] * s * .8 * t);
-        const P = [[-1, 0], [0, -1], [1, 0], [0, 1]].map(([p, t]) => [...at(p, t), o[0], o[1] * .9 + .15, o[2], ...c, 0, 0, MAT.leaf - 1]); g.a.push(...P[0], ...P[1], ...P[2], ...P[0], ...P[2], ...P[3]);
+        const P = [[-1, 0], [0, -1], [1, 0], [0, 1]].map(([p, t]) => [...at(p, t), o[0], o[1] * .9 + .15, o[2], ...c, 1 + (p + 1) / 2, 1 + (t + 1) / 2, MAT.leaf - 1]); g.a.push(...P[0], ...P[1], ...P[2], ...P[0], ...P[2], ...P[3]);
       }
     }
     treeCache.set(key, g.a); return g.a;
@@ -460,7 +472,7 @@ window.Map3D = (() => {
     const gap = Math.max(6.4, (S.w + S.d) / 34); for (let x = S.x + 3; x < S.x + S.w - 2; x += gap) { plant(x + rnd(), S.y + 2.6, 1); plant(x + rnd(), S.y + S.d - 2.6, 1); } for (let z = S.y + 8; z < S.y + S.d - 6; z += gap) { plant(S.x + 2.6, z + rnd(), 1); plant(S.x + S.w - 2.6, z + rnd(), 1); }
     for (let i = 0; i < 40; i++) plant(S.x + 3 + rnd() * (S.w - 6), S.y + 3 + rnd() * (S.d - 6), .9);
     const inner = spots.length; for (let i = 0; i < 330; i++) { const a = rnd() * 6.2832, r = .54 + rnd() * .8, x = cx + Math.cos(a) * S.w * r * 1.25, z = cz + Math.sin(a) * S.d * r * 1.25; if (!within(S, x, z, 5) && Math.sin(x * .061 + 2) + Math.sin(z * .053 + x * .02) > -.35) plant(x, z, 1.15); }
-    spots.forEach(([x, z, k], i) => { const by = i < inner, kind = [0, 1, 2, 0, 1][Math.floor(rnd() * 5)]; g.stamp(treeModel(kind, fine && by, !by), x, 0, z, k, rnd() * 6.28, .9 + rnd() * .2); });
+    spots.forEach(([x, z, k], i) => { const near = i < inner || within(S, x, z, 16), kind = [0, 1, 2, 0, 1][Math.floor(rnd() * 5)]; g.stamp(treeModel(kind, fine && near, !near), x, 0, z, k, rnd() * 6.28, .9 + rnd() * .2); });
     return g;
   }
 
@@ -710,13 +722,14 @@ vec3 sky(vec3 d){return mix(vec3(.98,.86,.72),vec3(.26,.42,.66),smoothstep(0.,.7
 void main(){if(gone(P))discard;float away=smoothstep(Z.z,Z.w,length(P.xz-Z.xy));if(away>.995)discard;float q=floor(fract(U.z)*16.+.5);if(q>15.5)q=0.;float ly=floor(U.z-q/16.+.5);vec3 col=K;bool cut=ly>99.5;vec4 m=texture(X,vec3(U.xy,max(cut?ly-100.:ly,0.)));if(ly>-.5&&q<.5){if(cut&&m.a<.4)discard;col=K*(1.-m.a)+m.rgb;}
 vec3 n=normalize(N),V=normalize(E-P),a=pow(col,vec3(2.2));float gloss=0.;
 if(q==1.&&abs(n.y)<.5){vec2 b=vec2(dot(P.xz,vec2(n.z,-n.x)),P.y)/vec2(.46,.16),w=fwidth(b);b.x+=.5*mod(floor(b.y),2.);vec2 f=abs(fract(b)-.5),e=smoothstep(.5-vec2(.045,.11)-w,.5-vec2(.045,.11)+w,f)*clamp(1.25-w*2.2,0.,1.);
- float near=clamp(1.2-w.y*1.8,0.,1.);vec3 br=mix(vec3(.36,.118,.072),vec3(.25,.074,.050),h2(floor(b))*near+.5*(1.-near));br*=.88+.24*ns(P.xz*.35+P.y*.5);a=mix(br,vec3(.50,.41,.33),max(e.x,e.y)*.6+.08*(1.-near));a*=.80+.30*ns(vec2((P.x+P.z)*1.3,P.y*.16));}
+ float near=clamp(1.2-w.y*1.8,0.,1.);vec3 br=mix(vec3(.36,.118,.072),vec3(.25,.074,.050),h2(floor(b))*near+.5*(1.-near));br*=.88+.24*ns(P.xz*.35+P.y*.5);a=mix(br,vec3(.50,.41,.33),max(e.x,e.y)*.6+.08*(1.-near));a*=.62+.34*ns(vec2((P.x+P.z)*1.3,P.y*.16))+.16*ns(P.xz*.21+P.y*.4);}
 else if(q==2.){float id=floor(U.x+.001),rn=h2(vec2(id*7.3+floor(P.y/3.6)*3.1,id+n.x*5.+n.z*3.)),fr=pow(1.-max(dot(n,V),0.),4.);vec2 g=vec2(clamp(U.x-id,0.,1.),clamp(U.y,0.,1.)),w=fwidth(U.xy)+1e-4;
  vec3 rm=mix(vec3(.020,.032,.042),vec3(.060,.080,.090),1.-g.y);float bl=.18+.5*fract(rn*7.);rm=mix(rm,vec3(.46,.42,.34),step(.55,rn)*smoothstep(bl+.02,bl,g.y));rm+=vec3(.40,.22,.07)*step(rn,.22)*(1.-.5*g.y);
  a=mix(rm,sky(reflect(-V,n)),.20+.6*fr);gloss=1.;if(abs(n.y)<.5){float e=max(smoothstep(.009+w.x,.009,abs(abs(g.x-.5)-.25)),smoothstep(.016+w.y,.016,abs(g.y-.30)));a=mix(a,vec3(.62,.58,.50),e*.9);gloss=1.-e;}}
 else if(q==3.){vec2 b=P.xz/1.2,w=fwidth(b),f=abs(fract(b)-.5);a=vec3(.165,.205,.170)*(.70+.35*ns(P.xz*.5)+.25*ns(P.xz*.11));a*=1.-.22*max(smoothstep(.47-w.x,.47+w.x,f.x)*clamp(1.-w.x*3.,0.,1.),smoothstep(.47-w.y,.47+w.y,f.y)*clamp(1.-w.y*3.,0.,1.));}
-else if(q==4.){float w=fwidth(P.x)+fwidth(P.z);a=pow(a,vec3(1.3))*vec3(.52,.50,.46);a*=.80+.22*ns(P.xz*.13)+.20*ns(P.xz*.9)*clamp(1.4-w,0.,1.)+.22*(ns(P.xz*7.)-.3)*clamp(1.-w*4.,0.,1.);}
-else if(q==5.){a=pow(a,vec3(1.2))*vec3(.84,.80,.80)*(.66+.50*ns(P.xz*1.9+P.y*2.3));}
+else if(q==4.){float w=fwidth(P.x)+fwidth(P.z);a=pow(a,vec3(1.3))*vec3(.52,.50,.46);a*=.80+.22*ns(P.xz*.13)+.20*ns(P.xz*.9)*clamp(1.4-w,0.,1.)+.24*(ns(P.xz*7.)-.3)*clamp(1.-w*4.,0.,1.)+.30*(ns(P.xz*vec2(31.,23.))-.5)*clamp(1.-w*14.,0.,1.);}
+else if(q==5.){if(U.x>.5){vec2 t=(U.xy-1.)*2.2,w=fwidth(t),k=fract(t+vec2(.5*floor(t.y),0.))-.5;float l=length(k*vec2(1.15,1.5));if(max(w.x,w.y)<.30&&l>.63)discard;a*=1.-.22*smoothstep(.10,.0,abs(k.x))*clamp(1.-w.x*6.,0.,1.);}else{float w=fwidth(P.x)+fwidth(P.y)+fwidth(P.z);a*=mix(1.,.45+.95*ns(P.xz*5.+vec2(P.y*4.,-P.y*3.)),clamp(1.3-w*4.,0.,1.));}
+ a=pow(a,vec3(1.22))*vec3(.84,.78,.74)*(.60+.56*ns(P.xz*1.9+P.y*2.3));}
 else if(q<.5&&ly<-.5)a*=.86+.10*ns(P.xz*.8+P.y*.6)+.10*ns(vec2((P.x+P.z)*2.1,P.y*.3));
 vec4 hh=L*vec4(P+n*.07,1.);vec3 h=hh.xyz*.5+.5;float s=0.,r=2.6/float(textureSize(T,0).x);
 #ifdef LITE
@@ -733,7 +746,7 @@ vec2 px=1./vec2(textureSize(O,0)),uv=gl_FragCoord.xy/S;ao=0.;for(int i=-1;i<=2;i
 
 vec3 amb=mix(vec3(.62,.50,.40),vec3(.66,.80,1.06),n.y*.5+.5)*.40*mix(vec3(.26,.25,.38),vec3(1.),ao);
 vec3 c=gloss>.5?a*(.55+.40*s):a*(amb+vec3(1.70,1.26,.78)*d*s*mix(.8,1.,ao))+a*vec3(1.,.8,.5)*(q==5.?.30:.10)*pow(1.-max(dot(n,V),0.),3.)*(.3+.7*s);if(gloss>.5)c+=vec3(1.,.9,.7)*pow(max(dot(reflect(-V,n),D),0.),180.)*s*2.;
-float g=dot(c,vec3(.2126,.7152,.0722));c=max(mix(vec3(g),c,.80),0.);c=clamp((c*(2.35*c+.10))/(c*(2.2*c+.60)+.15),0.,1.);c=mix(pow(c,vec3(1./2.2)),vec3(.93,.89,.83),.75*smoothstep(Z.z*.55,Z.w,length(P.xz-Z.xy)));o=vec4(mix(c,vec3(.86,.90,.95),far(P)),1.)*(1.-away);}`;
+float g=dot(c,vec3(.2126,.7152,.0722));c=max(mix(vec3(g),c,.70),0.);c=clamp((c*(2.35*c+.10))/(c*(2.2*c+.60)+.15),0.,1.);c=pow(c,vec3(1./2.2));c=mix(c,c*vec3(1.045,.985,.885)+vec3(.012,.008,.010),.85);c=mix(c,vec3(.92,.88,.81),.75*smoothstep(Z.z*.55,Z.w,length(P.xz-Z.xy)));o=vec4(mix(c,vec3(.86,.90,.95),far(P)),1.)*(1.-away);}`;
   // 구석 음영: 반 크기 깊이 그림에서 가까운 벽·바닥이 하늘을 가리는 정도를 셉니다. C = (near, far, tan·비율, tan).
   const AV = `#version 300 es
 void main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(p,0.,1.);}`, AF = `#version 300 es
@@ -1020,7 +1033,7 @@ precision highp float;in vec3 P;${CUT}void main(){if(gone(P))discard;}`;
     return out.sort((a, b) => b.rank - a.rank);
   }
   // 장비 배지는 CCTV 번호와 먼저 놓은 배지를 피해 가까운 빈자리로 비켜 섭니다. 빈자리가 없으면 제자리에 겹쳐 둡니다(빼지 않습니다).
-  const STEPS = [0, 1, -1, 2, -2, 3].flatMap(y => [0, 1, -1].map(x => [x, y])).sort((a, b) => Math.abs(a[0]) * 2 + Math.abs(a[1]) - Math.abs(b[0]) * 2 - Math.abs(b[1]));
+  const STEPS = [0, 1, -1, 2, -2, 3, -3, 4, -4, 5].flatMap(y => [0, 1, -1, 2, -2].map(x => [x, y])).sort((a, b) => Math.abs(a[0]) * 2 + Math.abs(a[1]) - Math.abs(b[0]) * 2 - Math.abs(b[1]));
   function placeBadges(groups, taken) {
     for (const o of [...groups].sort((a, b) => a.s[0] - b.s[0] || a.s[1] - b.s[1])) {
       const w = 16 + (o.g.storage ? 20 : 0) + o.g.parts.slice(0, 3).reduce((n, it) => n + 24 + 8 * String(it.n).length, 0) + (o.g.parts.length > 3 ? 12 : 0), at = ([x, y]) => [o.s[0] + x * w * .55, o.s[1] - y * 15], box = q => boxAt(q[0], q[1] - 12, w, 26);
