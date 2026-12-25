@@ -22,7 +22,7 @@ jobs:
 
       - name: Automatic tests
         shell: pwsh
-        run: python -X utf8 -m unittest discover -s tests -v
+        run: python -X utf8 tests/run_all.py
 
       - name: Install Inno Setup
         shell: pwsh

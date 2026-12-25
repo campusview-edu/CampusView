@@ -2,11 +2,13 @@
 import base64
 import http.client
 import importlib.util
+import io
 import json
 import shutil
 import tempfile
 import threading
 import unittest
+import zipfile
 from http.cookies import SimpleCookie
 from pathlib import Path
 
@@ -235,8 +237,11 @@ class ExampleFiles(Base):
         spec = importlib.util.spec_from_file_location('make_sample_files', REPO / 'tools/make_sample_files.py')
         tool = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(tool)
+        def inside(blob):                          # 압축한 바이트는 파이썬에 든 zlib마다 달라 내용으로 비교합니다
+            with zipfile.ZipFile(io.BytesIO(blob)) as z:
+                return {i.filename: z.read(i) for i in z.infolist()}
         for name, blob in tool.files().items():
-            self.assertEqual((REPO / 'schools/sample/files' / name).read_bytes(), blob, f'{name}: python tools/make_sample_files.py')
+            self.assertEqual(inside((REPO / 'schools/sample/files' / name).read_bytes()), inside(blob), f'{name}: python tools/make_sample_files.py')
 
     def test_the_trial_accepts_them(self):
         b = self.browser()

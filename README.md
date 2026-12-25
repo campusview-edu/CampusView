@@ -91,7 +91,7 @@ build/
   build.ps1            패키지·ZIP·setup.exe 빌드
   installer.iss        Inno Setup 설치 마법사 정의
   python.json          내장 Python 버전·다운로드 주소·SHA256
-tests/                 자동 테스트(python -m unittest discover -s tests, 가상 샘플 학교만 사용)
+tests/                 자동 테스트(python -X utf8 tests/run_all.py, 가상 샘플 학교만 사용)
 docs/                  GitHub Pages 다운로드 안내 페이지·사용설명서
 .github/workflows/release.yml   태그를 올리면 Release 자동 생성
 ```
