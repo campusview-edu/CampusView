@@ -260,14 +260,14 @@ class Maker(PlanningBase):
     def test_group_names_longer_than_a_letter_are_renamed(self):
         before = {r['group'] for r in self.start_from_current()['plan']['rows']} - {''}
         name = sorted(before)[0]
-        self.current_at('block=?', (name,), "block='가'")
+        self.current_at('block=?', (name,), "block='선1'")
         out = self.start_from_current()
         self.assertEqual(len({r['group'] for r in out['plan']['rows']} - {''}), len(before))
-        self.assertTrue(any('가 → ' in n for n in out['notes']))
+        self.assertTrue(any('선1 → ' in n for n in out['notes']))
         letters = self.server_mod.maker._group_letters
-        self.assertEqual(letters({(2, 'A'), (2, 'A1'), (2, 'A2'), (3, 'B1')}), {'A': 'A', 'A1': 'B', 'A2': 'C', 'B1': 'B'})
+        self.assertEqual(letters({(2, 'A'), (2, 'A1'), (2, 'a-2'), (3, '나1')}), {'A': 'A', 'A1': 'A1', 'a-2': 'B', '나1': '나1'})
         with self.assertRaises(ValueError):
-            letters({(2, f'가{i}') for i in range(27)})
+            letters({(2, f'선{i}') for i in range(27)})
 
     def test_teachers_who_are_not_officers_are_kept_out(self):
         self.assertEqual(self.client().get('/api/maker/data')[0], 401)

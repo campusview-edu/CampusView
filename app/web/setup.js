@@ -63,7 +63,7 @@
     classes: { t: '학년과 학급', why: '학급 수와 학생 수는 학교 현황과 시간표 확인에 쓰입니다.', need: [['학년별 학급 수', '학생 수는 비워 두어도 됩니다']], open: ['학년·학급 적기', () => window.CampusStaff.open('school')] },
     timetable: { t: '시간표', why: '확정하면 선생님마다 오늘 수업이 보이고, 수업 교체를 요청할 수 있습니다.',
       need: [['NEIS 시간표 엑셀', 'NEIS에서 학급별이나 교사별 시간표를 엑셀로 내려받습니다. .xls로 받아지면 엑셀에서 .xlsx로 다시 저장합니다']],
-      sample: ['timetable.xlsx', '예시 시간표'], open: ['시간표 올리기', spot(() => window.CampusTimetable.open('manage'), 'ttFile')], tip: '아직 시간표가 없다면 「시간표 만들기」에서 시수표로 새로 짤 수 있습니다.', more: ['시간표 만들기', go('maker')] },
+      sample: ['timetable.xlsx', '예시 시간표'], open: ['시간표 올리기', spot(() => window.CampusTimetable.open('manage'), 'ttFile')], tip: '아직 시간표가 없다면 「시간표 만들기」에서 편제표와 시수표로 새로 짤 수 있습니다.', more: ['시간표 만들기', go('maker')] },
     calendar: { t: '학사일정', why: '홈에 다가오는 일정이 보이고, 시험이나 방학이 가까워지면 담당 선생님께 알립니다.', need: [['NEIS 학사일정', '학교를 찾아 이으면 가져옵니다(인터넷이 될 때). 인증키가 없어도 조금씩은 됩니다'], ['또는 직접 적기', '학교 생활 안내의 일정에서 한 건씩 추가']],
       open: ['NEIS에서 가져오기', () => settings('alerts')], more: ['직접 적기', () => window.CampusStaff.open('calendar')] },
     devices: { t: '프린터와 정보화기기', why: '선생님은 가까운 프린터를 찾아 연결하고, 담당자는 고장과 위치를 한눈에 봅니다.',
@@ -141,7 +141,7 @@
     else if ('suAi' in d) leaveFor(s.ai[3]);
     else if (d.suMark) save({ step: at, done: d.suMark === '1' }, d.suMark === '1');
     else if ('suLater' in d) save({ step: at, later: true }, true);
-    else if ('suCopy' in d) { const t = el('suNotice'); t.select(); (navigator.clipboard?.writeText(t.value) || Promise.reject()).catch(() => document.execCommand('copy')); b.textContent = '복사했습니다'; }
+    else if ('suCopy' in d) window.CampusUI.copy(el('suNotice').value).then(ok => { b.textContent = ok ? '복사했습니다' : '직접 골라 복사해 주세요'; });
   };
 
   // ---------------------------------------------------------------- 홈과 관리 화면의 한 줄

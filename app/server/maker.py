@@ -1,8 +1,11 @@
 """시간표 자동 만들기: from who teaches what (시수표) to a weekly timetable without overlaps.
 
 Input ("plan"), kept on the server while the timetable officer works on it
-  rows    one line per lesson: classes, subject, teacher, hours a week, 연강 length, 선택군 letter. Lines with the same
-          선택군 letter, hours and grade run at the same time (students of those classes split over the subjects).
+  rows    one line per lesson: classes, subject, teacher, hours a week, 연강 length, 선택군 name. Lines with the same
+          선택군 name, hours and grade run at the same time (students of those classes split over the subjects). Two
+          lines of one subject that only together make up the group's hours are one lesson shared by two teachers.
+          The teacher may still be empty while the 시수표 goes round the departments; the search waits for it.
+  slots   the times a 선택군 was given beforehand (school-wide 과목군 times). Without them the search chooses.
   fixed   창체·동아리 and other times a grade or a class already has, which no lesson may use
   rules   most lessons a day and in a row for one teacher, the period lunch follows, and 비우는 시간
           (a teacher, a department or everyone, on a day, one period or all day)
@@ -19,6 +22,8 @@ moves and exchanges that make the week better. It runs in one background thread.
 The result never changes the school timetable by itself. [초안으로 보내기] makes it an ordinary draft in timetable.py,
 where it is compared, confirmed with a 기준일, and exported like an uploaded NEIS file.
 
+The 편제표 (what the school must teach) and everything derived from it is in curriculum.py.
+
 Standard library only. Wired into server.py through bind(), initialize(), get(), mutate().
 """
 import base64
@@ -33,12 +38,14 @@ import time
 
 tt = None
 staff = None
+curriculum = None
 
 MAX_ROWS = 2000
 MAX_FIXED = 200
 MAX_OFF = 300
 SECONDS = (2, 180)
-GROUP = re.compile(r'[A-Z]')
+MAX_SLOT_GROUPS = 120
+GROUP = re.compile(r'[A-Z가나다라마바사아자차카타파하][0-9]?')      # the same as timetable.BLOCK_NAME
 CLASS = re.compile(r'(?:[1-9]|1[0-2])-[1-9][0-9]?')
 COLUMNS = ['학급', '과목', '교사', '주당 시수', '연강', '선택군']
 FIXED_KINDS = ('창체', '동아리')
@@ -58,9 +65,9 @@ def run_for(store):
         return RUNS.setdefault(str(store.path), dict(IDLE_RUN))
 
 
-def bind(timetable_module, staff_module):
-    global tt, staff
-    tt, staff = timetable_module, staff_module
+def bind(timetable_module, staff_module, curriculum_module):
+    global tt, staff, curriculum
+    tt, staff, curriculum = timetable_module, staff_module, curriculum_module
 
 
 def initialize(db):
@@ -77,7 +84,7 @@ def _save(db, key, value):
 
 
 def default_plan():
-    return {'rows': [], 'fixed': [], 'rules': {'maxDay': 6, 'maxRun': 3, 'lunchAfter': 4, 'useRooms': True, 'off': []}}
+    return {'rows': [], 'fixed': [], 'slots': [], 'rules': {'maxDay': 6, 'maxRun': 3, 'lunchAfter': 4, 'useRooms': True, 'off': []}}
 
 
 # ------------------------------------------------------------------ input
@@ -104,7 +111,10 @@ def clean_plan(data):
     rows, fixed, rules = data.get('rows'), data.get('fixed'), data.get('rules')
     if not isinstance(rows, list) or len(rows) > MAX_ROWS or not isinstance(fixed, list) or len(fixed) > MAX_FIXED or not isinstance(rules, dict):
         raise ValueError('시간표 만들기 자료 형식이 올바르지 않습니다.')
-    out = {'rows': [], 'fixed': [], 'rules': {}}
+    slots = data.get('slots', [])
+    if not isinstance(slots, list) or len(slots) > MAX_SLOT_GROUPS:
+        raise ValueError('선택군 시간 형식이 올바르지 않습니다.')
+    out = {'rows': [], 'fixed': [], 'slots': [], 'rules': {}}
     for i, r in enumerate(rows):
         where = f'시수표 {i + 1}번째 줄'
         classes = r.get('classes') if isinstance(r, dict) else None
@@ -112,9 +122,9 @@ def clean_plan(data):
             raise ValueError(f'{where}: 학급을 1-1처럼 적어 주세요.')
         group = r.get('group') or ''
         if not isinstance(group, str) or (group and not GROUP.fullmatch(group)):
-            raise ValueError(f'{where}: 선택군은 A~Z 한 글자로 적어 주세요.')
+            raise ValueError(f'{where}: 선택군은 A, B1, 가, 나2처럼 한 글자(뒤에 숫자 하나까지)로 적어 주세요.')
         out['rows'].append({'classes': sorted(set(classes), key=class_key), 'subject': _str(r.get('subject'), 40, f'{where}: 과목'),
-                            'teacher': _str(r.get('teacher'), 20, f'{where}: 교사'), 'hours': _int(r.get('hours'), 1, 20, f'{where}: 주당 시수'),
+                            'teacher': _str(r['teacher'], 20, f'{where}: 교사') if r.get('teacher') else '', 'hours': _int(r.get('hours'), 1, 20, f'{where}: 주당 시수'),
                             'run': _int(r.get('run', 1), 1, 4, f'{where}: 연강'), 'group': group})
     for f in fixed:
         if not isinstance(f, dict) or f.get('kind') not in FIXED_KINDS:
@@ -125,6 +135,15 @@ def clean_plan(data):
         out['fixed'].append({'grade': class_key(cls)[0] if cls else _int(f.get('grade'), 0, 12, '고정 시간의 학년'), 'cls': cls,
                              'day': _int(f.get('day'), 0, 5, '고정 시간의 요일'), 'period': _int(f.get('period'), 1, tt.MAX_PERIODS, '고정 시간의 교시'),
                              'subject': _str(f.get('subject'), 40, '고정 시간 이름'), 'kind': f['kind']})
+    seen = set()
+    for x in slots:
+        if not isinstance(x, dict) or not isinstance(x.get('group'), str) or not GROUP.fullmatch(x['group']) or not isinstance(x.get('at'), list) or len(x['at']) > 40:
+            raise ValueError('선택군 시간 형식이 올바르지 않습니다.')
+        grade = _int(x.get('grade'), 1, 12, '선택군의 학년')
+        at = sorted({(_int(p[0], 0, 5, '선택군의 요일'), _int(p[1], 1, tt.MAX_PERIODS, '선택군의 교시')) for p in x['at'] if isinstance(p, list) and len(p) == 2})
+        if at and (grade, x['group']) not in seen:
+            seen.add((grade, x['group']))
+            out['slots'].append({'grade': grade, 'group': x['group'], 'at': [list(p) for p in at]})
     off = rules.get('off', [])
     if not isinstance(off, list) or len(off) > MAX_OFF:
         raise ValueError(f'비우는 시간은 {MAX_OFF}개까지 둘 수 있습니다.')
@@ -170,14 +189,13 @@ def _parts(at, lunch):
 
 
 def _group_letters(names):
-    """{(grade, name)} -> {name: letter}. A row takes one letter, a timetable may call its groups 'A1' or '가'."""
+    """{(grade, name)} -> {name: letter}. A row takes a short name (GROUP); a timetable may call its groups anything."""
     grades, used, out = {}, {}, {}
     for grade, name in names:
         grades.setdefault(name, set()).add(grade)
     for name in sorted(grades, key=lambda n: (not GROUP.fullmatch(n), n)):
         taken = set().union(*(used.get(g, set()) for g in grades[name]))
-        first = [name] if GROUP.fullmatch(name) else [name[0].upper()]
-        letter = next((c for c in first + [chr(65 + i) for i in range(26)] if GROUP.fullmatch(c) and c not in taken), None)
+        letter = name if GROUP.fullmatch(name) else next((c for c in [name[0].upper()] + [chr(65 + i) for i in range(26)] if GROUP.fullmatch(c) and c not in taken), None)
         if letter is None:
             raise ValueError('한 학년의 선택군이 26개를 넘어 불러올 수 없습니다. 시수표 엑셀을 올려 주세요.')
         out[name] = letter
@@ -229,12 +247,13 @@ def from_current(db, lunch):
                      + ', '.join(sorted(unlike)[:12]) + (f' 외 {len(unlike) - 12}줄' if len(unlike) > 12 else ''))
     renamed = [f'{b} → {c}' for b, c in sorted(letters.items()) if b != c]
     if renamed:
-        notes.append('선택군 이름을 한 글자로 바꿨습니다: ' + ', '.join(renamed))
+        notes.append('선택군 이름을 짧게 바꿨습니다: ' + ', '.join(renamed))
     return sorted(rows, key=_row_order), fixed, notes
 
 
 def read_rows(blob):
-    """시수표 엑셀: the first sheet whose header names 학급·과목·교사·시수."""
+    """시수표 엑셀: every sheet whose header names 학급·과목·교사·시수 (one sheet per 교과 when it comes back from the departments)."""
+    out = []
     for sheet in tt.read_workbook(blob):
         for h, head in enumerate(sheet['rows'][:10]):
             names = [re.sub(r'\s', '', v) for v in head]
@@ -246,7 +265,6 @@ def read_rows(blob):
                     cols[key] = at
             if not {'classes', 'subject', 'teacher', 'hours'} <= set(cols):
                 continue
-            out = []
             for n, line in enumerate(sheet['rows'][h + 1:], h + 2):
                 cell = {k: tt.norm(line[i]) if i < len(line) else '' for k, i in cols.items()}
                 if not any(cell.values()):
@@ -262,13 +280,32 @@ def read_rows(blob):
                     numbers[key] = int(float(text))
                 out.append({'classes': classes, 'subject': cell['subject'], 'teacher': tt.teacher_name(cell['teacher']),
                             'group': cell.get('group', '').upper(), **numbers})
-            if out:
-                return out
+            break
+    if out:
+        return out
     raise ValueError('학급·과목·교사·주당 시수 열이 있는 시트를 찾지 못했습니다. [시수표 양식]을 내려받아 채워 주세요.')
 
 
+def merge_rows(old, new):
+    """One department's 시수표 put into the whole one: the lines of the same classes, subject and 선택군 are exchanged.
+    A line that came back without a teacher does not wipe out a teacher who is already there."""
+    key = lambda r: (tuple(sorted(set(r['classes']), key=class_key)), r['subject'], r['group'])
+    had, came = {}, {}
+    for r in old:
+        had.setdefault(key(r), []).append(r)
+    for r in new:
+        came.setdefault(key(r), []).append(r)
+    take = {k for k, rows in came.items() if all(r['teacher'] for r in rows) or not any(r['teacher'] for r in had.get(k, []))}
+    out = [r for k, rows in had.items() if k not in take for r in rows] + [r for k in came if k in take for r in came[k]]
+    waiting = sum(1 for rows in came.values() for r in rows if not r['teacher'])
+    notes = [f'수업 {len(new)}줄을 합쳤습니다. 새로 생긴 수업 {sum(1 for k in take if k not in had)}가지, 바뀐 수업 {sum(1 for k in take if k in had and had[k] != came[k])}가지입니다.']
+    if waiting:
+        notes.append(f'올린 파일에 교사가 비어 있는 줄이 {waiting}개 있습니다.')
+    return sorted(out, key=_row_order), notes
+
+
 def template(plan):
-    title = '시간표 만들기 시수표: 한 줄에 수업 하나. 선택군이 같은 줄은 같은 시간에 함께 놓습니다(예: A).'
+    title = '시간표 만들기 시수표: 한 줄에 수업 하나. 선택군이 같은 줄은 같은 시간에 함께 놓습니다(예: A, 나1).'
     widths = [22, 16, 12, 10, 8, 8]
     rows = [[(title, 7)], [(c, 1) for c in COLUMNS]]
     example = plan['rows'] or [{'classes': ['1-1'], 'subject': '국어', 'teacher': '홍길동', 'hours': 4, 'run': 1, 'group': ''}]
@@ -302,15 +339,21 @@ class Problem:
 
         def room_of(subject):
             return next((x['roomId'] for x in rules if tt._subject_match(x['subject'], subject)), '')
+        empty = [f'{"·".join(r["classes"][:3])} {r["subject"]}' for r in plan['rows'] if not r['teacher']]
+        if empty:
+            self.errors.append(f'교사를 적지 않은 줄이 {len(empty)}개 있습니다: ' + ', '.join(empty[:6]) + (' 등' if len(empty) > 6 else ''))
         groups = {}
         for i, (r, p) in enumerate(zip(plan['rows'], probe)):
-            key = p['teacherId'] or r['teacher']
+            key = p['teacherId'] or r['teacher'] or f'?{i}'
             self.teacher_name[key] = r['teacher']
             lesson = {'subject': r['subject'], 'teacher': r['teacher'], 'teacherId': p['teacherId'], 'key': key,
                       'classes': r['classes'], 'room': room_of(r['subject'])}
             grades = tuple(sorted({class_key(c)[0] for c in r['classes']}))
+            lesson['hours'] = r['hours']
             at = (r['group'], r['hours'], r['run'], grades) if r['group'] else ('', i)
-            groups.setdefault(at, {'group': r['group'], 'hours': r['hours'], 'run': r['run'], 'lessons': []})['lessons'].append(lesson)
+            groups.setdefault(at, {'group': r['group'], 'hours': r['hours'], 'run': r['run'], 'grades': grades, 'parts': []})['parts'].append([lesson])
+        self.join_shared(groups)
+        self.slots = {(x['grade'], x['group']): {d * self.P + p - 1 for d, p in x['at'] if d < self.days and p <= self.P} for x in plan.get('slots', [])}
         all_classes = sorted({c for r in plan['rows'] for c in r['classes']} | set(tt.known_classes(db)), key=class_key)
         self.blocked = {}                                   # ('c', class) or ('t', teacher) -> {slot}
         for f in plan['fixed']:
@@ -332,43 +375,97 @@ class Problem:
             self._units(g)
         self._check()
 
+    @staticmethod
+    def join_shared(groups):
+        """In a 선택군 of 3 hours, 물리 2h by one teacher and 물리 1h by another are one lesson: put them together in the
+        3-hour bundle. Only lines too short on their own are joined, and only when they add up exactly."""
+        names = {}
+        for at in groups:
+            if at[0]:
+                names.setdefault((at[0], at[3]), []).append(at)
+        for (group, grades), keys in names.items():
+            whole = max(at[1] for at in keys)
+            short = {}
+            for at in keys:
+                for part in groups[at]['parts']:
+                    if at[1] < whole:
+                        short.setdefault((part[0]['subject'], tuple(part[0]['classes'])), []).append((at, part))
+            target = next(at for at in keys if at[1] == whole)
+            for same in short.values():
+                if len(same) > 1 and sum(at[1] for at, _ in same) == whole:
+                    groups[target]['parts'].append([part[0] for _, part in same])
+                    for at, part in same:
+                        groups[at]['parts'].remove(part)
+        for at in [at for at, g in groups.items() if not g['parts']]:
+            del groups[at]
+
+    def share(self, parts, sizes, label):
+        """Which teacher takes which of the group's lessons: [[lesson, ...] for each size]."""
+        out = [[] for _ in sizes]
+        for part in parts:
+            left = [x['hours'] for x in part] if len(part) > 1 else [sum(sizes)]
+            for i, size in enumerate(sizes):
+                k = max(range(len(part)), key=lambda j: left[j])
+                if left[k] < size:
+                    self.errors.append(f'{label}: {part[0]["subject"]}을(를) 나눠 맡은 시간과 연강이 맞지 않습니다. 연강을 1로 고쳐 주세요.')
+                left[k] -= size
+                out[i].append(part[k])
+        return out
+
     def _units(self, g):
-        lessons = g['lessons']
-        label = f'선택군 {g["group"]}({"·".join(x["subject"] for x in lessons)})' if g['group'] else f'{lessons[0]["classes"][0]} {lessons[0]["subject"]}'
+        lessons = [x for part in g['parts'] for x in part]
+        label = f'선택군 {g["group"]}({"·".join(dict.fromkeys(x["subject"] for x in lessons))})' if g['group'] else f'{lessons[0]["classes"][0]} {lessons[0]["subject"]}'
         if not g['group'] and len(lessons[0]['classes']) > 1:
-            self.errors.append(f'{"·".join(lessons[0]["classes"])} {lessons[0]["subject"]}: 여러 반이 함께 듣는 수업은 선택군(A~Z)을 적어 주세요.')
+            self.errors.append(f'{"·".join(lessons[0]["classes"])} {lessons[0]["subject"]}: 여러 반이 함께 듣는 수업은 선택군을 적어 주세요.')
         teachers = [x['key'] for x in lessons]
         rooms = []
-        for x in lessons:                                   # one room cannot take two subjects of a 선택군: the second goes elsewhere
+        for x in (part[0] for part in g['parts']):          # one room cannot take two subjects of a 선택군: the second goes elsewhere
             if x['room'] in rooms:
                 self.warnings.append(f'{label}: {self.room_names[x["room"]]}을(를) 두 과목이 함께 쓸 수 없어, {x["subject"]}은(는) 다른 교실로 봅니다.')
                 x['room'] = ''
             elif x['room']:
                 rooms.append(x['room'])
+        for part in g['parts']:
+            for x in part[1:]:
+                x['room'] = part[0]['room']
         if len(set(teachers)) < len(teachers):
             self.errors.append(f'{label}: 한 선생님이 같은 선택군의 두 과목을 맡고 있습니다.')
         classes = sorted({c for x in lessons for c in x['classes']}, key=class_key)
-        res = [('c', c) for c in classes] + [('t', t) for t in sorted(set(teachers))] + [('r', r) for r in sorted(rooms)]
         sizes = [g['run']] * (g['hours'] // g['run']) + [1] * (g['hours'] % g['run'])
-        sig = json.dumps([g['group'], [[x['subject'], x['key'], x['classes']] for x in lessons]], ensure_ascii=False)
+        sig_of = lambda xs: json.dumps([g['group'], [[x['subject'], x['key'], x['classes']] for x in xs]], ensure_ascii=False)
+        taken, day_sig = self.share(g['parts'], sizes, label), sig_of(lessons)
+        given = None
+        if g['group']:
+            for grade in g['grades']:
+                if (grade, g['group']) in self.slots:
+                    given = self.slots[(grade, g['group'])] if given is None else given & self.slots[(grade, g['group'])]
+            if given is not None and len(given) < g['hours']:
+                self.errors.append(f'{g["grades"][0]}학년 {label}: 주 {g["hours"]}시간인데 정해 둔 시간은 {len(given)}칸입니다. 조건의 「선택군 시간」을 고쳐 주세요.')
         lunch = self.rules['lunchAfter']
         domains = {}
-        for size in set(sizes):
+        for size, mine in zip(sizes, taken):
+            who = tuple(sorted({x['key'] for x in mine}))
+            if (size, who) in domains:
+                continue
             domain = []
             for d in range(self.days):
                 for p in range(self.P - size + 1):
                     if size > 1 and p < lunch < p + size:
                         continue
                     at = [d * self.P + p + k for k in range(size)]
-                    if all(a in self.open[c] for a in at for c in classes) and not any(a in self.blocked.get(('t', t), ()) for a in at for t in teachers):
+                    if given is not None and not given.issuperset(at):
+                        continue
+                    if all(a in self.open[c] for a in at for c in classes) and not any(a in self.blocked.get(('t', t), ()) for a in at for t in who):
                         domain.append(at[0])
-            domains[size] = domain
+            domains[(size, who)] = domain
             if not domain:
                 self.errors.append(f'{label}: 놓을 수 있는 시간이 없습니다. 고정 시간과 비우는 시간을 확인해 주세요.')
-        for size in sizes:
-            self.units.append({'i': len(self.units), 'sig': sig, 'label': label, 'group': g['group'], 'size': size, 'lessons': lessons,
-                               'classes': classes, 'teachers': sorted(set(teachers)), 'res': res, 'domain': domains[size],
-                               'spread': len(sizes) <= self.days})
+        for size, mine in zip(sizes, taken):
+            who = tuple(sorted({x['key'] for x in mine}))
+            res = [('c', c) for c in classes] + [('t', t) for t in who] + [('r', r) for r in sorted(rooms)]
+            self.units.append({'i': len(self.units), 'sig': sig_of(mine), 'daySig': day_sig, 'label': label, 'group': g['group'], 'size': size, 'lessons': mine,
+                               'classes': classes, 'teachers': list(who), 'res': res, 'domain': domains[(size, who)],
+                               'spread': len(sizes) <= self.days and given is None})
 
     def _check(self):
         """What can be seen to be impossible before searching."""
@@ -405,7 +502,7 @@ class Search:
         self.pinned = set()
         self.pushed = [0] * len(self.units)
         self.mask = {}                                      # (teacher, day) -> bits of periods taught
-        self.same = {}                                      # (sig, day) -> units on that day
+        self.same = {}                                      # (daySig, day) -> units on that day
         self.by_teacher_day = {}                            # (teacher, day) -> units
         self.cost_of = {}
         for sig, start, size in pins:
@@ -423,7 +520,7 @@ class Search:
         for t in u['teachers']:
             self.mask[(t, d)] = self.mask.get((t, d), 0) | bits
             self.by_teacher_day.setdefault((t, d), set()).add(i)
-        self.same.setdefault((u['sig'], d), set()).add(i)
+        self.same.setdefault((u['daySig'], d), set()).add(i)
         self.where[i] = start
 
     def remove(self, u):
@@ -435,7 +532,7 @@ class Search:
         for t in u['teachers']:
             self.mask[(t, d)] &= ~bits
             self.by_teacher_day[(t, d)].discard(i)
-        self.same[(u['sig'], d)].discard(i)
+        self.same[(u['daySig'], d)].discard(i)
         self.where[i] = None
 
     def conflicts(self, u, start):
@@ -443,7 +540,7 @@ class Search:
         out = {self.at[(r, a)] for r in u['res'] for a in range(start, start + u['size']) if (r, a) in self.at}
         d = start // self.P
         if u['spread']:
-            out |= self.same.get((u['sig'], d), set())
+            out |= self.same.get((u['daySig'], d), set())
         out.discard(u['i'])
         for t in u['teachers']:
             here = [j for j in self.by_teacher_day.get((t, d), ()) if j not in out and j != u['i']]
@@ -704,7 +801,7 @@ def _ready(db, problem, people):
 
 
 def _overview(db, run):
-    plan = _load(db, 'plan', default_plan())
+    plan = {**default_plan(), **_load(db, 'plan', {})}
     problem = Problem(db, plan)
     load, hours = {}, {}
     for u in problem.units:
@@ -714,12 +811,12 @@ def _overview(db, run):
             hours[c] = hours.get(c, 0) + u['size']
     people = tt._staff_list(db)
     return {'plan': plan, 'errors': problem.errors[:40], 'warnings': problem.warnings, 'run': run_state(run), 'result': _load(db, 'result', None),
-            'load': sorted(({'name': problem.teacher_name[k], 'hours': n} for k, n in load.items()), key=lambda x: (-x['hours'], x['name'])),
+            'load': sorted(({'name': problem.teacher_name[k], 'hours': n} for k, n in load.items() if problem.teacher_name[k]), key=lambda x: (-x['hours'], x['name'])),
             'classHours': [{'cls': c, 'hours': hours.get(c, 0), 'room': len(problem.open[c])} for c in sorted(problem.open, key=class_key)],
             'days': problem.days, 'periods': problem.P, 'roomNames': problem.room_names,
             'classes': sorted(problem.open, key=class_key), 'teachers': sorted({p['name'] for p in people}),
             'depts': sorted({p.get('dept', '') for p in people} - {''}), 'hasCurrent': tt.version(db, status='current') is not None,
-            'hasDraft': tt.version(db, status='draft') is not None, 'ready': _ready(db, problem, people)}
+            'hasDraft': tt.version(db, status='draft') is not None, 'curriculum': curriculum.view(db, plan), 'ready': _ready(db, problem, people)}
 
 
 def get(handler, db, path):
@@ -731,6 +828,8 @@ def get(handler, db, path):
         return handler.reply(200, _overview(db, run))
     if path == '/api/maker/run':
         return handler.reply(200, {'run': run_state(run)})
+    if path.startswith('/api/maker/curriculum/'):
+        return curriculum.get(handler, db, path)
     if path == '/api/maker/template.xlsx':
         return handler.devices.send_file(handler, template(_load(db, 'plan', default_plan())), '시간표만들기_시수표.xlsx',
                                          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
@@ -749,7 +848,11 @@ def mutate(handler, db, path, data):
         return handler.fail(409, '시간표를 만드는 중입니다. 끝나거나 멈춘 뒤에 바꿔 주세요.')
     notes = []
     try:
-        if path == '/api/maker/save':
+        if path.startswith('/api/maker/curriculum/'):
+            notes = curriculum.mutate(db, path, data)
+            if notes is None:
+                return handler.fail(404, '요청한 기능이 없습니다.')
+        elif path == '/api/maker/save':
             _save(db, 'plan', clean_plan(data.get('plan')))
         elif path == '/api/maker/from-current':
             plan = _load(db, 'plan', default_plan())
@@ -760,7 +863,10 @@ def mutate(handler, db, path, data):
                 blob = base64.b64decode(str(data.get('file', '')), validate=True)
             except (binascii.Error, ValueError):
                 return handler.fail(400, '파일을 읽을 수 없습니다.')
-            _save(db, 'plan', clean_plan({**_load(db, 'plan', default_plan()), 'rows': read_rows(blob)}))
+            plan, rows = _load(db, 'plan', default_plan()), read_rows(blob)
+            if data.get('merge') is True:
+                rows, notes = merge_rows(plan['rows'], rows)
+            _save(db, 'plan', clean_plan({**plan, 'rows': rows}))
         elif path == '/api/maker/start':
             return _start(handler, db, by, data)
         elif path in ('/api/maker/options', '/api/maker/move', '/api/maker/pin'):

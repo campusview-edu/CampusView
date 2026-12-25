@@ -70,11 +70,48 @@ def plan_rows(seed):
     return [{'classes': list(c), 'subject': s, 'teacher': t, 'hours': n, 'run': 1, 'group': g} for (c, s, t, g), n in order]
 
 
+# second term of the second grade: three groups at the same time, chosen from ten subjects (고교학점제)
+CHOICES = [('국어', '언어생활 탐구'), ('사회', '세계사'), ('사회', '사회와 문화'), ('사회', '현대사회와 윤리'), ('사회', '한국지리 탐구'),
+           ('과학', '물리학'), ('과학', '화학'), ('과학', '생명과학'), ('과학', '지구과학'), ('정보', '인공지능 기초')]
+SECOND = [('국어', '국어', 5), ('수학', '수학', 5), ('영어', '영어', 4), ('사회', '역사', 3), ('체육', '체육', 3)]
+AREA = {'윤리': '사회', '사문': '사회', '역사': '사회', '지구과학': '과학'}
+
+
+def curriculum_file(server, table):
+    """편제표 of the fictional school in the wide form of the education offices. The first term agrees with the sample timetable."""
+    fixed, chosen = OrderedDict(), OrderedDict()
+    for r in plan_rows(table):
+        grade = int(r['classes'][0].split('-')[0])
+        if r['group']:
+            chosen[r['subject']] = {(grade, t): f'{r["group"]}/{r["hours"]}/1' for t in (1, 2)}
+        else:
+            for term in (1, 2):
+                if (grade, term) != (2, 2):
+                    fixed.setdefault(r['subject'], {})[(grade, term)] = str(r['hours'])
+    for _, subject, hours in SECOND:
+        fixed.setdefault(subject, {})[(2, 2)] = str(hours)
+    order = ['국어', '수학', '영어', '사회', '과학', '체육', '음악', '미술', '정보']
+    area = lambda s: AREA.get(s, s)
+    lines = [('학교지정', area(s), s, c) for s, c in sorted(fixed.items(), key=lambda x: (order.index(area(x[0])), x[0]))]
+    lines += [('학생선택', area(s), s, c) for s, c in chosen.items()] + [('학생선택', a, s, {(2, 2): 'a/4/3'}) for a, s in CHOICES]
+    at = [(g, t) for g in (1, 2, 3) for t in (1, 2)]
+    rows = [[('샘플고등학교(가상) 교육과정 편제표', 7)], [('2027학년도 전 학년. 선택 과목은 선택군/시수/고르는 수로 적습니다. 모두 지어낸 자료입니다.', 0)],
+            [(v, 1) for v in ('구분', '교과(군)', '과목', '1학년', '1학년', '2학년', '2학년', '3학년', '3학년')],
+            [(v, 1) for v in ('', '', '', '1학기', '2학기', '1학기', '2학기', '1학기', '2학기')]]
+    rows += [[(k, 2), (a, 2), (s, 2)] + [(c.get(x, ''), 2) for x in at] for k, a, s, c in lines]
+    rows.append([('교과 시수 소계', 1), ('', 1), ('', 1)] + [('', 1)] * 6)
+    rows.append([('창의적 체험활동', 1), ('', 1), ('', 1)] + [('2', 1)] * 6)
+    n = len(rows)
+    return server.timetable.write_xlsx([{'name': '편제표', 'rows': rows, 'widths': [12, 12, 20] + [10] * 6, 'freeze': (4, 0),
+                                         'merges': ['A1:I1', 'A2:I2', 'D3:E3', 'F3:G3', 'H3:I3', f'A{n - 1}:C{n - 1}', f'A{n}:C{n}'],
+                                         'page': {'fit': True, 'portrait': True, 'titles': 4}}])
+
+
 def files():
     server = load_server()
     seed, demo, table = (json.loads((SAMPLE / f).read_text(encoding='utf-8')) for f in ('staff-seed.json', 'demo.json', 'timetable-seed.json'))
     out = {'staff.xlsx': staff_file(server, seed), 'timetable.xlsx': timetable_file(server, table), 'assets.xlsx': assets_file(server, demo),
-           'hours.xlsx': server.maker.template({'rows': plan_rows(table)})}
+           'curriculum.xlsx': curriculum_file(server, table), 'hours.xlsx': server.maker.template({'rows': plan_rows(table)})}
     return {name: steady(blob) for name, blob in out.items()}
 
 

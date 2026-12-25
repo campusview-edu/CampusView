@@ -172,7 +172,16 @@
     input.dispatchEvent(new Event('change', { bubbles: true }));
   });
 
-  window.CampusUI = { h, el, icon, badge, tidy, addScreen, call, isAdmin, readFile, has: name => name in SCREENS, go, leave, mark, current: () => current };
+  // 학교망 주소(http)에서는 navigator.clipboard를 쓸 수 없어 안 보이는 칸으로 복사합니다. 되었는지를 돌려줍니다.
+  async function copy(text) {
+    const t = Object.assign(document.createElement('textarea'), { value: text }), back = document.activeElement;
+    t.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+    (document.querySelector('dialog:modal') || document.body).append(t); t.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch { /* 아래에서 알림 */ }
+    t.remove(); back?.focus?.({ preventScroll: true });
+    return ok;
+  }
+  window.CampusUI = { copy, h, el, icon, badge, tidy, addScreen, call, isAdmin, readFile, has: name => name in SCREENS, go, leave, mark, current: () => current };
 
   document.addEventListener('DOMContentLoaded', () => {
     groupMenu();

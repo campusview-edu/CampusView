@@ -46,6 +46,7 @@ STD_COLUMNS = ['교사', '요일', '교시', '반', '과목', '블록', '구분'
 KINDS = ('수업', '블록', '창체', '동아리')
 SOURCES = ('NEIS 내보내기', '고친 엑셀', '기타')
 MAX_PERIODS = 12
+BLOCK_NAME = '[A-Z가나다라마바사아자차카타파하][0-9]?'      # a 선택군: A, B2, 가, 나1
 MAX_SLOTS = 8000
 KEEP_PAST = 10
 LOG_KEEP = 2000
@@ -298,9 +299,9 @@ def period_of(text):
 
 
 def subject_of(text):
-    """'A_사문' -> ('사문', 'A')"""
+    """'A_사문' -> ('사문', 'A'), '가1_사문' -> ('사문', '가1')"""
     t = norm(text)
-    m = re.fullmatch(r'([A-Z])_(.+)', t)
+    m = re.fullmatch(rf'({BLOCK_NAME})_(.+)', t)
     return (m.group(2), m.group(1)) if m else (t, '')
 
 
