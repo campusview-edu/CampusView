@@ -102,9 +102,9 @@
         <div class="tt-bar"><button type="button" id="alAdd">규칙 추가</button><button type="button" class="primary" id="alSave">알림 설정 저장</button>
           <button type="button" id="alReset">기본 규칙으로</button><span id="alMsg" class="tt-note"></span></div>
         <details><summary><b>앞으로의 학사일정과 맞는 규칙</b> <span class="tt-note">${info.upcoming.length}개</span></summary>
-          <table><thead><tr><th>날짜</th><th>일정</th><th>분류</th><th>규칙</th><th>첫 알림</th></tr></thead><tbody>
+          <div class="ui-scroll"><table><thead><tr><th>날짜</th><th>일정</th><th>분류</th><th>규칙</th><th>첫 알림</th></tr></thead><tbody>
           ${info.upcoming.map(u => `<tr><td>${h(u.dateText)}</td><td>${h(u.title)}</td><td>${h(u.category)}</td><td>${u.rule ? h(u.rule) : '<span class="tt-note">알리지 않음</span>'}</td><td>${h(u.firstAlert || '')}</td></tr>`).join('')
-            || '<tr><td colspan="5" class="tt-note">앞으로의 학사일정이 없습니다.</td></tr>'}</tbody></table></details>
+            || '<tr><td colspan="5" class="tt-note">앞으로의 학사일정이 없습니다.</td></tr>'}</tbody></table></div></details>
         ${info.neis ? '<div class="al-neis" id="alNeis"></div>' : ''}</div>`;
       if (info.neis) neisBox(target.querySelector('#alNeis'), info, () => settingsBox(target));
     };
