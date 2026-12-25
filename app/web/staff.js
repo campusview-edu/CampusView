@@ -670,16 +670,16 @@
     const field = ([k, type, hint]) => {
       const v = item[k] ?? '', lab = LABEL[k] + (/secret|training/.test(type) ? ' <span class="st-lock">보호</span>' : '');
       if (type === 'check') return `<label><span>${lab}</span><input type="checkbox" data-f="${k}" ${item[k] === false ? '' : 'checked'} style="width:auto"></label>`;
-      if (type === 'area') return `<label class="wide">${lab}<textarea data-f="${k}" maxlength="8000">${h(v)}</textarea></label>`;
-      if (type === 'training') return `<label class="wide">${lab} <span class="st-muted">한 줄에 하나씩: 연도 | 연수명 | 시간 | 비고</span><textarea data-f="${k}" rows="4">${h((item.training || []).map(t => [t.year, t.title, t.hours, t.note].join(' | ')).join('\n'))}</textarea></label>`;
-      if (type === 'staff') return `<label>${lab}<select data-f="${k}">${staffOpts(v)}</select></label>`;
-      if (type === 'cats') return `<label>${lab}<select data-f="${k}">${opts(data.guideCategories, v)}</select></label>`;
-      if (type === 'roomKinds') return `<label>${lab}<select data-f="${k}">${opts(data.roomKinds, v)}</select></label>`;
+      if (type === 'area') return `<label class="wide"><span>${lab}</span><textarea data-f="${k}" maxlength="8000">${h(v)}</textarea></label>`;
+      if (type === 'training') return `<label class="wide"><span>${lab} <span class="st-muted">한 줄에 하나씩: 연도 | 연수명 | 시간 | 비고</span></span><textarea data-f="${k}" rows="4">${h((item.training || []).map(t => [t.year, t.title, t.hours, t.note].join(' | ')).join('\n'))}</textarea></label>`;
+      if (type === 'staff') return `<label><span>${lab}</span><select data-f="${k}">${staffOpts(v)}</select></label>`;
+      if (type === 'cats') return `<label><span>${lab}</span><select data-f="${k}">${opts(data.guideCategories, v)}</select></label>`;
+      if (type === 'roomKinds') return `<label><span>${lab}</span><select data-f="${k}">${opts(data.roomKinds, v)}</select></label>`;
       // 학사일정 분류: 학사일정 알림 규칙이 찾는 낱말을 고르기 쉽게 목록을 붙입니다(직접 적어도 됩니다).
-      if (type === 'eventCats') return `<label>${lab}<input data-f="${k}" list="stEventCats" maxlength="20" value="${h(v)}" placeholder="${h(hint || '')}"><datalist id="stEventCats">${['시험', '수능', '모의고사', '방학', '휴업일', '공휴일', '행사', '기타'].map(c => `<option value="${c}">`).join('')}</datalist></label>`;
-      if (type === 'targets') return `<label>${lab}<select data-f="${k}">${opts(data.targets, v, TARGET_LABEL)}</select></label>`;
+      if (type === 'eventCats') return `<label><span>${lab}</span><input data-f="${k}" list="stEventCats" maxlength="20" value="${h(v)}" placeholder="${h(hint || '')}"><datalist id="stEventCats">${['시험', '수능', '모의고사', '방학', '휴업일', '공휴일', '행사', '기타'].map(c => `<option value="${c}">`).join('')}</datalist></label>`;
+      if (type === 'targets') return `<label><span>${lab}</span><select data-f="${k}">${opts(data.targets, v, TARGET_LABEL)}</select></label>`;
       const t = { date: 'date', secretDate: 'date', number: 'number' }[type] || 'text';
-      return `<label>${lab}<input data-f="${k}" type="${t}" value="${h(k === 'password' ? '' : v)}" placeholder="${h(hint || '')}" ${k === 'id' && id ? 'disabled' : ''}></label>`;
+      return `<label><span>${lab}</span><input data-f="${k}" type="${t}" value="${h(k === 'password' ? '' : v)}" placeholder="${h(hint || '')}" ${k === 'id' && id ? 'disabled' : ''}></label>`;
     };
     el('stBody').insertAdjacentHTML('afterbegin', `<fieldset id="stForm"><legend>${KIND[kind]} ${id ? '수정' : '추가'}</legend>${FORMS[kind].map(field).join('')}
       <div class="st-bar"><button class="primary" id="stSave">저장</button><button id="stCancel">취소</button><span style="flex:1"></span>${id ? '<button id="stDelete" style="color:#b33333">삭제</button>' : ''}</div>
