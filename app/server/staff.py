@@ -571,6 +571,8 @@ def parse_import(db, rows, separate=()):
         entry = {'row': n, 'id': sid, 'update': bool(sid and sid in existing), 'item': item, 'name': item['name']}
         if moved is not None:
             entry['moved'] = {'from': moved, 'to': item.get('dept', '')}
+        if entry['update'] and existing[sid].get('active') is False:
+            entry['back'] = True        # on the list again, so working again
         if entry['update'] and 'homeroom' in keys and not item.get('homeroom') and existing[sid].get('homeroom'):
             entry['homeroom'] = existing[sid]['homeroom']
         out.append(entry)
@@ -799,6 +801,8 @@ def mutate(handler, db, path, data):
                     current_item = {**json.loads(r['payload']), **(_secret(box, r['secret']) or {})}
                     current_item.pop('unavailable', None)
                 merged = {**current_item, **entry['item'], 'id': entry['id']}
+                if entry.get('back'):
+                    merged['active'] = True
                 if data.get('clearHomeroom') is True and entry.get('homeroom'):
                     merged['homeroom'] = ''
                 _store_staff(handler, db, box, by, merged, entry['id'])

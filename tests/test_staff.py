@@ -371,6 +371,11 @@ class RosterTemplate(Base):
         self.assertEqual(len(after), len(people) + 1)            # nobody twice
         self.assertEqual((after[home['id']]['dept'], after[home['id']].get('homeroom', '')), ('새해부', ''))
         self.assertIs(after[gone]['active'], False)
+        # the one who left is on a later list: working again
+        again = write([{'name': '명렬', 'rows': [['이름', '부서'], [after[gone]['name'], after[gone]['dept']]]}])
+        self.assertIs(self.upload(admin, again)[1]['preview'][0]['back'], True)
+        back = {p['id']: p for p in self.upload(admin, again, apply=True)[1]['staff']}
+        self.assertIsNot(back[gone].get('active'), False)
         self.assertEqual(sum(p.get('active') is False for p in after.values()), 1 + sum(p.get('active') is False for p in people.values()))
 
     def test_same_name_can_be_somebody_new_and_one_person_is_not_written_twice(self):
