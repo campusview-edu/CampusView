@@ -232,6 +232,18 @@ class ExistingServer(unittest.TestCase):
             self.assertEqual(db.execute('SELECT COUNT(*) FROM staff').fetchone()[0], 22)
 
 
+class Speed(Base):
+    def test_only_the_trial_skips_waiting_for_the_disk(self):
+        """체험 학교를 처음 열 때 기록이 수백 번이라, 느린 디스크에서는 첫 화면이 10초 넘게 걸렸다."""
+        def level(store):
+            with store.connect() as db:
+                return db.execute('PRAGMA synchronous').fetchone()[0]
+        self.browser().enter('admin')
+        self.assertEqual(level(self.server.store), 2)
+        for copy in self.server.trials.copies.values():
+            self.assertEqual(level(copy['store']), 0)
+
+
 class ExampleFiles(Base):
     def test_files_match_the_seed(self):
         spec = importlib.util.spec_from_file_location('make_sample_files', REPO / 'tools/make_sample_files.py')

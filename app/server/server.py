@@ -528,6 +528,8 @@ class Store:
     def connect(self):
         db = sqlite3.connect(self.path, timeout=10)
         db.row_factory = sqlite3.Row
+        if self.package:        # 체험 학교는 쓰고 버리는 자료라 기록마다 디스크 확정을 기다리지 않습니다. 실제 학교는 기다립니다
+            db.execute('PRAGMA synchronous=OFF')
         try:
             with db:
                 yield db
