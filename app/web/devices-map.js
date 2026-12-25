@@ -639,6 +639,23 @@
     clearTimeout(locate.t); locate.t = setTimeout(() => { focusKey = null; redraw(); }, 6000);
   }
   let spotRoomKey = null;
+  // rooms.js가 씁니다: 지도의 모든 실, 그 실에 놓인 기기, 지도에서 그 실 보기.
+  function roomList() {
+    const out = [];
+    for (const part of parts()) for (const f of [...basementList(part), ...part.fs]) for (const r of rooms(part, f)) if (r.name) out.push({ key: roomKey(part, f, r), name: r.name, type: r.type, building: bname(part.id), f });
+    return [...new Map(out.map(r => [r.key, r])).values()];
+  }
+  const inRoom = r => { const rect = roomRect(r.part, r.room); return items().filter(d => placed(d) && d.f === r.f && (d.roomId ? d.roomId === r.room.id && d.b === r.part.id : inside(rect, d.x, d.y))); };
+  const devicesIn = key => { const r = roomFromKey(key); return r ? inRoom(r) : []; };
+  function showRoom(key) {
+    const r = roomFromKey(key); if (!r) return;
+    if (session()) return note('현재 편집을 먼저 저장하거나 취소해 주세요.');
+    window.CampusHome.show('map');
+    if (!belongsToBuilding(r.part.id, selectedBuilding())) el('building').value = 'all';
+    if (floor !== String(r.f)) selectFloor(String(r.f));
+    if (window.Map3D?.active) window.Map3D.enterRoom(key); else openRoom(key);
+    document.querySelector('.viewer')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
   function openSpot(key) {
     const list = items().filter(d => placed(d) && groupKey(d) === key);
     if (!list.length) return;
@@ -675,9 +692,7 @@
     if (!el('rpKind').options.length) fillKinds();
     drawRoom(); el('roomPlanDialog').showModal();
   }
-  function roomDevices() {
-    return items().filter(d => placed(d) && d.f === rp.f && (d.roomId ? d.roomId === rp.room.id && d.b === rp.part.id : inside(rp.rect, d.x, d.y)));
-  }
+  const roomDevices = () => inRoom(rp);
   function drawRoom() {
     const { W, H } = rp, svg = el('rpSvg');
     svg.setAttribute('viewBox', `0 0 ${W + PAD * 2} ${H + PAD * 2}`);
@@ -815,6 +830,6 @@
     return groups(items().filter(placed)).map(g => ({ key: g.key, x: g.x, y: g.y, b: g.b, f: g.f, storage: g.list.every(d => d.status === '보관'), title: where(g.list[0]),
       parts: summary(g.list).map(it => ({ badge: it.badge, href: it.badge ? badgeHref(it.badge) : null, icon: it.icon, title: it.title, n: it.n })) }));
   }
-  window.CampusDeviceMap = { items, hitTest, saveSpots, where, iconOf: d => KIND_ICON[d.kind] || '▪', pick, locate, reload: load, findStaffSeat, badgeGroups, openSpot, openRoom, badgeOf };
+  window.CampusDeviceMap = { items, hitTest, saveSpots, where, iconOf: d => KIND_ICON[d.kind] || '▪', pick, locate, reload: load, findStaffSeat, badgeGroups, openSpot, openRoom, badgeOf, roomList, devicesIn, showRoom };
   load().catch(e => console.warn('기기 정보를 불러오지 못했습니다:', e.message));
 })();

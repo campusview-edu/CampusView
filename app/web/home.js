@@ -290,8 +290,8 @@
     if (on('staff') && staffData) {
       staffData.staff.filter(s => s.active !== false).forEach(s => out.push({ k: '교직원', t: `${s.name} ${s.position || ''}`, d: [s.dept, s.extension && '내선 ' + s.extension, s.workplace].filter(Boolean).join(' · '),
         q: [s.name, s.dept, s.subject, s.extension, s.workplace, s.homeroom].join(' '), go: () => openStaff(s) }));
-      staffData.rooms.forEach(r => out.push({ k: '교실·공간', t: r.name, d: [r.building, r.floor, r.use].filter(Boolean).join(' · '), q: [r.name, r.kind, r.building, r.floor, r.use].join(' '), go: () => window.CampusStaff?.open('rooms') }));
     }
+    out.push(...window.CampusRooms.searchItems(on('staff') && staffData?.rooms || []));
     if (on('printers')) printers.forEach(p => out.push({ k: '프린터', t: p.name, d: [p.model, p.room, p.ip].filter(Boolean).join(' · '), q: [p.name, p.model, p.room, p.ip, p.note].join(' '), go: () => window.CampusPrinters?.open(p.id) }));
     if (on('assets')) assets.forEach(a => out.push({ k: '정보화기기', t: a.name, d: [a.kind, a.serial].filter(Boolean).join(' · '), q: [a.name, a.kind, a.serial, a.note].join(' '),
       go: () => (placed(a) && window.CampusDeviceMap ? window.CampusDeviceMap.locate(a) : el('assetNav')?.click()) }));

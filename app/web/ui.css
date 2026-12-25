@@ -304,3 +304,9 @@ body .cu-pool :is(td,th){padding:var(--spacing-1) var(--spacing-2)}body .cu-pool
 body .cu-slots td{height:48px}body .cu-slots button{height:100%}body .cu-slots .on{background:var(--color-accent-muted)}
 .ui-ai summary{cursor:pointer}.ui-ai ol{margin:0 0 var(--spacing-3);padding-left:var(--spacing-5)}.ui-ai li{margin-bottom:var(--spacing-2)}
 body .ui-ai textarea{width:100%;box-sizing:border-box}.ui-ai pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:var(--spacing-2) 0 0;font:inherit;font-size:var(--font-size-sm)}
+
+/* 교실 정보(rooms.js) */
+body #roomDialog{width:min(620px,94vw);max-width:none}#roomDialog h2{margin:var(--spacing-5) 0 var(--spacing-2);font-size:var(--font-size-base);font-weight:600}#roomDialog h2 small{font-weight:400;color:var(--color-text-secondary)}
+.ri-go{justify-content:flex-start;margin-top:var(--spacing-3)}.ri-day{display:flex;align-items:center;gap:var(--spacing-2)}.ri-day h2{flex:1}
+body #roomDialog table{width:100%;min-width:0;border-collapse:collapse}body #roomDialog :is(th,td){padding:var(--spacing-2);border-top:1px solid var(--color-border);text-align:left;vertical-align:top}#roomDialog td small{color:var(--color-text-warning)}#roomDialog th{width:120px;font-weight:600;white-space:nowrap}#roomDialog th small,#roomDialog td span{font-weight:400;color:var(--color-text-secondary)}#roomDialog tr.on{background:var(--color-accent-muted)}
+.ri-list{list-style:none;margin:0;padding:0}.ri-list li{display:flex;justify-content:space-between;align-items:center;gap:var(--spacing-3);padding:var(--spacing-2) 0;border-top:1px solid var(--color-border)}.ri-list small{color:var(--color-text-secondary)}

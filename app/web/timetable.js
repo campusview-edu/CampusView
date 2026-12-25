@@ -326,7 +326,7 @@
   function renderRoom() {
     const used = new Set(data.slots.map(x => x.r).filter(Boolean));
     if (!data.rooms.some(r => r.id === pick.room)) pick.room = data.rooms.find(r => used.has(r.id))?.id || '';
-    el('ttBody').innerHTML = `<div class="tt-bar">${picker('ttPickRoom', data.rooms.map(r => [r.id, r.name + (used.has(r.id) ? '' : ' (수업 없음)')]), pick.room, '교실 고르기')}${tools()}</div>
+    el('ttBody').innerHTML = `<div class="tt-bar">${picker('ttPickRoom', data.rooms.map(r => [r.id, r.name + (used.has(r.id) ? '' : ' (수업 없음)')]), pick.room, '교실 고르기')}${pick.room ? `<button type="button" data-room-id="${h(pick.room)}">교실 정보</button>` : ''}${tools()}</div>
       ${pick.room ? roomGrid(pick.room) : '<p class="tt-note">교실이 없습니다. 「학교 생활 안내」의 교실 목록을 먼저 채워 주세요.</p>'}
       <p class="tt-note">학교 설정의 「과목별 교실」 규칙을 먼저 보고, 규칙이 없으면 그 반 교실로 정합니다. 이동 수업(블록)은 규칙이 있을 때만 교실이 정해집니다.</p>`;
     el('ttPickRoom').onchange = e => { pick.room = e.target.value; render(); };
@@ -572,6 +572,19 @@
     return data.classes.map(c => ({ k: '시간표', t: `${clsName(c)} 시간표`, d: data.version.label, q: `${c} ${clsName(c)} 시간표`, go: () => open('cls:' + c) }));
   }
 
+  // rooms.js가 씁니다: 한 교실의 하루 수업(교체 반영). cls는 교실이 따로 정해지지 않은 학급 수업까지 찾을 때 씁니다.
+  async function roomDay(id, cls, iso) {
+    await load();
+    if (data.hidden) return { state: 'hidden' };
+    if (!data.version) return { state: 'none' };
+    const [y, m, day] = iso.split('-').map(Number), d = (new Date(y, m - 1, day).getDay() + 6) % 7;
+    if (d >= S().days) return { state: 'off' };
+    const slots = (await weekSlots(mondayOf(iso))).filter(x => x.d === d && (id && x.r === id || !x.r && cls && x.c === cls && x.k === '수업'));
+    const clock = new Date().toTimeString().slice(0, 5), at = p => S().times[p - 1] || '', n = Math.max(periodsOf(0, d), ...slots.map(x => x.p));
+    const from = range(n).map(i => i + 1).filter(p => /^\d\d:\d\d/.test(at(p)) && at(p).slice(0, 5) <= clock).pop();
+    return { state: 'ok', rows: range(n).map(i => i + 1).map(p => ({ p, time: at(p), now: p === from, list: slots.filter(x => x.p === p).map(x => ({ c: x.c, s: x.s || x.b, t: x.t, swp: !!x.swp })) })) };
+  }
+
   // swaps.js가 함께 씁니다: 요청 보내기, 지금 데이터, 그 주 시간표(교체 반영), 탭 다시 그리기.
   const weekSlots = async start => (data ? overlay(data.baseSlots, (await weekChanges(start)).changes).slots : []);
   // alerts.js가 씁니다: 학사일정 알림의 [그 주 시간표]는 내 시간표(교사가 아니면 전체판)를 그 주로 엽니다.
@@ -595,5 +608,5 @@
       gone: o.gone.filter(g => g.key === mine.t.key && g.d === d) };
   }
 
-  window.CampusTimetable = { isPublic: () => !!data?.version && S()?.visibility === 'all', today, open, openWeek, reload: () => load(true), searchItems, call, data: () => data, weekSlots, mondayOf, addDays, refreshTabs: () => { if (data && el('ttDialog').open) renderTabs(); } };
+  window.CampusTimetable = { isPublic: () => !!data?.version && S()?.visibility === 'all', today, roomDay, open, openWeek, reload: () => load(true), searchItems, call, data: () => data, weekSlots, mondayOf, addDays, refreshTabs: () => { if (data && el('ttDialog').open) renderTabs(); } };
 })();

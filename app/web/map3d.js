@@ -961,7 +961,7 @@ precision highp float;in vec3 P;${CUT}void main(){if(gone(P))discard;}`;
     document.getElementById('explode3d')?.addEventListener('input', e => { setExplode(e.target.value); });
     document.getElementById('quality3d')?.addEventListener('change', e => { setQuality(e.target.value, true); }); syncQualityUI();
     document.getElementById('reset3d').addEventListener('click', () => { needFit = room ? 'room' : 'home'; dirty = true; });
-    for (const [id, go] of [['room3dPrev', () => stepRoom(-1)], ['room3dNext', () => stepRoom(1)], ['room3dClose', leaveRoom], ['room3dPlan', () => window.CampusDeviceMap?.openRoom(room.key)]]) document.getElementById(id)?.addEventListener('click', () => { if (room) go(); });
+    for (const [id, go] of [['room3dPrev', () => stepRoom(-1)], ['room3dNext', () => stepRoom(1)], ['room3dClose', leaveRoom], ['room3dMore', () => window.CampusRooms?.open({ key: room.key })], ['room3dPlan', () => window.CampusDeviceMap?.openRoom(room.key)]]) document.getElementById(id)?.addEventListener('click', () => { if (room) go(); });
     document.addEventListener?.('keydown', e => { if (e.key === 'Escape' && room && active && !document.querySelector('dialog[open]')) leaveRoom(); });
     document.getElementById('labels').addEventListener('change', () => { dirty = true; });
     for (const id of ['markers', 'coverage', 'numbers']) document.getElementById(id).addEventListener('change', () => { dirty = true; });
