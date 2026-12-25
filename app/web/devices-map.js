@@ -538,7 +538,7 @@
       ['※ 기기 목록과 사용자 이름은 학교 내부 자료입니다. 외부로 보내거나 인터넷에 올리지 마세요.']];
     await download('/xlsx/template', { sheets: [
       { name: '정보화기기', rows, widths: AS_COLS.map(c => c[2]), lists: { [AS_LIST_COL('kind')]: kinds, [AS_LIST_COL('status')]: statuses, [AS_LIST_COL('b')]: buildingIds().map(bname), [AS_LIST_COL('f')]: FLOOR_CHOICES.map(floorText) } },
-      { name: '작성 안내', rows: guide, widths: [110], header: false }] }, `정보화기기_목록_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      { name: '작성 안내', rows: guide, widths: [110], header: false }] }, `정보화기기_목록_${campusTime(new Date().toISOString(), 10)}.xlsx`);
     say(el('assetDialog'), `엑셀 양식을 내려받았습니다(현재 ${assets.length}줄 포함). 고친 뒤 [엑셀 올리기]로 올리세요.`);
   });
   // 학교 「정보시스템 관리대장」 형식으로 내보내기(새로 등록한 기기도 자동 포함)

@@ -1050,7 +1050,7 @@ def get(handler, db, path):
             return handler.fail(404, '내보낼 시간표가 없습니다.')
         body = export_xlsx(db, row, s, only=sheet or None)
         suffix = f'_{EXPORT_SHEETS[sheet]}' if sheet else ''
-        name = f'시간표{suffix}_{row["base_date"] or row["created_at"][:10]}_v{row["id"]}.xlsx'
+        name = f'시간표{suffix}_{row["base_date"] or staff.local_day(row["created_at"])}_v{row["id"]}.xlsx'
         return handler.devices.send_file(handler, body, name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     if path == '/api/timetable/manage':
         if not manage:

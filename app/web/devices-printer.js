@@ -257,7 +257,7 @@
     });
     if (!res.ok) throw Error((await res.json().catch(() => ({}))).error || '양식을 만들지 못했습니다.');
     const url = URL.createObjectURL(await res.blob()), a = document.createElement('a');
-    a.href = url; a.download = `프린터_목록_${new Date().toISOString().slice(0, 10)}.xlsx`; document.body.append(a); a.click(); a.remove();
+    a.href = url; a.download = `프린터_목록_${campusTime(new Date().toISOString(), 10)}.xlsx`; document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
     say(`엑셀 양식을 내려받았습니다(현재 ${printers.length}대 포함). 고친 뒤 [엑셀 올리기]로 올리세요.`);
   });

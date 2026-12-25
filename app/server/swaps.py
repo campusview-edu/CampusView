@@ -998,7 +998,7 @@ TOKEN_HELP = {
 
 
 def _day(stamp_text):
-    return (stamp_text or '')[:10]
+    return tt.staff.local_day(stamp_text)
 
 
 def form_values(db, info, s):

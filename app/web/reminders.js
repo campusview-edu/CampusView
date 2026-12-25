@@ -229,8 +229,8 @@
   const adminPost = (action, body) => req('admin/' + action, body, authState.csrfToken);
 
   const current = () => info?.collections.find(c => c.id === sel);
-  const day = s => String(s || '').slice(0, 10);
-  const when = s => (s ? String(s).replace('T', ' ').slice(0, 16) : '');
+  const day = s => campusTime(s, 10);
+  const when = s => campusTime(s);
   const size = n => (n / 1048576).toFixed(1) + 'MB';
   const link = f => `<a class="ui-button" href="/api/training/file?id=${h(f.fileId)}" download>내려받기</a>`;
 

@@ -48,6 +48,7 @@
   #staffDialog fieldset label{display:inline-grid;gap:4px;margin:4px 12px 4px 0;font-size:12px;vertical-align:top}
   #staffDialog fieldset .ui-bar label{margin:0}#staffDialog fieldset label.st-show{display:flex;align-items:center;gap:6px;min-height:36px}#staffDialog .st-show input{width:18px;height:18px;margin:0}
   #staffDialog fieldset .ui-checks label{display:flex;align-items:center;gap:8px;margin:0;font-size:14px}
+  #stXlsxOut .ui-checks{max-height:32vh;overflow:auto}
   #staffDialog fieldset label.wide{display:grid;width:100%}
   #staffDialog fieldset textarea{min-height:120px}
   #staffDialog .st-month{margin:14px 0 4px;font-weight:700;color:#21344d}
@@ -608,7 +609,7 @@
 
   // ---------------------------------------------------------------- calendar
   async function renderCalendar() {
-    const today = new Date().toISOString().slice(0, 10), rows = data.events.slice().sort((a, b) => ko(a.start, b.start));
+    const today = campusTime(new Date().toISOString(), 10), rows = data.events.slice().sort((a, b) => ko(a.start, b.start));
     let month = '', out = '';
     for (const e of rows) {
       const m = e.start.slice(0, 7);
@@ -631,7 +632,7 @@
      <fieldset><legend>등록 현황 <span class="st-muted">${done} / ${reg.registrations.length}명 등록</span></legend>
       <p class="st-muted">평소에는 손댈 필요가 없습니다. 비밀번호를 잊었거나 다시 등록해야 하는 선생님만 [초기화]하세요. 초기화하면 그 선생님은 초기 비밀번호로 다시 등록합니다.</p>
       <div class="st-scroll" style="max-height:30vh"><table><thead><tr><th>이름</th><th>부서</th><th>등록</th><th></th></tr></thead><tbody>
-      ${reg.registrations.sort((a, b) => ko(a.name, b.name)).map(r => `<tr><td>${h(r.name)}${r.active ? '' : ' <span class="st-lock">퇴직·전출</span>'}</td><td>${h(r.dept)}</td><td>${r.registeredAt ? h(r.registeredAt.slice(0, 16).replace('T', ' ')) + (r.signedIn ? ' · 로그인 중' : '') : '<span class="st-muted">미등록</span>'}</td><td>${r.registeredAt ? `<button data-reset="${h(r.id)}">초기화</button>` : ''}</td></tr>`).join('')}
+      ${reg.registrations.sort((a, b) => ko(a.name, b.name)).map(r => `<tr><td>${h(r.name)}${r.active ? '' : ' <span class="st-lock">퇴직·전출</span>'}</td><td>${h(r.dept)}</td><td>${r.registeredAt ? h(campusTime(r.registeredAt)) + (r.signedIn ? ' · 로그인 중' : '') : '<span class="st-muted">미등록</span>'}</td><td>${r.registeredAt ? `<button data-reset="${h(r.id)}">초기화</button>` : ''}</td></tr>`).join('')}
       </tbody></table></div></fieldset>
      <fieldset><legend>교직원 명렬 엑셀</legend>
       <div class="st-bar"><button id="stAddOne">한 명 추가</button><button id="stToList">교직원 명렬에서 수정·삭제</button></div>
@@ -641,11 +642,11 @@
       <a class="ui-button" href="/api/staff/admin/template.xlsx" download>빈 양식 받기</a> <a href="/api/staff/admin/export.xlsx"><button type="button">명렬 내려받기</button></a> <div class="ui-drop" data-kind="엑셀(.xlsx)"><input id="stXlsx" type="file" accept=".xlsx" style="display:inline-block;width:auto"></div><div id="stXlsxOut"></div></fieldset>
      ${me.sampleCount ? `<fieldset><legend>샘플 자료</legend><p class="st-muted">설치할 때 들어 있던 가상의 샘플 학교 자료가 ${me.sampleCount}건 있습니다. 실제 자료를 넣기 전에 지우세요. 기본 체크리스트는 남습니다.</p><button id="stClearSample">샘플 자료 지우기</button></fieldset>` : ''}
      <fieldset><legend>열람 기록 <span class="st-muted">최근 300건</span></legend><div class="st-scroll" style="max-height:28vh"><table><thead><tr><th>시각</th><th>누가</th><th>무엇</th><th>내용</th><th>IP</th></tr></thead><tbody>
-      ${logs.access.map(l => `<tr><td>${h(l.at.slice(0, 19).replace('T', ' '))}</td><td>${h(staffById(l.who)?.name || l.who)}</td><td>${h(l.action)}</td><td>${h(l.detail)}</td><td>${h(l.ip)}</td></tr>`).join('') || '<tr><td colspan="5" class="st-muted">기록이 없습니다.</td></tr>'}</tbody></table></div></fieldset>
+      ${logs.access.map(l => `<tr><td>${h(campusTime(l.at, 19))}</td><td>${h(staffById(l.who)?.name || l.who)}</td><td>${h(l.action)}</td><td>${h(l.detail)}</td><td>${h(l.ip)}</td></tr>`).join('') || '<tr><td colspan="5" class="st-muted">기록이 없습니다.</td></tr>'}</tbody></table></div></fieldset>
      <fieldset><legend>변경 이력 <span class="st-muted">최근 300건</span></legend><div class="st-scroll" style="max-height:28vh"><table><thead><tr><th>시각</th><th>누가</th><th>종류</th><th>작업</th><th>바뀐 항목</th></tr></thead><tbody>
-      ${logs.changes.map(l => `<tr><td>${h(l.at.slice(0, 19).replace('T', ' '))}</td><td>${h(l.by)}</td><td>${h(KIND[l.kind] || l.kind)}</td><td>${h(l.action)}</td><td>${h(Object.entries(l.changes).map(([k, v]) => `${LABEL[k] || k}${Array.isArray(v) ? `: ${fmt(v[0])} → ${fmt(v[1])}` : ' ' + v}`).join(', '))}</td></tr>`).join('') || '<tr><td colspan="5" class="st-muted">기록이 없습니다.</td></tr>'}</tbody></table></div></fieldset>`;
+      ${logs.changes.map(l => `<tr><td>${h(campusTime(l.at, 19))}</td><td>${h(l.by)}</td><td>${h(KIND[l.kind] || l.kind)}</td><td>${h(l.action)}</td><td>${h(Object.entries(l.changes).filter(([, v]) => !Array.isArray(v) || fmt(v[0]) !== fmt(v[1])).map(([k, v]) => `${LABEL[k] || k}${Array.isArray(v) ? `: ${fmt(v[0])} → ${fmt(v[1])}` : ' ' + v}`).join(', '))}</td></tr>`).join('') || '<tr><td colspan="5" class="st-muted">기록이 없습니다.</td></tr>'}</tbody></table></div></fieldset>`;
   }
-  const fmt = v => v === null || v === undefined || v === '' ? '(빈칸)' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+  const fmt = v => v === null || v === undefined || v === '' ? '(빈칸)' : v === true ? '예' : v === false ? '아니요' : typeof v === 'object' ? JSON.stringify(v) : String(v);
   const KIND = { staff: '교직원', duty: '업무분장', guide: '업무 가이드', account: '공용 계정', event: '학사일정', room: '교실', onboarding: '체크리스트', school: '학교 정보', setting: '설정', grants: '권한', sample: '샘플' };
 
   // ---------------------------------------------------------------- admin edit forms
@@ -793,7 +794,7 @@
       el('stXlsxOut').innerHTML = `<p>${ok.filter(p => p.update).length}명 수정 · ${ok.filter(p => !p.update).length}명 신규 · ${preview.length - ok.length}줄 오류</p>
         ${preview.filter(p => p.error).map(p => `<div class="st-error">${p.row}행 ${h(p.name)}: ${h(p.error)}</div>`).join('')}
         ${again.length ? `<p><b>다시 재직으로 바뀌는 분 ${again.length}명:</b> ${again.map(p => h(p.name)).join(', ')}. 퇴직·전출로 되어 있었습니다. 이름만 같은 다른 분이면 파일에 새 교직원코드를 적어 다시 올려 주세요.</p>` : ''}
-        ${moved.length ? `<div class="ui-section"><b>부서가 다른 같은 이름 ${moved.length}명</b><p class="st-muted">같은 분으로 보고 부서만 바꿉니다. 이름만 같고 새로 온 다른 분이면 표시하세요.</p><div class="ui-checks">${moved.map(p => `<label><input type="checkbox" data-sep="${p.row}"> ${h(p.name)} (${h(p.moved.from || '부서 없음')} → ${h(p.moved.to || '적지 않음')})은 다른 분</label>`).join('')}</div></div>` : ''}
+        ${moved.length ? `<div class="ui-section"><b>부서가 바뀐 분 ${moved.length}명</b><p class="st-muted">이름이 같아 같은 분으로 보고 부서만 바꿉니다. 그대로 두면 됩니다. 이름만 같고 새로 온 다른 분이 있을 때만 표시하세요. 표시한 분은 새로 등록합니다.</p><div class="ui-checks">${moved.map(p => `<label><input type="checkbox" data-sep="${p.row}"> ${h(p.name)} (${h(p.moved.from || '부서 없음')} → ${h(p.moved.to || '적지 않음')})</label>`).join('')}</div></div>` : ''}
         ${rooms.length ? `<div class="ui-section"><div class="ui-checks"><label><input type="checkbox" id="stNoRoom"> 파일에서 담임 칸이 빈 ${rooms.length}명의 담임 학급 지우기</label></div><p class="st-muted">${rooms.map(p => `${h(p.name)} ${h(p.homeroom)}`).join(', ')}. 표시하지 않으면 지금 담임이 그대로 남습니다.</p></div>` : ''}
         ${missing.length ? `<details class="ui-section"><summary>파일에 없는 재직 중인 분 ${missing.length}명</summary><p class="st-muted">퇴직·전출한 분만 표시하세요. 목록과 로그인에서 빠지고 자료는 남습니다. 몇 명만 고치려고 올린 파일이면 그냥 두세요.</p><div class="ui-checks"><label><input type="checkbox" id="stLeftAll"> <b>모두</b></label>${missing.map(p => `<label><input type="checkbox" data-left="${h(p.id)}"> ${h(p.name)}${p.dept ? ` (${h(p.dept)})` : ''}${p.borrowed.length ? ` <span class="st-lock">안 돌려준 기기: ${h(p.borrowed.join(', '))}</span>` : ''}</label>`).join('')}</div></details>` : ''}
         <button class="primary" id="stXlsxApply">반영하기</button>`;

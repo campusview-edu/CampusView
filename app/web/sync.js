@@ -19,6 +19,12 @@
   return new Promise((ok,no)=>{const stop=()=>no(new DOMException('stopped','AbortError'));if(signal.aborted)return stop();signal.addEventListener('abort',stop,{once:true});mine.then(ok,no)});
  };
 })();
+// 서버는 때를 세계 표준시(+00:00)로 적습니다. 그대로 잘라 쓰면 9시간이 어긋나고 아침 9시 전에는 날짜도 하루 전이 됩니다.
+// 이 컴퓨터의 시각으로 바꿔 'YYYY-MM-DD HH:MM:SS'에서 n글자를 돌려줍니다. 날짜만 있거나 표준시 표시가 없는 글자는 그대로 둡니다.
+window.campusTime=(s,n=16)=>{
+ s=String(s??'');const p=v=>String(v).padStart(2,'0'),d=/T.*(Z|[+-]\d\d:\d\d)$/.test(s)?new Date(s):null;
+ return (d&&!isNaN(d)?`${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`:s.replace('T',' ')).slice(0,n);
+};
 window.CampusAPI={
  async request(path,options={}){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);

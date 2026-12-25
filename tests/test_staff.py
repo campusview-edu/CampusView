@@ -324,6 +324,26 @@ class AdminEdits(Base):
         self.assertEqual(contacts['T001']['mobile'], '010-0000-1234')
         self.assertEqual(contacts['T001']['birthDate'], '1975-03-14')   # untouched columns are kept
 
+class LocalDays(Base):
+    @unittest.skipUnless(hasattr(__import__('time'), 'tzset'), 'needs tzset')
+    def test_a_morning_in_korea_is_that_day(self):
+        import os, time
+        before = os.environ.get('TZ')
+        try:
+            os.environ['TZ'] = 'Asia/Seoul'; time.tzset()
+            day = self.server_mod.staff.local_day
+            self.assertEqual((day('2026-12-24T23:30:00+00:00'), day('2026-12-25T14:59:59+00:00'), day(''), day(None)), ('2026-12-25', '2026-12-25', '', ''))
+        finally:
+            os.environ.pop('TZ') if before is None else os.environ.__setitem__('TZ', before)
+            time.tzset()
+
+    def test_no_screen_cuts_a_utc_stamp_by_hand(self):
+        import re
+        for f in (Path(__file__).parents[1] / 'app' / 'web').glob('*.js'):
+            for n, line in enumerate(f.read_text(encoding='utf-8').splitlines(), 1):
+                self.assertIsNone(re.search(r"toISOString\(\)\.slice\(0, ?10\)|[aA]t( \|\| '')?\)?\.slice\(0, ?(10|16|19)\)", line.replace('new Date(Date.UTC(1899, 11, 30) + Math.floor(+s) * 864e5).toISOString()', '')), f'{f.name}:{n}')
+
+
 class RosterTemplate(Base):
     def upload(self, admin, blob, apply=False):
         return admin.post('/api/staff/admin/import', {'file': base64.b64encode(blob).decode(), 'apply': apply})

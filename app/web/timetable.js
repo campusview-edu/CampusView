@@ -246,7 +246,7 @@
     el('ttDialog').querySelector('.tt-tabs').innerHTML = TABS.filter(([k]) => (k !== 'manage' || data.canManage) && (k !== 'swap' || canSwap()))
       .map(([k, t]) => `<button type="button" role="tab" data-tab="${k}" class="${k === tab ? 'on' : ''}">${t}${k === 'swap' && badge ? `<span class="tt-badge">${badge}</span>` : ''}</button>`).join('');
     const v = data.version;
-    el('ttWho').innerHTML = v ? `<b>${h(v.label)}</b> · 기준일 ${h(v.baseDate || '-')} · 확정 ${h((v.confirmedAt || '').slice(0, 10))}${data.changed?.previous ? ` · <span class="tt-legend"></span>노란 칸은 바로 전 시간표와 달라진 칸입니다.` : ''}` : '';
+    el('ttWho').innerHTML = v ? `<b>${h(v.label)}</b> · 기준일 ${h(v.baseDate || '-')} · 확정 ${h(campusTime(v.confirmedAt, 10))}${data.changed?.previous ? ` · <span class="tt-legend"></span>노란 칸은 바로 전 시간표와 달라진 칸입니다.` : ''}` : '';
   }
   el('ttDialog').querySelector('.tt-tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) { tab = b.dataset.tab; render(); } };
   const tools = () => data.version ? `<span style="flex:1"></span><button type="button" data-dl="/api/timetable/export.xlsx">엑셀로 내려받기</button><button type="button" data-dl="/api/timetable/export.xlsx?sheet=class">학급별만 받기</button><button type="button" data-dl="/api/timetable/export.xlsx?sheet=teacher">교사별만 받기</button><button type="button" data-print>인쇄</button>` : '';
@@ -391,9 +391,9 @@
       <details class="tt-box"><summary><b>지난 시간표</b> <span class="tt-note">최근 ${manage.versions.length}개</span></summary>
        <table class="tt-grid" style="table-layout:auto"><thead><tr><th>이름</th><th>기준일</th><th>상태</th><th>확정</th><th></th></tr></thead><tbody>
        ${manage.versions.map(v => `<tr><td>${h(v.label)}</td><td>${h(v.baseDate || '')}</td><td>${v.status === 'current' ? '<b>지금 시간표</b>' : '지난 시간표'}</td>
-        <td>${h((v.confirmedAt || '').slice(0, 10))} ${h(v.confirmedBy || '')}</td><td><button type="button" data-dl="/api/timetable/export.xlsx?version=${v.id}">엑셀</button></td></tr>`).join('')
+        <td>${h(campusTime(v.confirmedAt, 10))} ${h(v.confirmedBy || '')}</td><td><button type="button" data-dl="/api/timetable/export.xlsx?version=${v.id}">엑셀</button></td></tr>`).join('')
         || '<tr><td colspan="5" class="tt-note">아직 없습니다.</td></tr>'}</tbody></table></details>
-      <details class="tt-box"><summary><b>변경 기록</b></summary><ul>${manage.log.map(l => `<li>${h(String(l.at).slice(0, 16).replace('T', ' '))} · ${h(l.by)} · <b>${h(l.action)}</b> ${h(l.detail)}</li>`).join('') || '<li class="tt-note">기록이 없습니다.</li>'}</ul></details>`;
+      <details class="tt-box"><summary><b>변경 기록</b></summary><ul>${manage.log.map(l => `<li>${h(campusTime(l.at))} · ${h(l.by)} · <b>${h(l.action)}</b> ${h(l.detail)}</li>`).join('') || '<li class="tt-note">기록이 없습니다.</li>'}</ul></details>`;
     settingsForm(el('ttSetBox'), manage, async () => { await load(true); await renderManage(); });
     el('alManage').addEventListener('toggle', () => { if (el('alManage').open && window.CampusAlerts) window.CampusAlerts.settingsBox(el('alManageBox')).catch(e => { el('alManageBox').textContent = e.message; }); });
     el('ttImport').onclick = () => act(async () => {

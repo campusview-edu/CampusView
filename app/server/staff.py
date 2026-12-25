@@ -83,6 +83,11 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
 
+def local_day(at):
+    """now() is UTC: cutting its first ten letters gives yesterday until nine in the morning in Korea."""
+    return datetime.fromisoformat(at).astimezone().date().isoformat() if at else ''
+
+
 def _hash(password, salt):
     return hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt), HASH_ROUNDS).hex()
 

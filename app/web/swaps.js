@@ -141,7 +141,7 @@
   function bundleCard(b, mine) {
     const forms = `<button type="button" data-form="${b.id}">신청서 인쇄</button><button type="button" data-dl="/api/swaps/form.xlsx?id=${b.id}">엑셀</button>${me.hasTemplate ? `<button type="button" data-dl="/api/swaps/form.hwpx?id=${b.id}">학교 양식(HWPX)</button>` : ''}`;
     return `<div class="sw-card"><header><b>#${b.id}${mine ? '' : ` ${h(b.ownerName)}`}</b>${tag(b)}${b.direct ? '<span class="sw-tag">바로 반영</span>' : ''}
-        <span class="tt-note">${h(b.reason)} · ${h((b.sentAt || b.createdAt || '').slice(0, 10))}${b.firstAt && ['asked', 'fix', 'agreed'].includes(b.status) ? ` · ${h(b.firstAt.replace('T', ' '))}까지 승인 안 되면 만료` : ''}</span></header>
+        <span class="tt-note">${h(b.reason)} · ${h(campusTime(b.sentAt || b.createdAt, 10))}${b.firstAt && ['asked', 'fix', 'agreed'].includes(b.status) ? ` · ${h(b.firstAt.replace('T', ' '))}까지 승인 안 되면 만료` : ''}</span></header>
       <ul class="sw-list">${b.items.map(it => `<li>${itemLine(it)}</li>`).join('')}</ul>
       ${b.note ? `<p class="tt-note">메모: ${h(b.note)}</p>` : ''}
       <div class="sw-row">${b.canEdit && b.status === 'fix' ? `<button type="button" class="primary" data-fix="${b.id}">거절된 교체 고치기</button>` : ''}
@@ -165,7 +165,7 @@
       ${waiting.length ? `<details><summary><b>수락을 기다리는 요청 ${waiting.length}건</b></summary>${waiting.map(b => `<div class="sw-card"><header><b>#${b.id} ${h(b.ownerName)}</b>${tag(b)}<span class="tt-note">${h(b.reason)}</span></header>
           <ul class="sw-list">${b.items.map(it => `<li>${itemLine(it)}</li>`).join('')}</ul><div class="sw-row"><button type="button" data-reject="${b.id}">반려</button></div></div>`).join('')}</details>` : ''}
       ${approved.length ? `<details><summary><b>최근 승인·반영 ${approved.length}건</b></summary>${approved.map(b => `<div class="sw-card"><header><b>#${b.id} ${h(b.ownerName)}</b>${tag(b)}${b.direct ? '<span class="sw-tag">바로 반영</span>' : ''}
-          <span class="tt-note">${h(b.reason)} · ${h((b.decidedAt || '').slice(0, 10))} ${h(b.decidedBy || '')}</span></header><ul class="sw-list">${b.items.map(it => `<li>${h(it.text)}</li>`).join('')}</ul>
+          <span class="tt-note">${h(b.reason)} · ${h(campusTime(b.decidedAt, 10))} ${h(b.decidedBy || '')}</span></header><ul class="sw-list">${b.items.map(it => `<li>${h(it.text)}</li>`).join('')}</ul>
           <div class="sw-row"><button type="button" data-revoke="${b.id}">승인 취소</button><button type="button" data-form="${b.id}">신청서 인쇄</button><button type="button" data-dl="/api/swaps/form.xlsx?id=${b.id}">엑셀</button></div></div>`).join('')}</details>` : ''}
       <details><summary><b>교체 설정과 신청서 양식</b></summary><div id="swSetHere"></div></details></div>`;
   }
@@ -294,11 +294,11 @@
       .list{margin-top:14px}.foot{margin-top:18px;color:#555;font-size:12px}@page{size:A4}</style>
       <h1>${h(school ? school + ' ' : '')}${h(s.title)}</h1>
       ${s.signers.length ? `<table class="sign"><tr><th rowspan="2" style="width:28px">결<br>재</th>${s.signers.map(x => `<th>${h(x)}</th>`).join('')}</tr><tr>${s.signers.map(() => '<td></td>').join('')}</tr></table>` : ''}
-      <table class="info"><tr><th>신청자</th><td>${h(b.ownerName)}</td><th>신청일</th><td>${h((b.sentAt || b.createdAt || '').slice(0, 10))}</td></tr>
+      <table class="info"><tr><th>신청자</th><td>${h(b.ownerName)}</td><th>신청일</th><td>${h(campusTime(b.sentAt || b.createdAt, 10))}</td></tr>
        <tr><th>기간</th><td>${h(dates)}</td><th>바뀌는 수업</th><td>${b.rows.length}칸</td></tr><tr><th>사유</th><td colspan="3">${h(b.reason)}</td></tr></table>
       <table class="list"><thead><tr><th>날짜</th><th>교시</th><th>학급</th><th>바꾸기 전</th><th>바꾼 뒤</th><th>구분</th></tr></thead><tbody>
        ${b.rows.map(r => `<tr><td>${h(r.dateText)}</td><td>${r.period}</td><td>${h(r.cls)}</td><td>${h(r.before)}</td><td>${h(r.after)}</td><td>${h(r.kind)}</td></tr>`).join('')}</tbody></table>
-      <p class="foot">${b.status === 'approved' ? `CampusView 승인: ${h((b.decidedAt || '').slice(0, 10))} ${h(b.decidedBy || '')}` : `상태: ${h(b.statusLabel)} (아직 승인 전입니다)`}</p>`);
+      <p class="foot">${b.status === 'approved' ? `CampusView 승인: ${h(campusTime(b.decidedAt, 10))} ${h(b.decidedBy || '')}` : `상태: ${h(b.statusLabel)} (아직 승인 전입니다)`}</p>`);
     w.document.close(); w.focus(); w.print();
   }
 
@@ -319,7 +319,7 @@
       <div class="tt-bar"><button type="button" class="primary" id="swsSave">교체 설정 저장</button><span id="swsMsg" class="tt-note" role="status"></span></div>
       <h4>학교 신청서 양식(HWPX)</h4>
       <p class="tt-note">한글에서 학교 양식을 열어 채울 칸에 {{신청자}}, {{사유}}, {{날짜1}}, {{교시1}}처럼 적고 「HWPX 문서」로 저장해 올립니다. 올리지 않으면 기본 양식으로 인쇄합니다.</p>
-      <p>${t ? `지금 양식: <b>${h(t.name)}</b> <span class="tt-note">${h((t.uploadedAt || '').slice(0, 10))} ${h(t.uploadedBy)} · 찾은 표시 ${t.tokens.length}개: ${h(t.tokens.join(', '))}</span> <button type="button" id="swsDel">기본 양식으로 돌아가기</button>` : '<span class="tt-note">올린 양식이 없습니다(기본 양식 사용).</span>'}</p>
+      <p>${t ? `지금 양식: <b>${h(t.name)}</b> <span class="tt-note">${h(campusTime(t.uploadedAt, 10))} ${h(t.uploadedBy)} · 찾은 표시 ${t.tokens.length}개: ${h(t.tokens.join(', '))}</span> <button type="button" id="swsDel">기본 양식으로 돌아가기</button>` : '<span class="tt-note">올린 양식이 없습니다(기본 양식 사용).</span>'}</p>
       <div class="tt-bar"><div class="ui-drop" data-kind="HWPX"><input type="file" id="swsFile" accept=".hwpx"></div><button type="button" id="swsUp">양식 올리기</button></div>
       <details><summary class="tt-note">쓸 수 있는 표시 보기</summary><ul class="tt-note">${Object.entries(info.tokens).map(([k, v]) => `<li>{{${h(k)}}}: ${h(v)}</li>`).join('')}
         <li>{{날짜1}}~{{날짜30}}, {{교시N}}, {{학급N}}, {{전N}}, {{후N}}, {{종류N}}: N번째 줄</li></ul></details></div>`;

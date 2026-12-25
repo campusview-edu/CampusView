@@ -152,7 +152,7 @@
         가져온 일정을 고치거나 지우면, 다시 가져와도 고친 그대로 둡니다.</p>
       <p>연결한 학교: ${school ? `<b>${h(school.name)}</b> <span class="tt-note">${h(school.officeName || '')} · ${h(school.office)}·${h(school.code)}</span>` : '<span class="tt-note">아직 없습니다.</span>'}
         · 인증키: ${n.hasKey ? (n.keyReadable === false ? '<span class="st-error">저장되어 있지만 열 수 없습니다. 다시 넣어 주세요.</span>' : '저장됨') : '없음'}
-        ${n.lastImport ? ` · 마지막 가져오기 ${h(n.lastImport.slice(0, 16).replace('T', ' '))} (${h((n.lastRange || []).join(' ~ '))})` : ''}</p>
+        ${n.lastImport ? ` · 마지막 가져오기 ${h(campusTime(n.lastImport))} (${h((n.lastRange || []).join(' ~ '))})` : ''}</p>
       <div class="tt-bar"><label>학교 이름으로 찾기<input type="text" id="nsName" maxlength="40" placeholder="예: 샘플고등학교" value="${h(school?.name || '')}"></label>
         <button type="button" id="nsFind">NEIS에서 찾기</button></div>
       <div id="nsFound"></div>
