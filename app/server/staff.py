@@ -583,63 +583,66 @@ def _login(handler, db, data):
         if isinstance(found, tuple):
             return handler.fail(*found)
         if isinstance(found, list):
+            _forgive(handler)       # 초기 비밀번호가 맞았음
             return handler.reply(200, {'choose': found})
         sid = found
     if not isinstance(sid, str) or not STAFF_ID.fullmatch(sid) or not isinstance(password, str) or len(password) > 128 \
             or new is not None and (not isinstance(new, str) or len(new) > 128):
         return handler.fail(400, '이름과 비밀번호를 확인하세요.')
-    db.execute('BEGIN IMMEDIATE')
+    # 비밀번호 계산은 일부러 느립니다. 저장 잠금을 쥔 채 하면 아침에 몰릴 때 뒷사람이 「저장 파일이 잠김」으로 끊기므로 먼저 끝냅니다.
     row = db.execute('SELECT * FROM staff WHERE id=?', (sid,)).fetchone()
     if not row or json.loads(row['payload']).get('active') is False:
         log_access(db, handler, sid, '로그인 실패', '없는 계정'); db.commit()
         return handler.fail(401, '이름 또는 비밀번호가 일치하지 않습니다.')
-    initial = db.execute("SELECT value FROM settings WHERE key='staffInitial'").fetchone()
-    initial = json.loads(initial['value']) if initial else None
-    initial_ok = bool(initial) and hmac.compare_digest(_hash(password, initial['salt']), initial['hash'])
+    own_ok = bool(row['pw_hash']) and hmac.compare_digest(_hash(password, row['pw_salt']), row['pw_hash'])
+    initial = initial_ok = None
+    if not own_ok:
+        initial = db.execute("SELECT value FROM settings WHERE key='staffInitial'").fetchone()
+        initial = json.loads(initial['value']) if initial else None
+        initial_ok = bool(initial) and hmac.compare_digest(_hash(password, initial['salt']), initial['hash'])
     if row['pw_hash']:
-        if not hmac.compare_digest(_hash(password, row['pw_salt']), row['pw_hash']):
+        if not own_ok:
             log_access(db, handler, sid, '로그인 실패', '등록된 계정에 초기 비밀번호 사용(차단)' if initial_ok else '비밀번호 불일치')
             db.commit()
             if initial_ok:
                 return handler.fail(401, '이미 등록을 마친 계정이라 초기 비밀번호를 쓸 수 없습니다. 본인 비밀번호를 잊었으면 관리자에게 초기화를 요청하세요.')
             return handler.fail(401, '이름 또는 비밀번호가 일치하지 않습니다.')
+        _forgive(handler)
+        salt = fresh = None
     else:
         if not initial:
-            db.commit()
             return handler.fail(409, '관리자가 아직 초기 비밀번호를 정하지 않았습니다.')
         if not initial_ok:
             log_access(db, handler, sid, '로그인 실패', '초기 비밀번호 불일치'); db.commit()
             return handler.fail(401, '이름 또는 비밀번호가 일치하지 않습니다.')
+        _forgive(handler)
         if new is None:
-            db.commit()
             return handler.reply(200, {'needNewPassword': True})
         if not PASSWORD_MIN <= len(new) <= 128:
-            db.commit()
             return handler.fail(400, f'새 비밀번호는 {PASSWORD_MIN}자 이상으로 정하세요.')
         if new == password:
-            db.commit()
             return handler.fail(400, '새 비밀번호는 초기 비밀번호와 달라야 합니다.')
         salt = secrets.token_hex(16)
-        db.execute('UPDATE staff SET pw_salt=?, pw_hash=?, registered_at=? WHERE id=? AND pw_hash IS NULL',
-                   (salt, _hash(new, salt), now(), sid))
+        fresh = _hash(new, salt)
+    db.execute('BEGIN IMMEDIATE')
+    still = db.execute('SELECT payload, pw_salt, pw_hash FROM staff WHERE id=?', (sid,)).fetchone()
+    if not still or (still['payload'], still['pw_salt'], still['pw_hash']) != (row['payload'], row['pw_salt'], row['pw_hash']):
+        db.rollback()       # 계산하는 사이에 등록·초기화·삭제됨
+        return handler.fail(409, '그사이 이 계정이 바뀌었습니다. 다시 로그인해 주세요.')
+    if fresh:
+        db.execute('UPDATE staff SET pw_salt=?, pw_hash=?, registered_at=? WHERE id=?', (salt, fresh, now(), sid))
         log_access(db, handler, sid, '등록', '초기 비밀번호를 본인 비밀번호로 변경(초기 비밀번호 폐기)')
     token, csrf = issue_session(db, sid)
     log_access(db, handler, sid, '로그인', '')
     db.commit()
-    _forgive(handler)
     p = json.loads(row['payload'])
     return handler.reply(200, {'tier': 'staff', 'staff': {'id': sid, 'name': p['name'], 'dept': p.get('dept', '')}, 'csrfToken': csrf},
                          cookie(handler, token))
 
 
 def _forgive(handler):
-    """A successful sign-in does not count toward the failed-attempt limit, so a staff room PC shared
-    by many teachers during the first-week registration is not locked out."""
-    store = handler.store
-    with store.limit_lock:
-        tries = store.attempts.get(handler.client_address[0])
-        if tries:
-            tries.pop()
+    """A right password (the first step of registering included) does not count toward the failed-attempt limit."""
+    handler.store.forgive(handler.client_address[0])
 
 
 def _staff_csrf(handler, me):

@@ -579,6 +579,12 @@ class Store:
             values.append(current)
             return True
 
+    def forgive(self, ip):
+        """A right password does not count, so a shared PC (or a whole staff room behind one router) is not locked out."""
+        with self.limit_lock:
+            if self.attempts.get(ip):
+                self.attempts[ip].pop()
+
 class Handler(BaseHTTPRequestHandler):
     server_version = 'CampusView'
     devices = devices   # shared xlsx helpers for staff.py
@@ -1096,6 +1102,7 @@ class Handler(BaseHTTPRequestHandler):
                     result = password_hash(password, user['salt'] if user else '00' * 16)
                     if not user or not hmac.compare_digest(result, user['hash']):
                         return self.fail(401, '아이디 또는 비밀번호가 일치하지 않습니다.')
+                    self.store.forgive(self.client_address[0])
                 token, csrf = self.store.issue_session(db, username)
                 db.commit()
             return self.reply(200, {'authenticated': True, 'username': username, 'csrfToken': csrf, 'needsSetup': False, 'canSetup': False}, self.session_cookie(token))
@@ -1109,6 +1116,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(200, {'ok': True})
                 if not isinstance(password, str) or len(password) > 128 or not hmac.compare_digest(password_hash(password, lock['salt']), lock['hash']):
                     return self.fail(401, '조회 비밀번호가 일치하지 않습니다.')
+                self.store.forgive(self.client_address[0])
                 token = secrets.token_urlsafe(32)
                 db.execute('DELETE FROM viewer_sessions WHERE expires <= ?', (time.time(),))
                 db.execute('INSERT INTO viewer_sessions VALUES(?,?)', (hashlib.sha256(token.encode()).hexdigest(), time.time() + SESSION_SECONDS))

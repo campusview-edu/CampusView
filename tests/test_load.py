@@ -6,12 +6,13 @@ import http.client
 import json
 import re
 import shutil
+import sqlite3
 import subprocess
 import threading
 import time
 import unittest
 
-from test_staff import REPO, Base
+from test_staff import INITIAL, REPO, Base
 
 SHARE_NODE = r'''
 let sent=0;const reply=(b,t)=>new Response(b,{headers:{'content-type':t}});
@@ -127,6 +128,73 @@ class ManyAtOnce(Base):
         self.assertTrue(links)
         for name, v in links:
             self.assertEqual(v.partition('.')[2], self.server_mod.file_mark(name), name)
+
+
+class FirstMorning(Base):
+    """The day everyone gets the first password."""
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        me = cls()
+        me.setUp()
+        cls.boss = me.admin()
+        me.set_initial()
+        cls.ids = [cls.boss.post('/api/staff/admin/save', {'kind': 'staff', 'item': {'name': f'가상{n:02d}'}})[1]['id'] for n in range(24)]
+
+    def test_one_shared_pc_is_not_locked_out(self):
+        for sid in self.ids[:14]:
+            first = self.client().post('/api/staff/login', {'staffId': sid, 'password': INITIAL})
+            self.assertEqual((first[0], first[1].get('needNewPassword')), (200, True), first)
+            self.assertEqual(self.client().post('/api/staff/login', {'staffId': sid, 'password': INITIAL, 'newPassword': 'my-own-' + sid})[0], 200)
+        # wrong ones still count, whoever signs in between
+        got = []
+        for _ in range(12):
+            got.append(self.client().post('/api/staff/login', {'staffId': self.ids[0], 'password': 'guess-guess'})[0])
+            self.client().post('/api/staff/login', {'staffId': self.ids[1], 'password': 'my-own-' + self.ids[1]})
+        self.assertEqual(got, [401] * 10 + [429] * 2)
+
+    def test_the_slow_part_does_not_hold_the_file(self):
+        """While a password is being worked out, someone else can save."""
+        staff, held = self.server_mod.staff, []
+        real = staff._hash
+
+        def slow(password, salt):
+            db = sqlite3.connect(self.db_path, timeout=0)
+            try:
+                db.execute('BEGIN IMMEDIATE')
+                db.rollback()
+            except sqlite3.OperationalError as e:
+                held.append(str(e))
+            finally:
+                db.close()
+            return real(password, salt)
+        staff._hash = slow
+        try:
+            sid = self.ids[20]
+            self.assertEqual(self.client().post('/api/staff/login', {'staffId': sid, 'password': INITIAL, 'newPassword': 'my-own-pass'})[0], 200)
+            self.assertEqual(self.client().post('/api/staff/login', {'staffId': sid, 'password': 'my-own-pass'})[0], 200)
+            self.assertEqual(self.client().post('/api/staff/login', {'name': '가상20', 'password': 'wrong-pass'})[0], 401)
+        finally:
+            staff._hash = real
+        self.assertEqual(held, [])
+
+    def test_an_account_reset_meanwhile_is_not_overwritten(self):
+        staff, sid = self.server_mod.staff, self.ids[21]
+        real = staff._hash
+
+        def meanwhile(password, salt):
+            if password == 'late-late':
+                with self.httpd.store.connect() as db:
+                    db.execute("UPDATE staff SET pw_salt='00', pw_hash='first' WHERE id=?", (sid,))
+            return real(password, salt)
+        staff._hash = meanwhile
+        try:
+            status, out = self.client().post('/api/staff/login', {'staffId': sid, 'password': INITIAL, 'newPassword': 'late-late'})
+        finally:
+            staff._hash = real
+        self.assertEqual(status, 409, out)
+        with self.httpd.store.connect() as db:
+            self.assertEqual(db.execute('SELECT pw_hash FROM staff WHERE id=?', (sid,)).fetchone()[0], 'first')
 
 
 class SharedRequests(unittest.TestCase):
