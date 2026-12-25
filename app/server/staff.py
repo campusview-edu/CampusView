@@ -761,7 +761,7 @@ def mutate(handler, db, path, data):
     return handler.fail(404, '요청한 기능이 없습니다.')
 
 
-grants = bookings = None        # set by server.py
+grants = bookings = loans = None        # set by server.py
 
 
 def forget_person(handler, db, by, sid):
@@ -795,6 +795,8 @@ def release(db, sid, name=None):
     # 교실 예약: 앞으로 쓸 것은 비우고, 지난 것은 이름만 남깁니다.
     db.execute('DELETE FROM rb_bookings WHERE staff_id=? AND date>=?', (sid, date.today().isoformat()))
     db.execute('UPDATE rb_bookings SET staff_id=? WHERE staff_id=?', (kept, sid))
+    # 기기 대여: 아직 가져가지 않은 것은 취소하고, 나가 있는 것은 담당자가 돌려받을 수 있게 이름만 남깁니다.
+    loans.release(db, sid, kept)
     # 고장 신고는 학교 기록이라 이름만 남깁니다.
     db.execute('UPDATE fx_tickets SET by_id=? WHERE by_id=?', (kept, sid))
     db.execute("UPDATE pc_devices SET staff_id='' WHERE staff_id=?", (sid,))      # PC는 학교 것이라 기록은 남고 이름만 떨어집니다

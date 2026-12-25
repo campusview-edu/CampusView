@@ -27,7 +27,7 @@ import secrets
 import time
 from datetime import date, datetime, timedelta, timezone
 
-staff = None
+staff = loans = None      # set by server.py
 NOW = None            # tests pin the local clock
 
 DAY_HOUR = 8
@@ -218,6 +218,7 @@ def _names(db):
 
 def view(db, uid):
     """Everything one teacher sees: alerts due now, and the reminders they made or receive."""
+    loans.remind(db, uid)
     t, names = local_now(), _names(db)
     rows = db.execute('''SELECT i.*, p.done_at, p.acked, p.staff_id AS mine FROM rm_items i
                          LEFT JOIN rm_people p ON p.item_id=i.id AND p.staff_id=?
