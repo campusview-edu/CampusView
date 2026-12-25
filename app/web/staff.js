@@ -550,14 +550,15 @@
   window.addEventListener('afterprint', endPrint);
 
   // ---------------------------------------------------------------- duties
+  const left = s => s?.active === false, leftTag = s => left(s) ? ' <span class="st-lock">퇴직·전출</span>' : '';
   async function renderDuties() {
     const q = (el('stSearch')?.value || '').trim().toLowerCase(), focus = document.activeElement?.id === 'stSearch';
-    const rows = data.duties.filter(d => !q || [d.title, d.team, staffById(d.staffId)?.name, d.note].join(' ').toLowerCase().includes(q));
-    const teams = [...new Set(rows.map(d => d.team || '기타'))].sort(ko);
+    const rows = data.duties.filter(d => !q || [d.title, d.team, staffById(d.staffId)?.name, d.note, left(staffById(d.staffId)) ? '퇴직·전출' : ''].join(' ').toLowerCase().includes(q));
+    const teams = [...new Set(rows.map(d => d.team || '기타'))].sort(ko), open = isAdmin() ? data.duties.filter(d => left(staffById(d.staffId))).length : 0;
     el('stBody').innerHTML = `<div class="st-bar"><input id="stSearch" type="search" placeholder="업무·부서·담당자 검색" value="${h(q)}"><span style="flex:1"></span>${addBtn('duty', '업무 추가')}</div>
-     <p class="st-muted">담당자가 정해지지 않은 업무는 「미정」으로 표시됩니다. 담당자 이름을 누르면 그 선생님의 카드가 보입니다.</p><div id="stCardBox"></div>
+     <p class="st-muted">담당자가 정해지지 않은 업무는 「미정」으로 표시됩니다. 담당자 이름을 누르면 그 선생님의 카드가 보입니다.</p>${open ? `<div class="ui-bar"><span><b>퇴직·전출한 분이 맡고 있는 업무가 ${open}개 있습니다.</b> 새 담당자로 바꿔 주세요.</span><button type="button" id="stLeftDuty">${q === '퇴직·전출' ? '전체 보기' : '그 업무만 보기'}</button></div>` : ''}<div id="stCardBox"></div>
      <div class="st-scroll"><table><thead><tr><th>업무</th><th>담당자</th><th>내선</th><th>학년도</th><th>메모</th><th></th></tr></thead><tbody>
-     ${teams.map(t => `<tr><td colspan="6" style="background:#f5f7fb">${h(t)}</td></tr>` + rows.filter(d => (d.team || '기타') === t).map(d => { const s = staffById(d.staffId); return `<tr><td>${h(d.title)}</td><td>${s ? `<a href="#" data-card="${h(s.id)}">${h(staffLabel(s))}</a>` : '<span class="st-muted">미정</span>'}</td><td>${h(s?.extension)}</td><td>${h(d.year)}</td><td>${h(d.note)}</td><td>${editBtn('duty', d.id)}</td></tr>`; }).join('')).join('') || '<tr><td colspan="6" class="st-muted">등록된 업무가 없습니다.</td></tr>'}
+     ${teams.map(t => `<tr><td colspan="6" style="background:#f5f7fb">${h(t)}</td></tr>` + rows.filter(d => (d.team || '기타') === t).map(d => { const s = staffById(d.staffId); return `<tr><td>${h(d.title)}</td><td>${s ? `<a href="#" data-card="${h(s.id)}">${h(staffLabel(s))}</a>${leftTag(s)}` : '<span class="st-muted">미정</span>'}</td><td>${h(s?.extension)}</td><td>${h(d.year)}</td><td>${h(d.note)}</td><td>${editBtn('duty', d.id)}</td></tr>`; }).join('')).join('') || '<tr><td colspan="6" class="st-muted">등록된 업무가 없습니다.</td></tr>'}
      </tbody></table></div>`;
     if (focus) el('stSearch').focus();
   }
@@ -601,7 +602,7 @@
      </tbody></table></div><p class="st-muted">괄호는 (남/여)입니다. 학년 수·학급 수는 학교마다 다르게 설정합니다.</p>
      <h3>교실 현황</h3><div class="st-bar"><span style="flex:1"></span>${addBtn('room', '교실 추가')}</div>
      <div class="st-scroll"><table><thead><tr><th>이름</th><th>종류</th><th>위치</th><th>용도</th><th>정원</th><th>관리 교사</th><th></th></tr></thead><tbody>
-     ${kinds.map(k => data.rooms.filter(r => (r.kind || '기타') === k).map(r => `<tr><td>${h(r.name)}</td><td>${h(r.kind)}</td><td>${h([r.building, r.floor].filter(Boolean).join(' '))}</td><td>${h(r.use)}</td><td>${h(r.capacity ?? '')}</td><td>${h(staffLabel(staffById(r.managerId)))}</td><td><button data-room-id="${h(r.id)}">교실 정보</button> ${editBtn('room', r.id)}</td></tr>`).join('')).join('') || '<tr><td colspan="7" class="st-muted">등록된 교실이 없습니다.</td></tr>'}
+     ${kinds.map(k => data.rooms.filter(r => (r.kind || '기타') === k).map(r => `<tr><td>${h(r.name)}</td><td>${h(r.kind)}</td><td>${h([r.building, r.floor].filter(Boolean).join(' '))}</td><td>${h(r.use)}</td><td>${h(r.capacity ?? '')}</td><td>${h(staffLabel(staffById(r.managerId)))}${leftTag(staffById(r.managerId))}</td><td><button data-room-id="${h(r.id)}">교실 정보</button> ${editBtn('room', r.id)}</td></tr>`).join('')).join('') || '<tr><td colspan="7" class="st-muted">등록된 교실이 없습니다.</td></tr>'}
      </tbody></table></div>`;
   }
 
@@ -636,7 +637,7 @@
       <div class="st-bar"><button id="stAddOne">한 명 추가</button><button id="stToList">교직원 명렬에서 수정·삭제</button></div>
       <p class="st-muted">처음 올릴 때는 [빈 양식 받기]로 받은 파일의 「명렬」 시트를 채워 올리세요. 작성 방법은 둘째 시트에 있습니다.</p>
       <p class="st-muted">[내려받기]는 가나다순·연령순·연수등록부 시트를 만듭니다(개인정보 포함, 내려받은 기록이 남습니다). 올릴 때는 첫 줄에 「교직원코드, 이름, 부서, 직위, 담당과목, 담임, 내선, 신발장, 근무장소, 휴대전화, 생년월일, 비상연락메모, 명렬순서」 중 필요한 열을 두세요. 교직원코드가 같거나, 코드가 없을 때 이름·부서가 같은 사람은 수정, 나머지는 새로 등록합니다.</p>
-      <p class="st-muted"><b>3월 새 학년</b>에는 새 명렬을 그대로 올리세요. 부서가 바뀐 분, 새로 온 분, 파일에 없는 분(전출·퇴직)을 나눠 보여 주고, 고른 것만 바꿉니다.</p>
+      <p class="st-muted"><b>3월 새 학년</b>에는 새 명렬을 그대로 올리세요. 부서가 바뀐 분, 새로 온 분, 파일에 없는 분(퇴직·전출)을 나눠 보여 주고, 고른 것만 바꿉니다.</p>
       <a class="ui-button" href="/api/staff/admin/template.xlsx" download>빈 양식 받기</a> <a href="/api/staff/admin/export.xlsx"><button type="button">명렬 내려받기</button></a> <div class="ui-drop" data-kind="엑셀(.xlsx)"><input id="stXlsx" type="file" accept=".xlsx" style="display:inline-block;width:auto"></div><div id="stXlsxOut"></div></fieldset>
      ${me.sampleCount ? `<fieldset><legend>샘플 자료</legend><p class="st-muted">설치할 때 들어 있던 가상의 샘플 학교 자료가 ${me.sampleCount}건 있습니다. 실제 자료를 넣기 전에 지우세요. 기본 체크리스트는 남습니다.</p><button id="stClearSample">샘플 자료 지우기</button></fieldset>` : ''}
      <fieldset><legend>열람 기록 <span class="st-muted">최근 300건</span></legend><div class="st-scroll" style="max-height:28vh"><table><thead><tr><th>시각</th><th>누가</th><th>무엇</th><th>내용</th><th>IP</th></tr></thead><tbody>
@@ -769,6 +770,7 @@
     if (t.dataset.card) { e.preventDefault(); const box = el('stCardBox'); if (box) box.innerHTML = staffCard(staffById(t.dataset.card), priv.contacts); return; }
     if (t.id === 'stLoginHere') return showLogin();
     if (t.id === 'stSchoolEdit') return schoolForm();
+    if (t.id === 'stLeftDuty') { el('stSearch').value = el('stSearch').value === '퇴직·전출' ? '' : '퇴직·전출'; return renderDuties(); }
     if (t.id === 'stCancel') { editing = null; return render(); }
     if (t.id === 'stSave') return act(async () => { const item = readForm(); afterSave(await adminApi('/save', { kind: editing.kind, item }), '저장했습니다.'); });
     if (t.id === 'stDelete' && editing.kind === 'staff') return removeStaff(editing.id);
@@ -786,11 +788,11 @@
         ${preview.filter(p => p.error).map(p => `<div class="st-error">${p.row}행 ${h(p.name)}: ${h(p.error)}</div>`).join('')}
         ${moved.length ? `<div class="ui-section"><b>부서가 다른 같은 이름 ${moved.length}명</b><p class="st-muted">같은 분으로 보고 부서만 바꿉니다. 이름만 같고 새로 온 다른 분이면 표시하세요.</p><div class="ui-checks">${moved.map(p => `<label><input type="checkbox" data-sep="${p.row}"> ${h(p.name)} (${h(p.moved.from || '부서 없음')} → ${h(p.moved.to || '적지 않음')})은 다른 분</label>`).join('')}</div></div>` : ''}
         ${rooms.length ? `<div class="ui-section"><div class="ui-checks"><label><input type="checkbox" id="stNoRoom"> 파일에서 담임 칸이 빈 ${rooms.length}명의 담임 학급 지우기</label></div><p class="st-muted">${rooms.map(p => `${h(p.name)} ${h(p.homeroom)}`).join(', ')}. 표시하지 않으면 지금 담임이 그대로 남습니다.</p></div>` : ''}
-        ${missing.length ? `<details class="ui-section"><summary>파일에 없는 재직 중인 분 ${missing.length}명</summary><p class="st-muted">전출·퇴직한 분만 표시하세요. 목록과 로그인에서 빠지고 자료는 남습니다. 몇 명만 고치려고 올린 파일이면 그냥 두세요.</p><div class="ui-checks"><label><input type="checkbox" id="stLeftAll"> <b>모두</b></label>${missing.map(p => `<label><input type="checkbox" data-left="${h(p.id)}"> ${h(p.name)}${p.dept ? ` (${h(p.dept)})` : ''}</label>`).join('')}</div></details>` : ''}
+        ${missing.length ? `<details class="ui-section"><summary>파일에 없는 재직 중인 분 ${missing.length}명</summary><p class="st-muted">퇴직·전출한 분만 표시하세요. 목록과 로그인에서 빠지고 자료는 남습니다. 몇 명만 고치려고 올린 파일이면 그냥 두세요.</p><div class="ui-checks"><label><input type="checkbox" id="stLeftAll"> <b>모두</b></label>${missing.map(p => `<label><input type="checkbox" data-left="${h(p.id)}"> ${h(p.name)}${p.dept ? ` (${h(p.dept)})` : ''}</label>`).join('')}</div></details>` : ''}
         <button class="primary" id="stXlsxApply">반영하기</button>`;
       const box = el('stXlsxOut'), marked = k => [...box.querySelectorAll(`[data-${k}]:checked`)].map(i => i.dataset[k]);
       if (missing.length) el('stLeftAll').onchange = e => box.querySelectorAll('[data-left]').forEach(i => { i.checked = e.target.checked; });
-      el('stXlsxApply').onclick = () => act(async () => { const left = marked('left'); if (left.length && !confirm(`${left.length}명을 전출·퇴직으로 바꿀까요? 로그인과 목록에서 빠집니다. 자료는 남고, [수정]에서 되돌릴 수 있습니다.`)) return; const res = await adminApi('/import', { file: b64, apply: true, separate: marked('sep').map(Number), clearHomeroom: !!el('stNoRoom')?.checked, left }); const text = `${res.applied}명을 반영했습니다.${res.left ? ` ${res.left}명은 전출·퇴직으로 바꿨습니다. 업무분장과 담당 교실에 남은 이름을 바꿔 주세요.` : ''}`; await afterSave(res, text); el('stXlsxOut').innerHTML = `<p role="status"><b>${h(text)}</b></p>` + '<div class="ui-bar"><span>이제 시간표 만들기, CCTV 위치 보기 같은 일을 부장교사·부서·개인에게 맡길 수 있습니다.</span><button type="button" id="stGrants">권한 정하기</button></div>'; el('stGrants').onclick = () => window.CampusGrants.open(); });
+      el('stXlsxApply').onclick = () => act(async () => { const left = marked('left'); if (left.length && !confirm(`${left.length}명을 퇴직·전출으로 바꿀까요? 로그인과 목록에서 빠집니다. 자료는 남고, [수정]에서 되돌릴 수 있습니다.`)) return; const res = await adminApi('/import', { file: b64, apply: true, separate: marked('sep').map(Number), clearHomeroom: !!el('stNoRoom')?.checked, left }); const text = `${res.applied}명을 반영했습니다.${res.left ? ` ${res.left}명은 퇴직·전출으로 바꿨습니다. 업무분장과 담당 교실에 남은 이름을 바꿔 주세요.` : ''}`; await afterSave(res, text); el('stXlsxOut').innerHTML = `<p role="status"><b>${h(text)}</b></p>` + '<div class="ui-bar"><span>이제 시간표 만들기, CCTV 위치 보기 같은 일을 부장교사·부서·개인에게 맡길 수 있습니다.</span><button type="button" id="stGrants">권한 정하기</button></div>'; el('stGrants').onclick = () => window.CampusGrants.open(); });
     });
   }
 
