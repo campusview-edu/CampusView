@@ -3,6 +3,8 @@ from contextlib import contextmanager
 import argparse
 import base64
 import binascii
+import functools
+import gzip
 import hashlib
 import hmac
 import http.client
@@ -420,6 +422,11 @@ def file_mark(name):
         return ''
 
 
+@functools.lru_cache(maxsize=64)
+def packed_file(body):
+    return gzip.compress(body, 6, mtime=0)
+
+
 BLANK_FILES = {
     '/school.js': ('text/javascript; charset=utf-8', b'window.CAMPUS_SCHOOL={"blank":true};\n'),
     '/data.js': ('text/javascript; charset=utf-8', b'window.CAMPUS_SEED = [];\n'),
@@ -640,11 +647,23 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.headers_common()
         self.send_header('Content-Type', 'application/json; charset=utf-8')
+        if b'"csrfToken"' not in body:           # 비밀 값과 남이 넣은 글을 함께 압축하면 길이로 짐작할 수 있습니다
+            body = self.packed(body, lambda b: gzip.compress(b, 1, mtime=0))
         self.send_header('Content-Length', str(len(body)))
         for value in [cookie] if isinstance(cookie, str) else cookie or []:
             self.send_header('Set-Cookie', value)
         self.end_headers()
         self.wfile.write(body)
+
+    def packed(self, body, how):
+        """Large text goes out compressed to a browser that takes it: a whole staff room opens the program over one Wi-Fi.
+        Call between send_response and end_headers."""
+        takes = {name.strip(): rest.replace(' ', '') for name, _, rest in (part.partition(';') for part in self.headers.get('Accept-Encoding', '').lower().split(','))}
+        if len(body) < 8192 or 'gzip' not in takes or re.fullmatch(r'q=0(\.0*)?', takes['gzip']):
+            return body
+        self.send_header('Content-Encoding', 'gzip')
+        self.send_header('Vary', 'Accept-Encoding')
+        return how(body)
 
     def fail(self, status, message):
         self.reply(status, {'error': message})
@@ -781,6 +800,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Type', (mimetypes.guess_type(file.name)[0] or 'application/octet-stream') + ('; charset=utf-8' if file.suffix in ('.html', '.js', '.css') else ''))
         for value in cookies:
             self.send_header('Set-Cookie', value)
+        if file.suffix in ('.js', '.css', '.svg', '.html'):
+            body = self.packed(body, packed_file)
         self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
 
     def send_bytes(self, body, kind):

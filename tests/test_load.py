@@ -2,6 +2,7 @@
 
 Standard library only:  python -m unittest discover -s tests -v
 """
+import gzip
 import http.client
 import json
 import re
@@ -116,6 +117,31 @@ class ManyAtOnce(Base):
             self.assertNotEqual(self.server_mod.file_mark(name), mark, 'an update changes the address')
         finally:
             file.write_bytes(before)
+
+    def test_large_text_goes_out_compressed(self):
+        def ask(path, takes):
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=30)
+            conn.request('GET', path, headers={'Accept-Encoding': takes} if takes else {})
+            res = conn.getresponse(); body = res.read(); conn.close()
+            self.assertEqual(int(res.getheader('Content-Length')), len(body))
+            return res.getheader('Content-Encoding'), body
+        with self.httpd.store.connect() as db:
+            row = tuple(db.execute('SELECT payload FROM state WHERE id=1').fetchone())
+            db.execute('UPDATE state SET payload=? WHERE id=1', (json.dumps({**json.loads(row[0]), 'interiors': {'x:1': [{'id': f'r{i}', 'name': f'교실 {i}'} for i in range(400)]}}),))
+            db.commit()
+        self.addCleanup(self.put_back, row)
+        for path in ('/app.js', '/api/state'):
+            how, small = ask(path, 'br, gzip;q=1.0, deflate')
+            self.assertEqual(how, 'gzip', path)
+            for takes in ('', 'br', 'gzip;q=0', 'identity'):
+                self.assertEqual(ask(path, takes), (None, gzip.decompress(small)), (path, takes))
+        self.assertLess(len(ask('/app.js', 'gzip')[1]) * 2, len(ask('/app.js', '')[1]))
+        self.assertIsNone(ask('/api/version', 'gzip')[0], 'small answers stay as they are')
+
+    def put_back(self, row):
+        with self.httpd.store.connect() as db:
+            db.execute('UPDATE state SET payload=? WHERE id=1', row)
+            db.commit()
 
     def dist(self):
         return self.server_mod.ROOT / 'dist'
