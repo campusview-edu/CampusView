@@ -778,6 +778,12 @@
     if (t.id === 'stInitialSave') return act(async () => { me.initialPasswordSet = (await adminApi('/initial-password', { password: el('stInitial').value })).initialPasswordSet; render(); say('초기 비밀번호를 저장했습니다. 이미 등록한 선생님에게는 영향이 없습니다.'); });
     if (t.id === 'stClearSample') return confirm('가상의 샘플 학교 자료(교직원·업무분장·가이드·일정·교실·공용 계정)를 지울까요?') && act(async () => { data = await adminApi('/clear-sample', {}); me.sampleCount = 0; render(); say('샘플 자료를 지웠습니다.'); });
   });
+  // 지난 담임이 남아 한 학급에 담임이 두 분 이상이면 알려 줍니다. 공동 담임일 수도 있어 막지는 않습니다.
+  function sharedRooms() {
+    const by = {}; for (const s of activeStaff()) if (s.homeroom) (by[s.homeroom] ||= []).push(s.name);
+    const two = Object.entries(by).filter(([, names]) => names.length > 1).sort(([a], [b]) => ko(a, b));
+    return two.length ? `<p>담임이 두 분 이상인 학급이 있습니다. 지난 담임이 남은 것이면 [수정]에서 지워 주세요. ${two.map(([c, names]) => `${h(c)} (${names.map(h).join(', ')})`).join(', ')}</p>` : '';
+  }
   async function importXlsx(file) {
     const b64 = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = no; r.readAsDataURL(file); });
     act(async () => {
@@ -793,7 +799,7 @@
         <button class="primary" id="stXlsxApply">반영하기</button>`;
       const box = el('stXlsxOut'), marked = k => [...box.querySelectorAll(`[data-${k}]:checked`)].map(i => i.dataset[k]);
       if (missing.length) el('stLeftAll').onchange = e => box.querySelectorAll('[data-left]').forEach(i => { i.checked = e.target.checked; });
-      el('stXlsxApply').onclick = () => act(async () => { const left = marked('left'); if (left.length && !confirm(`${left.length}명을 퇴직·전출으로 바꿀까요? 로그인과 목록에서 빠집니다. 자료는 남고, [수정]에서 되돌릴 수 있습니다.`)) return; const res = await adminApi('/import', { file: b64, apply: true, separate: marked('sep').map(Number), clearHomeroom: !!el('stNoRoom')?.checked, left }); const text = `${res.applied}명을 반영했습니다.${res.left ? ` ${res.left}명은 퇴직·전출으로 바꿨습니다. 업무분장과 담당 교실에 남은 이름을 바꿔 주세요.` : ''}`; await afterSave(res, text); el('stXlsxOut').innerHTML = `<p role="status"><b>${h(text)}</b></p>` + '<div class="ui-bar"><span>이제 시간표 만들기, CCTV 위치 보기 같은 일을 부장교사·부서·개인에게 맡길 수 있습니다.</span><button type="button" id="stGrants">권한 정하기</button></div>'; el('stGrants').onclick = () => window.CampusGrants.open(); });
+      el('stXlsxApply').onclick = () => act(async () => { const left = marked('left'); if (left.length && !confirm(`${left.length}명을 퇴직·전출으로 바꿀까요? 로그인과 목록에서 빠집니다. 자료는 남고, [수정]에서 되돌릴 수 있습니다.`)) return; const res = await adminApi('/import', { file: b64, apply: true, separate: marked('sep').map(Number), clearHomeroom: !!el('stNoRoom')?.checked, left }); const text = `${res.applied}명을 반영했습니다.${res.left ? ` ${res.left}명은 퇴직·전출으로 바꿨습니다. 업무분장과 담당 교실에 남은 이름을 바꿔 주세요.` : ''}`; await afterSave(res, text); el('stXlsxOut').innerHTML = `<p role="status"><b>${h(text)}</b></p>${sharedRooms()}` + '<div class="ui-bar"><span>이제 시간표 만들기, CCTV 위치 보기 같은 일을 부장교사·부서·개인에게 맡길 수 있습니다.</span><button type="button" id="stGrants">권한 정하기</button></div>'; el('stGrants').onclick = () => window.CampusGrants.open(); });
     });
   }
 
