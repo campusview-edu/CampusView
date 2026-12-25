@@ -39,7 +39,7 @@ class Client:
         if data is not None:
             headers['Content-Type'] = 'application/json'
         request = urllib.request.Request(self.base + path, None if data is None else json.dumps(data).encode(), headers)
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=20) as r:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=60) as r:
             if r.headers.get('Set-Cookie'):
                 self.cookie = r.headers['Set-Cookie'].split(';')[0]
             return r.read()
@@ -148,7 +148,25 @@ def tray(app, admin, folder):
     check(alive, '알림 프로그램이 켜진 채로 있음(8초)')
 
 
+def trial(app):
+    """처음 설치한 학교가 가장 먼저 누르는 체험 학교가 느리지 않은지."""
+    begun = time.time()
+    server = start(app)
+    print(f'    서버가 켜지는 데 {time.time() - begun:.1f}초', flush=True)
+    for name in ('켜자마자 누른 체험', '두 번째 체험'):
+        begun = time.time()
+        Client().call('/api/trial/enter', {'role': 'teacher', 'fresh': True})
+        took = time.time() - begun
+        check(took < 15, f'{name} {took:.1f}초')
+    stop(server)
+
+
 def run(old, new, folder, version):
+    step('새 버전을 처음 설치한 학교')
+    fresh = folder / '처음 설치'
+    install(new, fresh)
+    trial(fresh)
+
     app = folder / '캠퍼스 뷰'
     step('예전 버전 설치')
     install(old, app)

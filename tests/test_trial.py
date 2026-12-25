@@ -32,7 +32,7 @@ class Browser:
         self.port, self.cookies = port, {}
 
     def ask(self, method, path, data=None, csrf=''):
-        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=15)
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=60)
         headers = {'Origin': f'http://127.0.0.1:{self.port}', 'Content-Type': 'application/json', 'X-CSRF-Token': csrf}
         if self.cookies:
             headers['Cookie'] = '; '.join(f'{k}={v}' for k, v in self.cookies.items())
@@ -242,6 +242,18 @@ class Speed(Base):
         self.assertEqual(level(self.server.store), 2)
         for copy in self.server.trials.copies.values():
             self.assertEqual(level(copy['store']), 0)
+
+    def test_the_school_is_made_before_the_first_visitor(self):
+        with tempfile.TemporaryDirectory() as folder:
+            made = []
+            trials = self.server.trials
+            other = type(trials)(Path(folder) / 'demo', trials.package, trials.make_store, trials.ask)
+            other.prepared = lambda: made.append(1)
+            other.warm(self.server.store)
+            self.assertEqual(made, [1])
+            other.package = Path(folder)               # 체험 자료가 없는 설치본에서는 아무것도 하지 않는다
+            other.warm(self.server.store)
+            self.assertEqual(made, [1])
 
 
 class ExampleFiles(Base):

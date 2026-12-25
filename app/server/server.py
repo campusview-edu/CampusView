@@ -1312,6 +1312,7 @@ def main():
     print(f'CampusView {version}: {"https" if server.tls else "http"}://localhost:{server.server_port} (bind={args.host})', flush=True)
     print('First administrator: open the administrator menu on this server via localhost.', flush=True)
     threading.Thread(target=backups.run_daily, args=(server.store.path, backups.folder_for(server.store.path, ROOT)), daemon=True).start()
+    threading.Thread(target=server.trials.warm, args=(server.store,), daemon=True).start()
     threading.Thread(target=faults.run, args=(server.store,), daemon=True).start()
     try:
         server.serve_forever()

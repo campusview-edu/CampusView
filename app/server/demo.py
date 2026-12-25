@@ -67,13 +67,20 @@ class Trials:
             folder = self.root / f'school-{secrets.token_hex(8)}'
             folder.mkdir(parents=True)
             store = self.make_store(folder / 'campus.sqlite3')
-            people = fill(store, self.ask, json.loads((self.package / 'demo.json').read_text(encoding='utf-8')))
-            with store.connect() as db:
+            with store.connect() as db:              # 열어 두면 요청 백여 번마다 -wal 파일을 만들고 지우지 않습니다(윈도우에서 느림)
+                people = fill(store, self.ask, json.loads((self.package / 'demo.json').read_text(encoding='utf-8')))
                 db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
             old, self.built = self.built, (today, folder, people)
             if old:
                 shutil.rmtree(old[1], ignore_errors=True)
             return self.built
+
+    def warm(self, store):
+        """Make the prepared school while the server starts, so that the first visitor does not wait for it."""
+        with store.connect() as db:
+            wanted = self.available() and (shown(db) or not db.execute('SELECT 1 FROM admins').fetchone())
+        if wanted:
+            self.prepared()
 
     # -------------------------------------------------------------- one browser's copy
     @staticmethod

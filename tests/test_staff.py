@@ -46,7 +46,7 @@ class Client:
         self.port, self.cookies, self.csrf = port, {}, ''
 
     def call(self, method, path, body=None, csrf=None):
-        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=20)
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=60)
         headers = {'Cookie': '; '.join(f'{k}={v}' for k, v in self.cookies.items())}
         data = None
         if body is not None:

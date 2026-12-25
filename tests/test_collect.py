@@ -318,10 +318,11 @@ class Tables(CollectBase):
     def test_form_is_filled_and_joined(self):
         a, b, c = self.teacher('T001'), self.teacher('T002'), self.teacher('T003')
         form = [['2027 동아리 계획'], HEAD, ['예) 탐구반', '20']]
-        out = self.ok(self.make(a, 'table', form=b64(self.xlsx(form)), formName='동아리.xlsx'))
+        sent = self.xlsx(form)                    # 파일 안에 만든 시각이 있어, 다시 만들어 비교하면 가끔 다르다
+        out = self.ok(self.make(a, 'table', form=b64(sent), formName='동아리.xlsx'))
         iid = out['id']
         self.assertEqual((out['head'], out['columns']), (2, HEAD))
-        self.assertEqual(b.get(f'/api/collect/form.xlsx?id={iid}'), (200, self.xlsx(form)))
+        self.assertEqual(b.get(f'/api/collect/form.xlsx?id={iid}'), (200, sent))
         self.assertEqual(self.ok(self.fill(b, iid, form[:2] + [form[2], ['바둑반', '12'], [], ['=1+1', '-3']]))['count'], 2)
         self.ok(self.fill(c, iid, form[:2] + [['+82 합창', '@SUM(A1)']]))
         blob, sheets = self.result(a, iid)
