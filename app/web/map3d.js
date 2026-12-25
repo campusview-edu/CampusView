@@ -8,7 +8,7 @@ window.Map3D = (() => {
   const FH = 3.6, WALL = 0.3;
   const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
   const C = Object.fromEntries(Object.entries({ wall: '#efe7da', wallIn: '#f6f1e8', slab: '#b9b3a8', glass: '#6f93b5', frame: '#f8fafc', roof: '#46566b', desk: '#d9a566', chair: '#6b7f97',
-    metal: '#8b98a8', dark: '#27313f', white: '#f7f8fa', board: '#3f6b57', grass: '#a3c285', soil: '#a58a6c', trunk: '#8a6a4b', leaf: '#6f9e5a', leaf2: '#88b36d', stand: '#cbd3dd',
+    metal: '#8b98a8', dark: '#27313f', white: '#f7f8fa', board: '#3f6b57', grass: '#a3c285', soil: '#a58a6c', trunk: '#8a6a4b', bench: '#a9794c', leaf: '#6f9e5a', leaf2: '#88b36d', stand: '#cbd3dd',
     base: '#cfc8bb', trim: '#ece2d0', stone: '#a89b88', paver: '#b9a68a', curb: '#cfc4b0', asphalt: '#7b7f89', seat: '#5f8f9e', metalRoof: '#9aa196', soil2: '#8d6b4c', track: '#96442f', lawn: '#7fae5b', lawn2: '#8fbc68', sand: '#e6cfa0', line: '#fbfaf2', court: '#5f93a8', shrub: '#5f9a4a', shrub2: '#9ac45f', conn: '#a9cbe8', pole: '#e5e9ef' }).map(([k, v]) => [k, rgb(v)]));
   const ROOT = () => document.getElementById('stage3d');
   let picker = null, placing = null, marks = null, needFit = false, auto = false, focus = null, seen = '', watcher = null;
@@ -467,8 +467,18 @@ window.Map3D = (() => {
     }
     // 건물 앞 화단: 문과 길, 다른 시설을 피해 남쪽 벽을 따라 심습니다.
     let bushes = 0; for (const b of solid) if (BLDGS.includes(b)) for (let x = b.x + .8; x < b.x + b.w - .6 && bushes < 700; x += .62) { const z = b.y + b.d + .85 + rnd() * .35; if (occupied(x, z, .3) || doors.some(d => Math.hypot(d.x - x, d.z - z) < d.w / 2 + 1.8) || [...hard, ...roads].some(f => within(f, x, z, .5))) continue; shrub(x, z, .36 + rnd() * .22, rnd() * .7); bushes++; }
+    // 정문 길가의 등과 벤치: 꾸밈입니다. 건물과 다른 시설, 갈라진 길은 비웁니다.
+    const extras = []; for (const r of roads) {
+      const wide = r.w >= r.d, len = Math.max(r.w, r.d), at = (u, v) => wide ? [r.x + u, r.y + r.d / 2 + v] : [r.x + r.w / 2 + v, r.y + u], half = Math.min(r.w, r.d) / 2;
+      const clear = ([x, z]) => !occupied(x, z, .8) && ![...places, ...roads].some(f => f !== r && within(f, x, z, .9)), put = (x, y, z, p, h, q, c) => wide ? g.box(x, y, z, p, h, q, c) : g.box(x, y, z, q, h, p, c);
+      for (let u = 6, k = 0; u < len - 4; u += 6.5, k++) {
+        const side = k % 4 < 2 ? 1 : -1, [x, z] = at(u, side * (half + .75)); if (!clear([x, z])) continue; extras.push([x, z]);
+        if (k % 2) { put(x, .4, z, 1.7, .07, .46, C.bench); for (const s of [-.65, .65]) wide ? g.box(x + s, 0, z, .08, .4, .4, C.metal) : g.box(x, 0, z + s, .4, .4, .08, C.metal); const [bx, bz] = at(u, side * (half + 1)); put(bx, .6, bz, 1.7, .32, .06, C.bench); }
+        else { g.cyl(x, 0, z, .16, .16, .12, C.stone); g.cyl(x, .1, z, .055, .055, 2.9, C.dark); g.ball(x, 3.15, z, .24, C.white); }
+      }
+    }
     // 나무: 부지 가장자리를 따라 한 줄, 안쪽은 드문드문, 부지 밖은 멀리 옅게.
-    const spots = [], plant = (x, z, k) => { if (occupied(x, z, 3.4) || [...places, ...roads].some(f => within(f, x, z, 1.6)) || spots.some(p => Math.hypot(p[0] - x, p[1] - z) < 3.6)) return; spots.push([x, z, k * (.8 + rnd() * .35)]); };
+    const spots = [], plant = (x, z, k) => { if (occupied(x, z, 3.4) || [...places, ...roads].some(f => within(f, x, z, 1.6)) || extras.some(p => Math.hypot(p[0] - x, p[1] - z) < 2.4) || spots.some(p => Math.hypot(p[0] - x, p[1] - z) < 3.6)) return; spots.push([x, z, k * (.8 + rnd() * .35)]); };
     const gap = Math.max(6.4, (S.w + S.d) / 34); for (let x = S.x + 3; x < S.x + S.w - 2; x += gap) { plant(x + rnd(), S.y + 2.6, 1); plant(x + rnd(), S.y + S.d - 2.6, 1); } for (let z = S.y + 8; z < S.y + S.d - 6; z += gap) { plant(S.x + 2.6, z + rnd(), 1); plant(S.x + S.w - 2.6, z + rnd(), 1); }
     for (let i = 0; i < 40; i++) plant(S.x + 3 + rnd() * (S.w - 6), S.y + 3 + rnd() * (S.d - 6), .9);
     // 넓은 빈터에는 두세 그루씩 모아 심습니다. 넓이에 맞추고 많아도 여덟 무리입니다.
