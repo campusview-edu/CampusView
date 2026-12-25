@@ -170,7 +170,8 @@
       el(id).onclick = e => {
         const b = e.target.closest('button'); if (!b) return;
         if (b.hasAttribute('data-su-admin')) return location.assign('/welcome.html');
-        if (b.hasAttribute('data-su-go')) return open();
+        if (b.hasAttribute('data-su-new')) return open('newyear');
+        if (b.hasAttribute('data-su-go')) return open(at === 'newyear' ? next('') : '');
         if (b.dataset.suHide) save({ hidden: b.dataset.suHide === '1' });
       };
     }
@@ -192,7 +193,7 @@
     const text = `<div><b>학교 시작하기 ${done}/${total}</b><p>${on ? `다음 단계는 「${h(STEPS[on].t)}」입니다.` : done === total ? '모든 단계를 끝냈습니다.' : '남은 단계는 모두 나중으로 미뤄 두었습니다.'}</p></div>`;
     home.hidden = info.hidden || !on;
     home.innerHTML = `${text}<div class="ui-row-actions"><button type="button" data-su-hide="1">홈에서 숨기기</button><button type="button" class="primary" data-su-go>이어서 하기</button></div>`;
-    if (adm) { adm.hidden = false; adm.innerHTML = `${text}<div class="ui-row-actions">${info.hidden && on ? '<button type="button" data-su-hide="0">홈에 다시 보이기</button>' : ''}<button type="button" data-su-go>단계 보기</button></div>`; }
+    if (adm) { adm.hidden = false; adm.innerHTML = `${text}<div class="ui-row-actions">${info.hidden && on ? '<button type="button" data-su-hide="0">홈에 다시 보이기</button>' : ''}<button type="button" data-su-new>새 학년 준비</button><button type="button" data-su-go>단계 보기</button></div>`; }
   }
   async function load() {
     if (!auth().authenticated) info = null;
