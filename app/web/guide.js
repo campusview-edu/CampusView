@@ -48,7 +48,7 @@
       { inside: true, go: () => document.querySelector('#setMenu [data-sec="backup"]')?.click(), at: ['#bkBox'], t: '백업', d: '하루에 한 번 저절로 만듭니다. 폴더 전체를 가끔 다른 PC나 USB에도 복사해 두세요.' },
       { go: click('planNav'), at: ['#plan'], t: '학교 지도 만들기', d: '도면을 올리고, 제미나이나 GPT가 준 답변을 붙여 넣으면 건물과 교실의 초안이 됩니다.' },
       { go: click('sceneNav'), at: ['#editModeToggle'], t: '지도 고치기', d: '[편집 모드]를 누르면 구조·실내·부지를 고치는 단추가 나옵니다.' },
-      { at: ['#placeStart'], t: '기기와 CCTV 놓기', d: '목록에서 지도로 끌어 놓습니다. CCTV는 천장이나 벽, 구석에도 붙습니다.' },
+      { go: () => { el('sceneNav')?.click(); if (!body.classList.contains('edit-mode')) el('editModeToggle')?.click(); }, at: ['#placeStart'], t: '기기와 CCTV 놓기', d: '목록에서 지도로 끌어 놓습니다. CCTV는 천장이나 벽, 구석에도 붙습니다.' },
       { go: () => window.CampusStaff?.open('admin'), at: ['#staffDialog'], t: '선생님 명단', d: '명렬 엑셀을 올리고 첫 비밀번호를 한 번에 정합니다. 선생님마다 따로 승인할 필요는 없습니다.' },
       { go: click('timetableNav'), at: ['#ttDialog .tt-tabs', '#ttDialog'], t: '시간표 올리기', d: '「관리」 탭에서 NEIS에서 받은 엑셀을 올려 확인한 뒤 확정합니다.' },
     ],

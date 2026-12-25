@@ -12,7 +12,7 @@
 <p id="plTip"></p><div class="pl-find"><input id="plSearch" type="search" placeholder="번호·이름·실 검색" aria-label="배치할 기록 검색"><label><input id="plAll" type="checkbox"> 배치된 것도</label></div>
 <ul id="plList"></ul><div id="plDetail" hidden></div><p id="plStatus" role="status"></p><div class="pl-foot"><button type="button" id="plUndo">되돌리기</button><button type="button" id="plCancel">취소</button><button type="button" class="primary" id="plSave">저장</button></div>`;
   el('stage3d').append(panel);
-  const start = document.createElement('button'); start.type = 'button'; start.id = 'placeStart'; start.textContent = '끌어서 배치'; start.dataset.adminOnly = ''; el('bar3d').prepend(start);
+  const start = document.createElement('button'); start.type = 'button'; start.id = 'placeStart'; start.textContent = '끌어서 배치'; start.dataset.adminOnly = ''; document.querySelector('.edit-tools').prepend(start);
 
   const devices = () => D().items().map(d => { const key = `${d.type}|${d.id}`; return { ...d, key, ...S.moved.get(key) }; });
   const isPlaced = d => typeof d.x === 'number' && typeof d.y === 'number' && typeof d.f === 'number';
@@ -28,7 +28,7 @@
     busy = true; try { await D().reload(); } catch { toast('기기 목록을 읽지 못했습니다. CCTV만 배치할 수 있습니다.'); } busy = false;
     for (const [id, v] of [['search', ''], ['monitorFilter', 'all'], ['positionFilter', 'all'], ['statusFilter', 'all']]) el(id).value = v;
     el('markers').checked = true; S = { before: snapshot(), moved: new Map(), undo: [], tab: document.body.classList.contains('no-cctv') ? 'device' : 'cctv', how: 'auto', sel: null, armed: false };
-    panel.hidden = false; document.querySelector('.viewer').classList.add('placing-on'); start.disabled = true; M().setPlacing(hook); M().refit(); say(floor === 'all' && !M().getExplode() ? '실내에 놓으려면 층을 고르거나 「층 벌리기」를 켜세요.' : ''); refresh();
+    panel.hidden = false; document.querySelector('.viewer').classList.add('placing-on'); start.disabled = true; M().setPlacing(hook); M().refit(); say(floor === 'all' && !M().getExplode() ? '실내에 놓으려면 층을 고르거나 「보기 설정」의 「층 벌리기」를 켜세요.' : ''); refresh();
   }
   function end() { S = null; pins._shape = ''; drag?.stop(); panel.hidden = true; pins.innerHTML = ''; document.querySelector('.viewer').classList.remove('placing-on'); start.disabled = false; M().setPlacing(null); M().refit(); render(); }
   function cancel() { if (count() && !confirm(`저장하지 않은 배치 ${count()}건을 버릴까요?`)) return; const before = S.before; restoreSnapshot(before); end(); }
@@ -58,7 +58,7 @@
     else S.moved.set(S.sel, { x: null, y: null, roomId: '' });
     say('지도에서 뺐습니다. 기록은 그대로 있습니다.'); refresh();
   }
-  const why = hit => hit?.blocked ? (S.tab === 'cctv' ? '공중 통로 바깥벽에는 붙일 수 없습니다.' : '건물 안에 놓으려면 층을 고르거나 「층 벌리기」를 켜세요.') : floor === 'all' && !M().getExplode() ? '놓을 수 없는 자리입니다. 실내는 층을 고르거나 「층 벌리기」를 켜세요.' : '지금 보이는 층의 건물 안에 놓으세요.';
+  const why = hit => hit?.blocked ? (S.tab === 'cctv' ? '공중 통로 바깥벽에는 붙일 수 없습니다.' : '건물 안에 놓으려면 층을 고르거나 「보기 설정」의 「층 벌리기」를 켜세요.') : floor === 'all' && !M().getExplode() ? '놓을 수 없는 자리입니다. 실내는 층을 고르거나 「보기 설정」의 「층 벌리기」를 켜세요.' : '지금 보이는 층의 건물 안에 놓으세요.';
 
   // ---------------------------------------------------------------- 끌기
   function grab(e, id, fromPin) {

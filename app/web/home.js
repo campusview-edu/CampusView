@@ -22,7 +22,7 @@
   body.view-home main>*:not(#homeView):not(dialog):not(#connectionNotice):not(#saveRecovery):not(footer),
   body.view-admin main>*:not(#adminView):not(dialog):not(#connectionNotice):not(#saveRecovery):not(footer){display:none!important}
   body:not(.view-home) #homeView,body:not(.view-admin) #adminView,body:not(.view-map) #mapSideTools{display:none}
-  body:not(.edit-mode) :is(#add,#editSite,#editInterior,#editLayout,#undo,#cameraRecallForm){display:none!important}
+  body:not(.edit-mode) :is(.edit-tools,#cameraRecallForm){display:none!important}
   #editModeToggle[aria-pressed=true]{background:#fef3c7;border-color:#f59e0b;color:#92400e;font-weight:600}
   body.no-staff :is(#staffNav,#staffLoginButton,[data-feature=staff]),
   body.no-timetable :is(#timetableNav,#hoursNav,#makerNav,[data-feature=timetable]),
@@ -118,13 +118,18 @@
   </section>`);
 
   // 지도 화면 위 「편집 모드」 단추 하나로 관리자 편집 단추를 모읍니다.
-  el('add')?.insertAdjacentHTML('beforebegin', '<button data-admin-only id="editModeToggle" aria-pressed="false" title="관리자 편집 단추 보이기">편집 모드</button>');
+  el('panView')?.insertAdjacentHTML('beforebegin', '<button data-admin-only id="editModeToggle" aria-pressed="false" title="관리자 편집 단추 보이기">편집 모드</button>');
   function setEdit(on) {
     on = !!on && isAdmin();
     body.classList.toggle('edit-mode', on);
     el('editModeToggle')?.setAttribute('aria-pressed', String(on));
   }
   el('editModeToggle').onclick = () => setEdit(!body.classList.contains('edit-mode'));
+
+  // 「보기 설정」은 펼침 상자입니다. 바깥을 누르거나 Esc를 누르면 접습니다.
+  const pop = el('bar3d');
+  document.addEventListener('pointerdown', e => { if (pop?.open && !pop.contains(e.target)) pop.open = false; }, true);
+  document.addEventListener('keydown', e => { if (e.key !== 'Escape' || !pop?.open) return; e.preventDefault(); e.stopPropagation(); pop.open = false; pop.querySelector('summary').focus(); }, true);
 
   // ---------------------------------------------------------------- 화면 전환 (#home · #map · #admin)
   const VIEWS = { home: 'homeNav', map: 'sceneNav', admin: 'adminNav' };

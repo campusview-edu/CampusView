@@ -213,19 +213,38 @@ body .sw-card header{display:flex;flex-wrap:wrap;justify-content:flex-start;alig
 /* 학교 지도: CCTV 수는 카드 대신 한 줄로 */
 body .stats{display:flex;flex-wrap:wrap;gap:var(--spacing-1) var(--spacing-6);margin:0 0 var(--spacing-3)}
 body .stats>div{display:flex;align-items:baseline;gap:var(--spacing-2);padding:0;border:0;background:none}body .stats strong{font-size:var(--font-size-base);font-weight:600}body .stats :is(span,small){color:var(--color-text-secondary)}body .stats small{display:none}
-.viewer-bar:has(#view3d.selected) #reset{display:none}
+/* 지도 위는 한 줄: 보는 방식 · 층 · 보기 단추. 편집 단추는 「편집 모드」를 켤 때만 다음 줄에 나옵니다 */
+.map-state{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--spacing-1) var(--spacing-6);margin:0 0 var(--spacing-3);font-size:var(--font-size-sm);color:var(--color-text-secondary)}
+.map-state #viewLabel{color:var(--color-text-primary);font-weight:600}.map-state #layerSummary{margin:0}body .map-state .stats{margin:0}
+body .viewer-bar{position:relative;z-index:8;flex-wrap:wrap;justify-content:flex-start;gap:var(--spacing-2) var(--spacing-3);padding:var(--spacing-2) var(--spacing-3)}
+.viewer-bar .floor-layers{flex:1 1 0;min-width:min(100%,320px);gap:var(--spacing-1)}body .floor-layers button{min-width:0}
+.map-tools,body .viewer-bar .edit-tools{display:flex;align-items:center;gap:var(--spacing-1)}.map-tools{margin-left:auto}
+body .viewer-bar .edit-tools{flex:1 0 100%;flex-wrap:wrap;padding-top:var(--spacing-2);border-top:1px solid var(--color-border)}
+.viewer:not(:has(.is3d)) #placeStart{display:none}
+.bar3d{position:relative}.bar3d>summary{display:flex;align-items:center;min-height:32px;padding:0 var(--spacing-3);border:1px solid var(--color-border-control);border-radius:var(--radius-element);background:var(--color-background-surface);color:var(--color-text-primary);white-space:nowrap;cursor:pointer;list-style:none}
+.bar3d>summary::-webkit-details-marker{display:none}.bar3d>summary:hover,.bar3d[open]>summary{background:var(--color-background-hover)}
+.bar3d-pop{position:absolute;right:0;top:calc(100% + var(--spacing-1));display:grid;gap:var(--spacing-3);width:min(340px,86vw);max-height:60vh;overflow:auto;padding:var(--spacing-4);border:1px solid var(--color-border);border-radius:var(--radius-container);background:var(--color-background-surface);box-shadow:var(--shadow-med)}
+.bar3d-pop label{display:flex;align-items:center;gap:var(--spacing-2);white-space:nowrap}body .bar3d-pop input[type=checkbox]{flex:none;width:auto;margin:0}.bar3d-pop select{width:auto}body .view-tabs button:not(.selected){color:var(--color-text-secondary)}.bar3d-pop :is(small,output){color:var(--color-text-secondary);font-size:var(--font-size-sm)}.bar3d-pop select{margin-left:auto}.bar3d-pop .explode3d input{flex:1}
+.g3d-dev{white-space:nowrap}
 body #rows small.wish{color:var(--color-text-accent)}body #rows .pill{padding:0;background:none;color:var(--color-text-secondary)}body #rows .pill.unknown{color:var(--color-text-warning);font-weight:600}
 :is(#placePanel,#pins3d) img{pointer-events:none}/* 그림이 잡히면 브라우저의 그림 끌기가 배치를 가로챕니다 */
 #placePanel i img{width:20px;height:20px;display:block}#pins3d .pl-pin img{width:18px;height:18px;display:block;margin:auto}
 body #hmTodo{border:0;background:var(--color-warning-muted);color:var(--color-text-warning)}
 
 /* 지도·CCTV 화면의 작은 글자(9~11px)를 읽히는 크기로 */
-body :is(.viewer-bar,.viewer-bar button,.viewer-bar>div:last-child button,.view-tabs button,.scene-caption,.hint,.viewer-footer,.floor-toolbar-title,.floor-toolbar-title span,.floor-layers button,.floor-layers button small,#layerSummary,.camera-recall,.stats span,.stats small,.list-heading h3 span,.filters select,table,td button,.source-box,.help,#editBanner){font-size:var(--font-size-sm)!important}
+body :is(.viewer-bar,.viewer-bar button,.viewer-bar>div:last-child button,.view-tabs button,.scene-caption,.hint,.viewer-footer,.floor-layers button,.floor-layers button small,#layerSummary,.camera-recall,.stats span,.stats small,.list-heading h3 span,.filters select,table,td button,.source-box,.help,#editBanner){font-size:var(--font-size-sm)!important}
 body :is(.scene-caption small,.compass,.compass small,td small){font-size:var(--font-size-sm);color:var(--color-text-secondary)}
 body table:not(.tt-grid):not(.tt-wide table):not(.tt-mini table) th{color:var(--color-text-secondary)}
 body :is(.viewer-bar button,.view-tabs button,td button,.floor-layers button){min-height:32px;padding:0 var(--spacing-3)}
 body :is(.viewer,.list-section){border-color:var(--color-border);border-radius:var(--radius-container)}
 
+
+@media(max-width:760px){
+.viewer-bar .floor-layers{order:3;flex:1 0 100%;flex-wrap:nowrap;overflow-x:auto}.floor-layers button{flex:none}.map-tools{position:relative;flex-wrap:wrap;margin:0}.edit-tools{order:4}
+.bar3d{position:static}body .viewer-bar .map-tools button,.bar3d>summary{padding:0 var(--spacing-2)}.bar3d-pop{right:auto;left:0}
+#mapSideTools{display:flex;flex-wrap:wrap}#mapSideTools>*{flex:1 0 100%}#mapSideTools>label:has([type=checkbox]){flex:1 0 44%}/* 두 칸으로 놓아 지도를 위로 올립니다 */
+#mapSideTools #floors{display:none}/* 지도 바로 위에 같은 층 단추가 있습니다 */
+}
 
 /* 시간표 */
 body .tt-grid,body .tt-grid td b{font-size:var(--font-size-base)}body .tt-grid td small{font-size:var(--font-size-sm)}

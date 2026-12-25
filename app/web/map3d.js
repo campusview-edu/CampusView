@@ -960,7 +960,6 @@ precision highp float;in vec3 P;${CUT}void main(){if(gone(P))discard;}`;
     document.getElementById('cut3d').addEventListener('change', e => { view.cut = e.target.checked; dirty = true; });
     document.getElementById('explode3d')?.addEventListener('input', e => { setExplode(e.target.value); });
     document.getElementById('quality3d')?.addEventListener('change', e => { setQuality(e.target.value, true); }); syncQualityUI();
-    document.getElementById('reset3d').addEventListener('click', () => { needFit = room ? 'room' : 'home'; dirty = true; });
     for (const [id, go] of [['room3dPrev', () => stepRoom(-1)], ['room3dNext', () => stepRoom(1)], ['room3dClose', leaveRoom], ['room3dMore', () => window.CampusRooms?.open({ key: room.key })], ['room3dPlan', () => window.CampusDeviceMap?.openRoom(room.key)]]) document.getElementById(id)?.addEventListener('click', () => { if (room) go(); });
     document.addEventListener?.('keydown', e => { if (e.key === 'Escape' && room && active && !document.querySelector('dialog[open]')) leaveRoom(); });
     document.getElementById('labels').addEventListener('change', () => { dirty = true; });
@@ -996,7 +995,7 @@ precision highp float;in vec3 P;${CUT}void main(){if(gone(P))discard;}`;
     const dt = Math.min((now - drawnAt) / idle, 400); drawnAt = now; if (!running) { slowSince = 0; return; }
     pace = pace * .85 + dt * .15; if (pace < 34) { slowSince = 0; return; }
     if (moving > .5) { moving = Math.max(.5, moving * .8); pace = 24; return; }
-    slowSince ||= now; if (quality === 'high' && !chosen && now - slowSince > 1200) { setQuality('low'); toast('지도가 느려 저품질로 바꿨습니다. 지도 위 「화면 품질」에서 다시 고를 수 있습니다.'); }
+    slowSince ||= now; if (quality === 'high' && !chosen && now - slowSince > 1200) { setQuality('low'); toast('지도가 느려 저품질로 바꿨습니다. 지도 위 「보기 설정」에서 다시 고를 수 있습니다.'); }
   }
   let slowSince = 0, idle = 9;   // idle: 마지막으로 그린 뒤 지나간 차례 수
   function unavailable() {
@@ -1053,7 +1052,7 @@ precision highp float;in vec3 P;${CUT}void main(){if(gone(P))discard;}`;
     if (!same) dirty = true;
   }
   // furnitureGeo·textureLayers는 자동 시험(tests/test_map3d.py)이 가구 모양을 확인할 때 씁니다.
-  return { open, close, sync, start, supported, picked: () => { auto = false; }, refit: () => { needFit = 'home'; dirty = true; }, setEditing, setPlacing, placeHit, placeAt, snapMount, floorHit, devPoint, toScreen: p => VP && toScreen(p), redraw: () => { dirty = true; }, focusPoints, frameView, hitPart, placeLabels, get active() { return active; }, furnitureGeo: (kind, w, d) => furnitureGeo(kind, w, d).a, placeFurniture: (it, q) => { const g = new Geo(); putFurniture(g, it, q, 0); return g.a; }, textureLayers: LAYERS, stride: STRIDE, roomKind, kindGeo: (kind, w, d) => { const g = new Geo(); furnishKind(g, kind, 0, 0, w, d, 0); return g.a; }, heightOf, shadowFor, viewFor, clipFor, maxDist, floorY, floorGeo: (b, f, c) => { const g = floorGeo(b, f, c); return g.base.a.concat(g.full.a, g.low.a); }, wallGeo: (b, f, side, c) => wallGeo(b, f, typeof side === 'string' ? outline(b).find(s => s.side === side) : side, c).a,
+  return { open, close, sync, start, supported, picked: () => { auto = false; }, refit: stay => { needFit = stay && room ? 'room' : 'home'; dirty = true; }, setEditing, setPlacing, placeHit, placeAt, snapMount, floorHit, devPoint, toScreen: p => VP && toScreen(p), redraw: () => { dirty = true; }, focusPoints, frameView, hitPart, placeLabels, get active() { return active; }, furnitureGeo: (kind, w, d) => furnitureGeo(kind, w, d).a, placeFurniture: (it, q) => { const g = new Geo(); putFurniture(g, it, q, 0); return g.a; }, textureLayers: LAYERS, stride: STRIDE, roomKind, kindGeo: (kind, w, d) => { const g = new Geo(); furnishKind(g, kind, 0, 0, w, d, 0); return g.a; }, heightOf, shadowFor, viewFor, clipFor, maxDist, floorY, floorGeo: (b, f, c) => { const g = floorGeo(b, f, c); return g.base.a.concat(g.full.a, g.low.a); }, wallGeo: (b, f, side, c) => wallGeo(b, f, typeof side === 'string' ? outline(b).find(s => s.side === side) : side, c).a,
     outline, openings, wallHidden, roofShown, followFloor, setCut: v => { view.cut = v; }, setQuality, getQuality: () => quality, setExplode, getExplode: () => view.explode, explodeGap, floorTag, floorLabels, roomLabels, camPoint, visibleCameras, partGeo, deviceGroups, getView: () => ({ ...view }), enterRoom, leaveRoom, stepRoom, roomAt, roomYaw, roomView, roomCut, getRoom: () => room && room.key };
 })();
 window.Map3D.start();
