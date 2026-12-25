@@ -27,7 +27,7 @@ import secrets
 import time
 from datetime import date, datetime, timedelta, timezone
 
-staff = loans = None      # set by server.py
+staff = loans = bell = None      # set by server.py
 NOW = None            # tests pin the local clock
 
 DAY_HOUR = 8
@@ -223,7 +223,7 @@ def view(db, uid):
     rows = db.execute('''SELECT i.*, p.done_at, p.acked, p.staff_id AS mine FROM rm_items i
                          LEFT JOIN rm_people p ON p.item_id=i.id AND p.staff_id=?
                          WHERE i.owner=? OR p.staff_id IS NOT NULL ORDER BY i.due_date, i.due_time, i.title''', (uid, uid)).fetchall()
-    alerts, items = news_of(db, uid), []
+    alerts, items = bell.alerts(db, uid, t) + news_of(db, uid), []
     for r in rows:
         people = [{'id': x['staff_id'], 'name': names.get(x['staff_id'], '(명렬에 없음)'), 'done': bool(x['done_at']), 'seen': bool(x['acked'])}
                   for x in db.execute('SELECT * FROM rm_people WHERE item_id=? ORDER BY staff_id', (r['id'],))]
@@ -243,7 +243,7 @@ def view(db, uid):
         key = alert_key(r, stage)
         alerts.append({'key': key, 'id': r['id'], 'title': r['title'], 'note': r['note'], 'dateText': item['dateText'], 'when': item['when'],
                        'owner': item['owner'], 'own': own, 'over': item['over'], 'acked': key in r['acked'].split(',')})
-    return {'alerts': alerts, 'count': sum(1 for a in alerts if not a['acked']), 'items': items}
+    return {'alerts': alerts, 'count': sum(1 for a in alerts if not a['acked']), 'items': items, 'bell': bell.state(db, uid)}
 
 
 # ------------------------------------------------------------------ writes (the same for the web and the tray)
@@ -260,11 +260,15 @@ def write(db, uid, action, data):
         if not isinstance(keys, list) or not 1 <= len(keys) <= 200 or any(not isinstance(k, str) or not KEY.fullmatch(k) for k in keys):
             raise ValueError('확인할 알림을 골라 주세요.')
         db.executemany('UPDATE rm_news SET acked=1 WHERE id=? AND staff_id=?', [(k, uid) for k in keys])
+        bell.ack(db, uid, keys, local_now())
         for a in view(db, uid)['alerts']:
             if a['key'] in keys and not a['acked']:
                 row = db.execute('SELECT acked FROM rm_people WHERE item_id=? AND staff_id=?', (a['id'], uid)).fetchone()
                 kept = [k for k in row['acked'].split(',') if k][-MAX_LEADS:] + [a['key']]
                 db.execute('UPDATE rm_people SET acked=? WHERE item_id=? AND staff_id=?', (','.join(kept), a['id'], uid))
+        return None
+    if action == 'bell':
+        bell.choose(db, uid, data.get('minutes'))
         return None
     if action == 'save':
         rid = data.get('id')

@@ -69,6 +69,9 @@ reminders.bind(staff)
 swaps.reminders = timetable.reminders = reminders      # timetable changes are told through the teachers' notices
 hours = _module('hours')
 hours.bind(timetable, staff, swaps)
+bell = _module('bell')
+bell.bind(timetable, swaps, hours, features)
+reminders.bell = bell          # a teacher's notices also hold the lesson about to start
 bookings = _module('bookings')
 bookings.bind(timetable, staff, swaps, reminders, features)
 bookings.hours = swaps.hours = hours
@@ -432,6 +435,7 @@ class Store:
             bookings.initialize(db)
             faults.initialize(db)
             loans.initialize(db)
+            bell.initialize(db)
             alerts.initialize(db)
             reminders.initialize(db)
             pcs.initialize(db)

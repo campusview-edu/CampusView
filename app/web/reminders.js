@@ -96,7 +96,15 @@
           : '<p>번호를 받으면 프로그램에 붙여 넣을 글자가 나옵니다.</p><div class="ui-bar"><button type="button" class="primary" data-rm="code">연결 번호 받기</button></div>'}</section>
       <section class="ui-section"><h2>연결된 PC</h2>
         ${info.devices.length ? `<ul class="ui-rows">${info.devices.map(d => `<li class="ui-row wide"><div><b>${h(d.name)}</b><small>마지막 확인 ${h(new Date(d.seenAt).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' }))}</small></div>
-          <div class="ui-row-actions"><button type="button" class="ui-danger" data-device="${h(d.id)}">연결 끊기</button></div></li>`).join('')}</ul>` : '<p class="ui-empty">연결된 PC가 없습니다.</p>'}</section>`;
+          <div class="ui-row-actions"><button type="button" class="ui-danger" data-device="${h(d.id)}">연결 끊기</button></div></li>`).join('')}</ul>` : '<p class="ui-empty">연결된 PC가 없습니다.</p>'}</section>${bellBox()}`;
+  }
+  // 수업 전 알림: 서버가 그 몇 분 동안만 알림을 내므로 프로그램을 새로 받을 필요가 없습니다.
+  function bellBox() {
+    const b = info.bell; if (!b) return '';
+    return `<section class="ui-section"><h2>수업 전 알림</h2><p>내 수업이 시작하기 전에 연결된 PC에 알려 줍니다. 교체와 보강도 반영합니다.</p>
+        ${b.ready ? `<label class="ui-field">언제 알릴까요<select id="rmBell">${b.choices.map(n => `<option value="${n}" ${n === b.minutes ? 'selected' : ''}>${n ? `${n}분 전` : '알리지 않기'}</option>`).join('')}</select></label>
+        <p class="ui-note">방학·휴일과 시험 날에는 알리지 않습니다. 전체 화면으로 수업 자료를 띄운 동안에는 창이 뜨지 않습니다.</p>`
+      : '<p class="ui-empty">시간표와 교시 시작 시각이 있어야 쓸 수 있습니다. 관리자나 시간표 담당 선생님이 시간표 설정에서 시각을 적으면 켤 수 있습니다.</p>'}</section>`;
   }
 
   // ---------------------------------------------------------------- 만들기·고치기
@@ -169,6 +177,11 @@
     else if (what === 'copy') { el('rmCode').select(); document.execCommand('copy'); toast('복사했습니다. 프로그램의 주소 칸에 붙여 넣으세요.'); }   // http 주소에서는 navigator.clipboard를 쓸 수 없습니다
   }
   ui.dialog.addEventListener('click', click);
+  ui.dialog.addEventListener('change', e => {
+    if (e.target.id !== 'rmBell') return;
+    const n = +e.target.value;
+    act(async () => { await send('bell', { minutes: n }); toast(n ? `수업 ${n}분 전에 알려 드립니다.` : '수업 전 알림을 껐습니다.'); });
+  });
   el('hmDeadlines')?.addEventListener('click', click);
 
   async function open(which) {
