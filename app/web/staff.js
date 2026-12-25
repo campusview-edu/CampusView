@@ -220,7 +220,7 @@
     if (t === 'seat') {
       el('staffDialog').close();
       if (me.staff && window.CampusDeviceMap?.findStaffSeat) return window.CampusDeviceMap.findStaffSeat(me.staff.id, me.staff.name);
-      el('seatSearch')?.focus(); return typeof toast === 'function' && toast('왼쪽 「자리 찾기」에 이름을 넣고 Enter를 누르세요.');
+      window.CampusHome?.seatFind(); return typeof toast === 'function' && toast('왼쪽 「자리 찾기」에 이름을 넣고 Enter를 누르세요.');
     }
     if (t === 'printer') { el('staffDialog').close(); return el('printerNav')?.click(); }
     if (t === 'staff') { tab = 'staff'; view = sub || 'list'; }

@@ -263,6 +263,7 @@
     else if (kind === 'room') { tab = 'room'; pick.room = id; }
     else if (kind === 'board') tab = 'board';
     else if (!target && myTeacher()) tab = 'mine';
+    else if (!target && isAdmin() && tab === 'mine') tab = 'board';       // 관리자는 자기 시간표가 없으니 전체판부터
     render();
   }
 

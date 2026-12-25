@@ -83,6 +83,11 @@
     let n = mapTools.nextSibling;
     while (n && !(n.classList && n.classList.contains('sidebar-bottom'))) { const next = n.nextSibling; mapTools.append(n); n = next; }
   }
+  // 휴대폰에서는 접어 두어 지도가 바로 보이게 합니다. 넓은 화면에서는 이 단추가 없습니다.
+  mapTools.insertAdjacentHTML('afterbegin', '<button type="button" id="mapToolsAll" aria-expanded="false">건물·표시·자리 찾기</button>');
+  const spreadTools = on => { mapTools.classList.toggle('open', on); el('mapToolsAll').setAttribute('aria-expanded', String(on)); };
+  const seatFind = () => { spreadTools(true); el('seatSearch')?.focus(); };
+  el('mapToolsAll').onclick = () => spreadTools(!mapTools.classList.contains('open'));
   ['markers', 'coverage', 'numbers'].forEach(id => el(id)?.closest('label')?.classList.add('hm-cctv'));
   ['seatLayerToggle', 'seatSearch'].forEach(id => el(id)?.closest('label')?.classList.add('hm-seat'));
   el('dvLayerToggle')?.closest('label')?.classList.add('hm-devlayer');
@@ -102,7 +107,7 @@
       <div class="hm-hero-acts"><button id="hmTodo" data-admin-only hidden>확인할 것 <b id="hmTodoCount">0</b>개</button><button type="button" class="ui-link" id="hmTidy" hidden>홈 정리</button><button type="button" class="ui-link" data-guide>화면 길라잡이</button></div></div>
     <section class="hm-card" id="hmToday" data-feature="timetable"></section>
     <div class="hm-search"><input id="hmSearch" type="search" autocomplete="off" aria-label="통합 검색" aria-controls="hmResults"
-      placeholder="선생님 이름·내선, 교실, 프린터, 기기 이름으로 찾기"><kbd aria-hidden="true" title="/ 키를 누르면 바로 찾을 수 있습니다">/</kbd><div id="hmResults" role="listbox" hidden></div></div>
+      placeholder="선생님, 내선, 교실, 프린터, 기기 찾기"><kbd aria-hidden="true" title="/ 키를 누르면 바로 찾을 수 있습니다">/</kbd><div id="hmResults" role="listbox" hidden></div></div>
     <nav class="hm-links" id="hmLinks" aria-label="바로 가기"></nav>
     <div class="hm-cols" id="hmCols">
       <div class="hm-main" id="hmMain"><section class="hm-card" id="hmDeadlines" data-feature="reminders"></section>
@@ -151,7 +156,10 @@
     if (v === 'home') { renderHome(); refreshData(); }
     if (v === 'admin') { renderAdmin(); refreshData(); loadPcs(); if (Date.now() - (loadBackup.at || 0) > 60000) { loadBackup.at = Date.now(); loadBackup(); } }
   }
-  const mark = () => document.querySelectorAll('.sidebar .nav').forEach(b => b.classList.toggle('active', b.id === (atList && view === 'map' ? 'cameraNav' : VIEWS[view])));
+  const mark = () => {
+    document.querySelectorAll('.sidebar .nav').forEach(b => b.classList.toggle('active', b.id === (atList && view === 'map' ? 'cameraNav' : VIEWS[view])));
+    window.CampusUI?.reveal();
+  };
   // 기능 화면(시간표·기한 알림 등)이 열려 있으면 그대로 두고, 아니면 지금 화면을 다시 그립니다.
   const refreshView = () => { if (window.CampusUI.current()) window.CampusUI.tidy(); else apply(view === 'home' && ['#admin', '#cctv'].includes(location.hash) ? location.hash.slice(1) : atList ? 'cctv' : view, true); };   // 새로 고친 화면은 로그인 확인이 늦게 끝나 홈에서 기다립니다
   function show(v) {
@@ -236,7 +244,7 @@
       { k: 'booking', t: '교실 예약', ok: window.CampusBookings?.usable(), go: () => window.CampusBookings.open() },
       { k: 'fault', t: '고장 신고', ok: window.CampusFaults?.usable(), go: () => window.CampusFaults.report() },
       { k: 'loan', t: '기기 빌리기', ok: window.CampusLoans?.canBorrow(), go: () => window.CampusLoans.borrow() },
-      { k: 'seat', t: '선생님 자리 찾기', f: 'seats', ok: true, go: () => { show('map'); later(() => el('seatSearch')?.focus()); } },
+      { k: 'seat', t: '선생님 자리 찾기', f: 'seats', ok: true, go: () => { show('map'); later(seatFind); } },
       nav('printerNav', 'printer', '프린터 연결', 'printers'), nav('staffNav', 'guide', '학교 생활 안내', 'staff'), nav('sceneNav', 'map', '학교 지도'), nav('timetableNav', 'timetable', '시간표', 'timetable'),
       nav('remindersNav', 'reminders', '기한 알림', 'reminders'), nav('collectNav', 'collect', '자료 취합', 'collect'), nav('trainingNav', 'training', '연수 이수증'), nav('proctorNav', 'proctor', '시험 감독', 'proctor'),
       nav('hoursNav', 'hours', '시수 점검', 'timetable'), nav('assetNav', 'assets', '정보화기기', 'assets'),
@@ -643,7 +651,7 @@
   }).observe(body, { attributes: true, attributeFilter: ['class'] });
   setInterval(() => { if (view !== 'map' && !document.hidden && !window.CampusUI.current()) { if (view === 'home') renderHome(); else renderAdmin(); } }, 5000);
 
-  window.CampusHome = { show, mark, view: () => view, openSettings, reloadFeatures: loadFeatures, links, redraw: () => { if (view === 'home') renderHome(); }, on, adminOnly, features: () => ({ ...features }) };
+  window.CampusHome = { seatFind, show, mark, view: () => view, openSettings, reloadFeatures: loadFeatures, links, redraw: () => { if (view === 'home') renderHome(); }, on, adminOnly, features: () => ({ ...features }) };
   apply(location.hash.slice(1) || 'home');
   loadFeatures(); refreshData();
 })();

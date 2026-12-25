@@ -69,7 +69,18 @@
       if (g.querySelector('.nav')) box.append(g);
     });
     side.prepend(box);
+    // 휴대폰에서는 메뉴가 한 줄로 흐르므로, 전체를 한눈에 펼치는 단추를 앞에 둡니다.
+    const all = document.createElement('button'); all.type = 'button'; all.id = 'navAll'; all.textContent = '전체 메뉴'; all.setAttribute('aria-expanded', 'false');
+    const spread = on => { side.classList.toggle('nav-open', on); all.setAttribute('aria-expanded', String(on)); all.textContent = on ? '메뉴 접기' : '전체 메뉴'; };
+    all.onclick = () => spread(!side.classList.contains('nav-open'));
+    box.addEventListener('click', e => { if (e.target.closest('.nav')) { spread(false); reveal(); } });
+    side.prepend(all);
     Object.keys(LABELS).forEach(id => label(id));          // 문서에 붙은 뒤라야 단추를 찾을 수 있습니다
+  }
+  // 한 줄로 흐르는 메뉴(휴대폰)에서 지금 화면의 단추가 보이게 밉니다.
+  function reveal() {
+    const b = document.querySelector('.ui-menu .nav.active'), box = b?.closest('.ui-menu');
+    if (box && box.scrollWidth > box.clientWidth) box.scrollLeft += b.getBoundingClientRect().left - box.getBoundingClientRect().left - (box.clientWidth - b.offsetWidth) / 2;
   }
   // 쓰는 메뉴가 하나도 없는 묶음은 제목까지 숨깁니다.
   function tidy() {
@@ -86,7 +97,7 @@
   function mark() {
     const id = current ? SCREENS[current][1] : '';
     if (!id) return window.CampusHome?.mark();
-    document.querySelectorAll('.sidebar .nav').forEach(b => b.classList.toggle('active', b.id === id));
+    document.querySelectorAll('.sidebar .nav').forEach(b => b.classList.toggle('active', b.id === id)); reveal();
   }
   function enter(name) {
     const was = current; current = name;
@@ -183,7 +194,7 @@
     t.remove(); back?.focus?.({ preventScroll: true });
     return ok;
   }
-  window.CampusUI = { copy, h, el, icon, badge, tidy, addScreen, call, isAdmin, readFile, has: name => name in SCREENS, go, leave, mark, current: () => current };
+  window.CampusUI = { copy, h, el, icon, badge, tidy, addScreen, call, isAdmin, readFile, has: name => name in SCREENS, go, leave, mark, current: () => current, reveal };
 
   document.addEventListener('DOMContentLoaded', () => {
     groupMenu();

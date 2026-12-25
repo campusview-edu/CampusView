@@ -31,6 +31,22 @@ class UiRules(unittest.TestCase):
         self.assertIn("querySelectorAll('.hm-set-body>section')", home)
         self.assertNotIn("querySelectorAll('.hm-set-body section')", home)
 
+    def test_phone_tables_name_every_value(self):
+        """휴대폰에서는 표 머리가 사라지므로, 값만 보고 알 수 없는 칸에는 이름(data-l)이 있어야 한다."""
+        for name, labels in (('devices-map.js', ('수량', '위치', '사용자', '상태')), ('devices-printer.js', ('모델', '위치', 'IP', '상태'))):
+            text = (WEB / name).read_text(encoding='utf-8')
+            for label in labels:
+                self.assertIn(f'<td data-l="{label}">', text, name)
+
+    def test_phone_menu_opens_whole_and_folds_after_a_choice(self):
+        ui, css = ((WEB / n).read_text(encoding='utf-8') for n in ('ui.js', 'ui.css'))
+        self.assertIn("if (e.target.closest('.nav')) { spread(false); reveal(); }", ui)
+        self.assertIn('#navAll,#mapToolsAll{display:none}', css)
+        # 접힌 「자리 찾기」는 바로 가기로 갈 때 펼쳐진다
+        self.assertIn("spreadTools(true); el('seatSearch')?.focus()", (WEB / 'home.js').read_text(encoding='utf-8'))
+        for name in ('home.js', 'staff.js'):
+            self.assertIn('seatFind', (WEB / name).read_text(encoding='utf-8'))
+
     def test_labels_have_no_pictographs(self):
         for path in [*WEB.glob('*.js'), *WEB.glob('*.html')]:
             text = path.read_text(encoding='utf-8')

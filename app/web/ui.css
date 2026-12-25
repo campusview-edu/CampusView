@@ -190,7 +190,7 @@ body .hm-set-body :is(#snForm,details) button{margin-top:var(--spacing-2)}.hm-ho
 
 /* 정보화기기·프린터: 표는 흰 바탕, 상태는 손볼 것만 색, 파일 일은 등록 단추 아래 한 줄 */
 body .dv-scroll{background:var(--color-background-surface);border-color:var(--color-border)}
-body .dv-scroll td{white-space:normal}:is(#assetDialog,#printerDialog)>.dv-scroll table{min-width:720px}body :is(.dvx,#printerDialog) .dv-scroll td:last-child:not(:only-child){white-space:nowrap;text-align:right}body td .ui-button{min-height:32px;font-size:var(--font-size-sm)}
+body .dv-scroll td{white-space:normal}@media(min-width:761px){:is(#assetDialog,#printerDialog)>.dv-scroll table{min-width:720px}}body :is(.dvx,#printerDialog) .dv-scroll td:last-child:not(:only-child){white-space:nowrap;text-align:right}body td .ui-button{min-height:32px;font-size:var(--font-size-sm)}
 body .dv-scroll :is(.dv-pill,td:first-child,td:nth-child(3)){white-space:nowrap}
 body td :is(.dv-muted,.st-muted){font-weight:400}
 .dv-chips{display:flex;flex-wrap:wrap;gap:var(--spacing-1) var(--spacing-5);margin:var(--spacing-3) 0;color:var(--color-text-secondary)}.dv-chips b{color:var(--color-text-primary);font-weight:600}
@@ -258,10 +258,10 @@ body:has(.trial-bar) .viewer{scroll-margin-top:64px}/* 체험 띠에 가리지 �
 @media(max-width:760px){
 .viewer-bar .floor-layers{order:3;flex:1 0 100%;flex-wrap:nowrap;overflow-x:auto}.floor-layers button{flex:none}.map-tools{position:relative;flex-wrap:wrap;margin:0}.edit-tools{order:4}
 .bar3d{position:static}body .viewer-bar .map-tools button,.bar3d>summary{padding:0 var(--spacing-2)}.bar3d-pop{right:auto;left:0}
-#mapSideTools{display:flex;flex-wrap:wrap}#mapSideTools>*{flex:1 0 100%}#mapSideTools>label:has([type=checkbox]){flex:1 0 44%}/* 두 칸으로 놓아 지도를 위로 올립니다 */
+#mapSideTools{display:flex;flex-wrap:wrap}#mapSideTools:not(.open)>:not(#mapToolsAll){display:none}#mapSideTools>*{flex:1 0 100%}#mapSideTools>label:has([type=checkbox]){flex:1 0 44%}/* 두 칸으로 놓아 지도를 위로 올립니다 */
 /* 휴대폰: 지도를 위에, 입력 칸을 바로 아래에 */
 .viewer:has(>.edit-dock:not([hidden])){display:flex;flex-direction:column}.viewer>.edit-dock:not([hidden]){order:2;height:auto;border-right:0;border-top:1px solid var(--color-border)}.viewer>.edit-dock:not([hidden])~.canvas-wrap{order:1;height:50vh}.viewer:has(>.edit-dock:not([hidden]))>.viewer-footer{order:3}
-#mapSideTools #floors{display:none}/* 지도 바로 위에 같은 층 단추가 있습니다 */
+body .canvas-wrap{height:62vh;min-height:360px}#mapSideTools #floors{display:none}/* 지도 바로 위에 같은 층 단추가 있습니다 */
 }
 
 /* 시간표 */
@@ -276,6 +276,7 @@ body .tt-steps{gap:var(--spacing-6);margin:var(--spacing-2) 0 var(--spacing-5)}b
 body :is(.tt-bar,.tt-week,.st-bar,.sw-row)>*{margin-block:0}body :is(.tt-week,.tt-bar,.st-bar,.sw-row) label{display:inline-flex;align-items:center;gap:var(--spacing-2)}body :is(.tt-week,.tt-bar,.st-bar,.sw-row) label :is(input,select){margin:0}
 
 /* 시간표 만들기: 관리자·시간표 담당에게만 메뉴가 보입니다 */
+#navAll,#mapToolsAll{display:none}
 body:not(.can-maker) #makerNav{display:none!important}
 body .mk-rows td{padding:var(--spacing-1)}.mk-rows input{width:100%}.mk-rows td:nth-child(n+4):nth-child(-n+6){width:88px}
 .mk-bar{display:block;width:100%;height:var(--spacing-2);accent-color:var(--color-accent)}
@@ -290,12 +291,20 @@ body .mk-move{margin-top:var(--spacing-1);border-style:dashed;border-color:var(-
 @media(max-width:1100px){.hm-cols{grid-template-columns:minmax(0,1fr);gap:var(--spacing-5)}body .layout{grid-template-columns:208px minmax(0,1fr)}body main{padding-inline:var(--spacing-5)}}
 @media(max-width:760px){
   #ttBody{overflow-x:auto}body .tt-grid tbody th{width:44px}body .tt-grid :is(th,td){padding-inline:2px}body .tt-grid td :is(b,small){white-space:normal;overflow-wrap:anywhere}
-  body .layout{display:block}body header{padding-inline:var(--spacing-4)}body main{padding:var(--spacing-4)}
+  body .layout{display:block}body header{padding-inline:var(--spacing-3);gap:var(--spacing-2)}body .brand{gap:var(--spacing-2)}body .header-right{gap:var(--spacing-1)}body .header-right button{padding:0 var(--spacing-2)}body main{padding:var(--spacing-4)}
   body .sidebar{display:block;padding:var(--spacing-2) var(--spacing-4)}
   body .ui-menu{display:flex;gap:var(--spacing-1);overflow-x:auto;scrollbar-width:none}body .ui-group{flex:none}body .ui-group:not([hidden]){display:flex;gap:var(--spacing-1);margin:0}body .ui-group-title{display:none}
+  body .sidebar:has(>.ui-menu){display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--spacing-2)}body .sidebar>:not(#navAll,.ui-menu){grid-column:1/-1}body #navAll{display:block;align-self:start;padding:0 var(--spacing-3)}body #mapToolsAll{display:block}
+  body .sidebar.nav-open .ui-menu{grid-column:1/-1;display:block}body .sidebar.nav-open .ui-group:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:var(--spacing-3)}body .sidebar.nav-open .ui-group-title{display:block;grid-column:1/-1;margin:0 var(--spacing-3)}body .sidebar.nav-open .nav{width:100%}
   body .sidebar-bottom{display:none}body :is(.sidebar .nav,.header-right button){font-size:var(--font-size-base)}body .sidebar .nav{flex:none;width:auto;margin:0;gap:var(--spacing-2)}
   .ui-row{grid-template-columns:minmax(0,1fr) auto}.ui-row>div:not(.ui-row-actions){grid-column:1/-1;grid-row:2}.ui-row-actions{flex-wrap:wrap}.ui-row.wide>div:not(.ui-row-actions){grid-row:auto;grid-column:auto}
   .ui-fields{grid-template-columns:minmax(0,1fr)}
+  /* 기기·프린터 표: 휴대폰에서는 한 대를 한 덩어리로 놓아 단추가 화면 안에 있게 합니다 */
+  :is(#assetDialog,#printerDialog)>.dv-scroll :is(table,tbody){display:block}:is(#assetDialog,#printerDialog)>.dv-scroll thead{display:none}
+  :is(#assetDialog,#printerDialog)>.dv-scroll tr{display:flex;flex-wrap:wrap;gap:var(--spacing-1) var(--spacing-4);padding:var(--spacing-3);border-top:1px solid var(--color-border)}
+  body :is(#assetDialog,#printerDialog)>.dv-scroll td{display:block;padding:0;border:0}body :is(#assetDialog,#printerDialog)>.dv-scroll td:not([data-l]){flex:1 0 100%}body :is(#assetDialog,#printerDialog)>.dv-scroll td:last-child:not(:only-child){margin-top:var(--spacing-2);text-align:left}
+  :is(#assetDialog,#printerDialog)>.dv-scroll td[data-l]:empty{display:none}:is(#assetDialog,#printerDialog)>.dv-scroll td[data-l]::before{content:attr(data-l) ' ';color:var(--color-text-secondary)}
+  body #homeView :is(.ui-link,.hm-links button,.hm-links a){min-height:var(--size-element)}
   .hm-day{display:block}.hm-day .free{display:none}.hm-day li{display:grid;grid-template-columns:88px minmax(0,1fr) auto;gap:var(--spacing-2);align-items:baseline;min-height:0;border-left:2px solid transparent;border-top:0}.hm-day li~li{border-top:1px solid var(--color-border)}.hm-day b{margin:0}.hm-day .now{border-left-color:var(--color-accent)}
   .hm-search kbd{display:none}body #homeView .hm-main :is(.ui-row,.al-item){grid-template-columns:64px minmax(0,1fr) auto}body #homeView .hm-main .ui-row>div:not(.ui-row-actions){grid-column:auto;grid-row:auto}
   body #homeView .al-item .al-btns{grid-column:2/-1}body .hm-parts .ui-row{grid-template-columns:52px minmax(0,1fr) auto}body .hm-parts .ui-row>label{grid-row:auto;grid-column:auto}
