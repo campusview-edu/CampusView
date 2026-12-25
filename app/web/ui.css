@@ -494,3 +494,12 @@ body main>dialog .dv-scroll:has(#asRows){max-height:62vh}
 /* 창이 길어도 저장 단추와 안 된 까닭은 늘 보입니다 */
 .ui-modal>.ui-form>:is(.ui-actions,.ui-bar.end):last-child{position:sticky;bottom:calc(-1 * var(--spacing-6));z-index:2;margin:0;padding:var(--spacing-3) 0;background:var(--color-background-surface);border-top:1px solid var(--color-border)}
 .ui-modal>.ui-form>.ui-status:not(:empty):has(+:is(.ui-actions,.ui-bar.end)){position:sticky;bottom:calc(var(--spacing-8) + var(--spacing-1));z-index:2;margin:0}
+/* 기기·프린터 등록: 칸 폭을 맞춘 격자. 지도 위치·메모·단추는 한 줄을 다 씁니다 */
+body :is(#asForm,#dvForm):not([hidden]){display:grid;grid-template-columns:repeat(auto-fill,minmax(176px,1fr));gap:var(--spacing-3) var(--spacing-4);align-items:end;padding:var(--spacing-4);background:var(--color-background-surface)}
+body :is(#asForm,#dvForm)>br{display:none}
+body :is(#asForm,#dvForm)>label:not(.dv-loc){display:grid;margin:0}
+body :is(#asForm,#dvForm)>label:not(.dv-loc)>:is(input:not([type=checkbox]),select){width:100%!important;min-width:0}
+body :is(#asForm,#dvForm)>:is(.dv-bar,details,p,label[style*="100%"]){grid-column:1/-1;margin:0}
+body #dvForm>label:has(#dvIpp){grid-column:1/-1}body #dvForm>label>span{display:flex;align-items:center;gap:var(--spacing-2)}body #dvForm #dvIpp{width:16px;height:16px;min-height:0;margin:0}
+body :is(#asForm,#dvForm)>.dv-loc{grid-column:span 2;margin:0;min-height:36px}
+@media(max-width:640px){body :is(#asForm,#dvForm):not([hidden]){grid-template-columns:1fr 1fr}}
