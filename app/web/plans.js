@@ -43,4 +43,4 @@ function applyBranding(brand){const named=!!(brand.name||window.CAMPUS_SCHOOL?.n
 $('schoolLogo').onerror=()=>{$('schoolLogo').hidden=true;$('schoolBrandText').hidden=false};
 $('brandSave').onclick=()=>{if(!requireEditor())return;planAction(async()=>{const file=$('brandFile').files[0],data={name:$('brandName').value.trim(),removeLogo:$('brandTextOnly').checked};if(file&&!data.removeLogo){if(file.size>2*1024*1024)throw Error('로고는 2MB 이하 이미지를 선택하세요.');const url=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('이미지를 읽을 수 없습니다.'));r.readAsDataURL(file)});data.base64=url.split(',')[1];data.mime=file.type;}applyBranding(await planRequest('/branding',data));$('brandFile').value='';$('planStatus').textContent='학교 이름·로고를 저장했습니다.'})};
 async function refreshBranding(){try{applyBranding(await planRequest('/branding'))}catch{}}
-refreshBranding();setInterval(refreshBranding,10000);
+refreshBranding();setInterval(()=>{if(!document.hidden)refreshBranding()},60000);

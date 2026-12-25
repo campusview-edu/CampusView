@@ -716,4 +716,6 @@ $('cameraAimMode').onclick=()=>{if(draft){editKind='aim';render()}};
 
 for(const [id,key,min,max] of [['aimAngle','angle',0,359.99],['aimFov','fov',10,170],['aimRange','range',1,25]])$(id).oninput=()=>{const n=Number($(id).value);if(!draft||$(id).value===''||!Number.isFinite(n)||n<min||n>max)return;draft[key]=n;if(key==='fov')$('aimFovValue').textContent=n+'°';if(key==='range')$('aimRangeValue').textContent=n;draw()};
 
-fitDefaultView();draw();syncRecallSelection();pollShared(true);setInterval(()=>pollShared(),3000);window.addEventListener('focus',()=>pollShared());
+fitDefaultView();draw();syncRecallSelection();pollShared(true);
+// 가려진 창은 30초마다만 묻고, 다시 보이면 바로 확인합니다. 하루 종일 열어 두는 창이 많아서입니다.
+let pollTurn=0;setInterval(()=>{if(!document.hidden||++pollTurn%10===0)pollShared()},3000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)pollShared()});window.addEventListener('focus',()=>pollShared());
