@@ -104,6 +104,18 @@ class Trial(Base):
             self.assertGreater(db.execute("SELECT COUNT(*) FROM staff_records WHERE kind='onboarding'").fetchone()[0], 3)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM staff_records WHERE kind<>'onboarding'").fetchone()[0], 0)
 
+    def test_the_map_is_already_drawn(self):
+        b = self.browser()
+        b.enter('admin')
+        state = b.get('/api/state')[1]
+        self.assertTrue(self.mod.validate_state({k: state[k] for k in ('schema', 'cameras', 'structure', 'interiors')}))
+        rooms = json.loads((REPO / 'schools/sample/school.js').read_text(encoding='utf-8').split('window.CAMPUS_SCHOOL=')[1].strip().rstrip(';'))['rooms']['main']
+        for f, names in rooms.items():             # 실 이름과 번호가 기본 배치와 같아야 기기·자리가 제 실에 남는다
+            drawn = state['interiors'][f'main:{f}']
+            self.assertEqual([(r['id'], r['name']) for r in drawn if r['type'] not in ('corridor', 'stairs', 'door')], [(f'room-{i}', n) for i, n in enumerate(names)])
+        self.assertTrue([r for r in state['interiors']['main:1'] if r['type'] == 'door'])
+        self.assertLess({'field', 'gate'}, {f['type'] for f in state['structure']['facilities']})
+
     def test_every_role_sees_the_fictional_school(self):
         b = self.browser()
         b.enter('teacher')

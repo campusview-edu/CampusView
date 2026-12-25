@@ -176,7 +176,12 @@ def fill(store, ask, data):
         db.execute("INSERT OR REPLACE INTO settings VALUES('staffSeeded','{\"staff\":[],\"records\":[]}')")
         db.execute("DELETE FROM staff_records WHERE kind='event'")
         db.execute("UPDATE tt_versions SET base_date=? WHERE status='current'", (_shift(-30),))
-        structure = json.loads(db.execute('SELECT payload FROM state WHERE id=1').fetchone()['payload'])['structure']
+        state = json.loads(db.execute('SELECT payload FROM state WHERE id=1').fetchone()['payload'])
+        structure = state['structure']
+        # The map somebody has already drawn further: rooms, doors and grounds. The sample school itself stays as it is.
+        structure['facilities'] = structure.get('facilities', []) + data['map']['facilities']
+        state['interiors'] = {**state.get('interiors', {}), **data['map']['interiors']}
+        db.execute('UPDATE state SET payload=? WHERE id=1', (json.dumps(state, ensure_ascii=False),))
     part = {b['id']: b for b in structure['buildings']}
 
     def place(item):

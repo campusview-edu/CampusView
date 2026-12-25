@@ -446,6 +446,60 @@ class Quality(unittest.TestCase):
             self.assertIn(needle, bar)
 
 
+LOOK_NODE = r"""
+const fs = require('fs'), window = {}, out = {};
+const A = { id: 'A', x: 20, y: 25, w: 60, d: 14, fs: [1, 2, 3] };
+const rooms = { 1: [{ id: 's', type: 'stairs', x: 0, y: 0, w: 8, d: 50 }, { id: 'd', type: 'door', wall: 's', offset: 50, span: 8, x: 46, y: 99, w: 8, d: 1 }], 3: [{ id: 's', type: 'stairs', x: 0, y: 0, w: 8, d: 50 }] };
+Object.assign(globalThis, { ROOF: 99, SITE: { x: 0, y: 0, w: 100, d: 100 }, BLDGS: [A], CONNS: [], FACILITIES: [], FACILITY_TYPES: {}, interiorPartId: b => b.id, basementList: () => [],
+  roomsFor: (b, f) => rooms[f] || [], attachedDoor: r => r, ROOM_TYPES: { door: { color: '#338acb' }, stairs: { color: '#cccccc' }, other: { color: '#cccccc' } } });
+new Function('window', fs.readFileSync(process.argv[1], 'utf8'))(window);
+const M = window.Map3D, S = M.stride, top = a => { let m = -1e9; for (let i = 1; i < a.length; i += S) m = Math.max(m, a[i]); return m; };
+const has = (a, hex) => { const c = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255); for (let i = 0; i < a.length; i += S) if (c.every((v, k) => Math.abs(a[i + 6 + k] - v) < 1e-6)) return true; return false; };
+const reach = a => { let m = -1e9; for (let i = 2; i < a.length; i += S) m = Math.max(m, a[i]); return m; };
+const south = () => M.partGeo(A, false).floors[0].walls.find(w => w.n[1] === 1).geo.a, roof = () => top(M.partGeo(A, false).roof.a);
+out.canopy = reach(south()) - 39; out.tower = roof(); rooms[99] = [{ id: 'x', type: 'other', x: 40, y: 40, w: 10, d: 10 }]; out.ownRoof = roof(); delete rooms[99];
+CONNS.push({ id: 'c', x: 40, y: 39, w: 20, d: 6, fs: [1] }); out.blocked = reach(south()) - 39; CONNS.length = 0;
+const field = (name, w = 45, d = 38) => { FACILITIES.splice(0, 9, { id: 'f', type: 'field', name, x: 5, y: 55, w, d }); const g = M.groundGeo(false).a; return ['#a8492f', '#e6cfa0', '#5f93a8'].map(c => has(g, c)); };
+out.fields = { plain: field('운동장'), sand: field('흙 운동장'), court: field('농구장'), small: field('운동장', 12, 12) };
+FACILITIES.splice(0, 9, { id: 'g', type: 'gate', name: '정문', x: 55, y: 90, w: 12, d: 6 }); const paved = () => { const g = M.groundGeo(false).a, c = [0xb9, 0xa6, 0x8a].map(v => v / 255); let m = 0; for (let i = 0; i < g.length; i += S) if (c.every((v, k) => Math.abs(g[i + 6 + k] - v) < 1e-6)) m = Math.max(m, g[i + 2]); return m; };
+out.path = [paved()]; FACILITIES.push({ id: 'f', type: 'field', name: '운동장', x: 0, y: 45, w: 100, d: 40 }); out.path.push(paved()); FACILITIES.pop(); out.finite = [true, false].every(q => M.groundGeo(q).a.every(Number.isFinite)); out.same = M.groundGeo(true).a.length === M.groundGeo(true).a.length;
+const badge = (x, n = 1) => ({ g: { parts: Array(n).fill({ n: 28 }) }, s: [x, 100] }), box = o => [o.s[0] - 28, o.s[1] - 25, o.s[0] + 28, o.s[1] + 1], over = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+const list = [badge(100), badge(110), badge(120)], camera = [88, 88, 112, 112]; M.placeBadges(list, [camera]); const b = [camera, ...list.map(box)]; out.overlap = b.some((p, i) => b.some((q, j) => i < j && over(p, q))); out.moved = Math.max(...list.map((o, i) => Math.hypot(o.s[0] - 100 - i * 10, o.s[1] - 100)));
+console.log(JSON.stringify(out));
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 학교 모습 시험을 건너뜁니다.')
+class Look(unittest.TestCase):
+    """현관 지붕·옥탑·운동장·배지: 저장된 자료만으로 그린다."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.out = run_node(LOOK_NODE, WEB / 'map3d.js')
+
+    def test_canopy_only_over_a_door_that_leads_outside(self):
+        self.assertGreater(self.out['canopy'], 2.5)
+        self.assertLess(self.out['blocked'], .5)
+
+    def test_stair_tower_gives_way_to_roof_rooms(self):
+        self.assertGreater(self.out['tower'], self.out['ownRoof'] + 1)
+
+    def test_field_surface_follows_its_name(self):
+        self.assertEqual(self.out['fields'], {'plain': [True, False, False], 'sand': [True, True, False], 'court': [False, False, True], 'small': [False, False, False]})
+
+    def test_grounds_are_drawn_the_same_every_time(self):
+        self.assertTrue(self.out['finite'] and self.out['same'])
+
+    def test_path_reaches_the_gate_unless_a_field_is_in_the_way(self):
+        clear, crossed = self.out['path']
+        self.assertGreater(clear, 90)
+        self.assertLess(crossed, 45)
+
+    def test_badges_step_aside_without_going_far(self):
+        self.assertFalse(self.out['overlap'])
+        self.assertLess(self.out['moved'], 90)
+
+
 @unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 CCTV 그리기 시험을 건너뜁니다.')
 class CamerasStayVisible(unittest.TestCase):
     """벽·지붕에 가려진 CCTV 마커와 범위도 흐리게 겹쳐 그린다."""
