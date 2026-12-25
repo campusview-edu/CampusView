@@ -638,9 +638,12 @@ function solidPick(hit){
  $('solidError').textContent='';
  if(!solidLink.from||solidLink.to){solidLink={from:hit};return render()}
  try{const p=solidLinkPlan(solidLink.from,hit);if(!p.floors.length)throw Error('두 건물에 함께 있는 층이 없습니다. 층수를 먼저 맞추세요.');
-  solidLink={from:solidLink.from,to:hit,floor:p.floors.includes(2)?2:Math.max(...p.floors)};render()}
+  solidLink={from:solidLink.from,to:hit,floor:p.floors.includes(2)?2:Math.max(...p.floors)};render();solidShow('solidLinkGuide')}
  catch(e){solidError(e.message)}
 }
+// 휴대폰에서는 편집 칸이 지도 아래에 있어, 다음에 누를 곳을 화면으로 데려옵니다.
+const solidNarrow=()=>matchMedia('(max-width:760px)').matches;
+function solidShow(id){if(solidNarrow())(id==='scene'?document.querySelector('.canvas-wrap'):$(id)).scrollIntoView({behavior:'smooth',block:'center'})}
 function solidLinkFloor(delta){const [a,b]=solidLinkBuildings();if(!a||!b)return;const floors=commonFloors(a,b),i=floors.indexOf(solidLink.floor)+delta;if(i>=0&&i<floors.length){solidLink.floor=floors[i];render()}}
 function solidAddLink(){
  if(!solidLink?.to)return false;
@@ -688,7 +691,7 @@ $('solidPanel').onclick=e=>{
  const b=e.target.closest('[data-solid]');if(!b||b.disabled||!layoutSession)return;const act=b.dataset.solid,delta=+b.dataset.delta;
  if(act==='select'){solidLink=null;solidSelect(b.dataset.id)}
  else if(act==='up'||act==='down')solidFloors(act,delta);
- else if(act==='link'){solidLink=solidLink?null:{};if(solidLink)floor='all';$('solidError').textContent='';render()}
+ else if(act==='link'){solidLink=solidLink?null:{};if(solidLink)floor='all';$('solidError').textContent='';render();if(solidLink){solidShow('scene');if(solidNarrow())toast('첫 건물의 벽이나 그 벽 가까운 지붕을 누르세요.')}}
  else if(act==='linkFloor')solidLinkFloor(delta);
  else if(act==='linkAdd')solidAddLink();
  else if(act==='routeDelete')solidDeleteRoute(+b.dataset.index);
