@@ -27,7 +27,7 @@ import secrets
 import time
 from datetime import date, datetime, timedelta, timezone
 
-staff = loans = bell = None      # set by server.py
+staff = loans = bell = duties = None      # set by server.py
 NOW = None            # tests pin the local clock
 
 DAY_HOUR = 8
@@ -223,7 +223,7 @@ def view(db, uid):
     rows = db.execute('''SELECT i.*, p.done_at, p.acked, p.staff_id AS mine FROM rm_items i
                          LEFT JOIN rm_people p ON p.item_id=i.id AND p.staff_id=?
                          WHERE i.owner=? OR p.staff_id IS NOT NULL ORDER BY i.due_date, i.due_time, i.title''', (uid, uid)).fetchall()
-    alerts, items = bell.alerts(db, uid, t) + news_of(db, uid), []
+    alerts, items = bell.alerts(db, uid, t) + duties.alerts(db, uid, t) + news_of(db, uid), []
     for r in rows:
         people = [{'id': x['staff_id'], 'name': names.get(x['staff_id'], '(명렬에 없음)'), 'done': bool(x['done_at']), 'seen': bool(x['acked'])}
                   for x in db.execute('SELECT * FROM rm_people WHERE item_id=? ORDER BY staff_id', (r['id'],))]
@@ -261,6 +261,7 @@ def write(db, uid, action, data):
             raise ValueError('확인할 알림을 골라 주세요.')
         db.executemany('UPDATE rm_news SET acked=1 WHERE id=? AND staff_id=?', [(k, uid) for k in keys])
         bell.ack(db, uid, keys, local_now())
+        duties.ack(db, uid, keys, local_now())
         for a in view(db, uid)['alerts']:
             if a['key'] in keys and not a['acked']:
                 row = db.execute('SELECT acked FROM rm_people WHERE item_id=? AND staff_id=?', (a['id'], uid)).fetchone()

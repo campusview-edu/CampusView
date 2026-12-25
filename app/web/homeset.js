@@ -10,6 +10,7 @@
     ['collect', 'hmCollect', '낼 자료', 'collect', '', 'main'],
     ['alerts', 'hmAlerts', '학사일정 알림', 'timetable', '시간표를 관리하는 분께만 나옵니다', 'main'],
     ['proctor', 'hmProctor', '내 시험 감독', 'proctor', '', 'side'],
+    ['duties', 'hmDuties', '내 당번', 'duties', '', 'side'],
     ['rooms', 'hmRooms', '내 교실 예약', 'booking', '', 'side'],
     ['faults', 'hmFaults', '고장 신고', 'faults', '', 'side'],
     ['loans', 'hmLoans', '빌린 기기', 'loans', '', 'side'],

@@ -761,7 +761,7 @@ def mutate(handler, db, path, data):
     return handler.fail(404, '요청한 기능이 없습니다.')
 
 
-grants = bookings = loans = proctor = None        # set by server.py
+grants = bookings = loans = proctor = duties = None        # set by server.py
 
 
 def forget_person(handler, db, by, sid):
@@ -799,6 +799,8 @@ def release(db, sid, name=None):
     loans.release(db, sid, kept)
     # 시험 감독: 지난 감독은 이름만 남기고, 앞으로의 감독은 빈자리가 됩니다.
     proctor.release(db, sid, kept)
+    # 당번표: 지난 당번은 이름만 남기고, 앞으로의 당번은 빈자리가 됩니다.
+    duties.release(db, sid, kept)
     # 고장 신고는 학교 기록이라 이름만 남깁니다.
     db.execute('UPDATE fx_tickets SET by_id=? WHERE by_id=?', (kept, sid))
     # 자료 취합: 이수증처럼 낸 답과 파일은 이름과 함께 남고(정한 날에 지워짐), 만든 취합은 관리자만 봅니다. 「개인」으로 고른 것은 풉니다.

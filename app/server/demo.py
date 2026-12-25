@@ -232,6 +232,8 @@ def fill(store, ask, data):
             ask(store, admin, '/api/faults/note', {'id': mine['id'], **{k: v for k, v in n.items() if k != 'visitIn'}, **({'visit': _shift(n['visitIn'])} if 'visitIn' in n else {})})
     for x in data.get('proctor', []):
         _proctor(store, ask, x, today)
+    for x in data.get('duties', []):
+        _duties(store, ask, x)
     return data['roles']
 
 
@@ -288,6 +290,24 @@ def _proctor(store, ask, wanted, today):
     if wanted.get('confirmed'):
         x = ask(store, 'admin', '/api/proctor/assign', {'id': x['id'], 'rev': x['rev'], 'seed': 1})
         ask(store, 'admin', '/api/proctor/confirm', {'id': x['id'], 'rev': x['rev'], 'gaps': True})
+
+
+def _duties(store, ask, wanted):
+    """An open 당번표 from tomorrow on, with one teacher's request to trade already waiting."""
+    days = [_shift(k) for k in range(1, wanted['days'] + 1)]
+    plan = {'weekdays': [0, 1, 2, 3, 4], 'unit': 'day', 'gap': 1, 'off': [], 'days': {d: False for d in days if (int(d[5:7]), int(d[8:])) in FIXED_HOLIDAYS},
+            'remind': True, **wanted['plan'], 'from': days[0], 'to': days[-1]}
+    x = ask(store, wanted['by'], '/api/duties/create', {'name': wanted['name'], 'plan': plan})
+    if not x['rows']:
+        return
+    x = ask(store, wanted['by'], '/api/duties/assign', {'id': x['id'], 'rev': x['rev'], 'again': True, 'seed': 1})
+    ask(store, wanted['by'], '/api/duties/publish', {'id': x['id'], 'rev': x['rev'], 'gaps': True})
+    who, to = wanted['trade']
+    for turn in [r['turn'] for r in x['rows'] for spot in r['spots'] for s in spot if s['who'] == who]:
+        backs = next((p['backs'] for p in ask(store, who, f'/api/duties/partners?id={x["id"]}&turn={turn}', None)['people'] if p['id'] == to), [])
+        if backs:
+            ask(store, who, '/api/duties/ask', {'id': x['id'], 'turn': turn, 'to': to, 'back': backs[0]['turn']})
+            return
 
 
 def _swaps(store, ask, wanted, today):

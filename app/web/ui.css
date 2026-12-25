@@ -456,6 +456,15 @@ body .px-held{position:sticky;top:0;z-index:2;justify-content:space-between;padd
 body #psFind{width:100%;box-sizing:border-box;margin:0 0 var(--spacing-2)}.px-people{max-height:52vh;overflow:auto}
 body .px-people button{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:baseline;gap:0 var(--spacing-2);width:100%;height:auto;padding:var(--spacing-2);border:0;border-top:1px solid var(--color-border);border-radius:0;background:none;text-align:left}
 body .px-people button:hover:enabled{background:var(--color-background-hover)}body .px-people button:disabled{opacity:.55}.px-people b{font-weight:600}.px-people :is(small,span){font-size:var(--font-size-sm);color:var(--color-text-secondary)}.px-people .why{grid-column:1/-1;color:var(--color-text-warning)}.px-people .why:empty{display:none}
+/* 당번표(duties.js) */
+.du-plan :is(fieldset,.ui-fields,.du-gap){margin-bottom:var(--spacing-4)}.du-plan .ui-fields .ui-field{margin:0}.du-plan fieldset{border:0;padding:0}.du-plan legend{font-weight:600;margin-bottom:var(--spacing-1)}.du-plan small{color:var(--color-text-secondary);font-size:var(--font-size-sm);font-weight:400}
+body .du-spot{margin-bottom:var(--spacing-2)}body .du-spot>input{flex:1 1 160px;max-width:320px;margin:0}body .du-spot label{display:flex;align-items:center;gap:var(--spacing-2);margin:0}body .du-spot input[type=number]{width:72px;margin:0}body .du-gap input{width:96px}.du-gap small{display:block}
+body .du-one{display:flex;align-items:flex-start;gap:var(--spacing-2);margin:0}body .du-one input{width:16px;height:16px;margin:2px 0 0;accent-color:var(--color-accent)}.du-one small{display:block}
+body .du-plan input[data-find]{width:100%;box-sizing:border-box;margin:var(--spacing-3) 0}.du-who{max-height:380px;overflow:auto}.du-dept{display:grid;grid-template-columns:120px minmax(0,1fr);gap:var(--spacing-2);padding:var(--spacing-2) 0;border-top:1px solid var(--color-border)}.du-dept>b{font-weight:600}.du-dept [hidden],.du-dept[hidden]{display:none}
+.du-off{display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--spacing-3)}body .du-off .ui-field{margin:0}body .du-off [hidden]{display:none}#duDay{align-items:flex-end;margin-top:var(--spacing-3)}
+body .du-board{min-width:0}body .du-board th:first-child{width:128px}body .du-board tr.du-month th{text-align:left;padding:var(--spacing-2);background:var(--color-background-muted)}.du-board tr.past{color:var(--color-text-secondary)}body .du-board tbody th .ui-link{margin-left:var(--spacing-2);font-weight:400}.du-by td:last-child{min-width:220px}
+#hmDuties .ui-rows{margin-bottom:var(--spacing-3)}#hmDuties .ui-row{grid-template-columns:minmax(0,1fr)}#hmDuties .ui-row>*{grid-column:1;grid-row:auto}#hmDuties .ui-row-actions{justify-content:flex-start}
+@media(max-width:480px){.du-dept{grid-template-columns:minmax(0,1fr)}body .du-board th:first-child{width:72px}body .du-board tbody th .ui-link{display:block;margin:0 auto}body .du-board .px-seat{overflow-wrap:anywhere}}
 #pxPrint{display:none}
 @media print{
   html,body.px-printing{margin:0!important;padding:0!important;min-height:0!important;height:auto!important;background:#fff!important}

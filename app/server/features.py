@@ -21,6 +21,7 @@ CHOICES = {
     'faults': ('on', 'off'),         # 기기 고장 접수
     'loans': ('on', 'off'),          # 기기 대여
     'proctor': ('on', 'off'),        # 시험 감독 배정
+    'duties': ('on', 'off'),         # 당번표
     'collect': ('on', 'off'),        # 자료 취합
 }
 
