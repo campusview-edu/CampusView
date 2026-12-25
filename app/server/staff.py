@@ -23,6 +23,7 @@ import json
 import re
 import secrets
 import time
+from collections import Counter
 from datetime import date, datetime, timezone
 from http.cookies import SimpleCookie
 from pathlib import Path
@@ -522,7 +523,13 @@ def template_xlsx(devices):
     ])
 
 
-def parse_import(db, rows):
+WHICH = '같은 이름이 있어 누구인지 정할 수 없습니다. [명렬 내려받기]에 있는 교직원코드를 적어 주세요. 새로 온 분이면 새 코드를 적으면 됩니다.'
+
+
+def parse_import(db, rows, separate=()):
+    """One entry per named row. Without a code a row is the person with the same name and department; failing that, the only
+    working person with that name (departments change every March), marked `moved` so the screen can ask. `separate` lists the
+    rows the administrator said are somebody new."""
     if not rows:
         raise ValueError('엑셀에 내용이 없습니다.')
     head = [ALIASES.get(c.strip(), c.strip()) for c in rows[0]]
@@ -531,20 +538,51 @@ def parse_import(db, rows):
     if 'name' not in keys:
         raise ValueError('첫 줄에 「이름」 열이 있어야 합니다.')
     existing = {r['id']: json.loads(r['payload']) for r in db.execute('SELECT id, payload FROM staff')}
-    out = []
-    for n, cells in enumerate(rows[1:], start=2):
-        item = {k: cells[i].strip() for i, k in enumerate(keys) if k and i < len(cells) and cells[i].strip()}
-        if not item.get('name'):
-            continue
-        sid = item.get('id')
+    out, used = [], {}
+    named = [(n, {k: cells[i].strip() for i, k in enumerate(keys) if k and i < len(cells) and cells[i].strip()})
+             for n, cells in enumerate(rows[1:], start=2)]
+    named = [(n, item) for n, item in named if item.get('name')]
+    spot = lambda name, dept: [i for i, p in existing.items() if p['name'] == name and p.get('dept', '') == dept]
+    codes = {item['id'] for _, item in named if item.get('id')} | {i for _, item in named if not item.get('id') for i in spot(item['name'], item.get('dept', ''))}
+    times = Counter(item['name'] for _, item in named if not item.get('id') and not spot(item['name'], item.get('dept', '')))
+    for n, item in named:
+        sid, moved = item.get('id'), None
         if not sid:
-            same = [i for i, p in existing.items() if p['name'] == item['name'] and p.get('dept', '') == item.get('dept', '')]
+            same = spot(item['name'], item.get('dept', ''))
             sid = same[0] if len(same) == 1 else None
+            if len(same) > 1:
+                out.append({'row': n, 'error': WHICH, 'name': item['name']})
+                continue
+            if not same and n not in separate:
+                same = [i for i, p in existing.items() if p['name'] == item['name'] and p.get('active') is not False and i not in codes]
+                if len(same) > 1 or same and times[item['name']] > 1:
+                    out.append({'row': n, 'error': WHICH, 'name': item['name']})
+                    continue
+                if same:
+                    sid, moved = same[0], existing[same[0]].get('dept', '')
         if sid and not STAFF_ID.fullmatch(sid):
             out.append({'row': n, 'error': '교직원코드는 영문·숫자·-·_ 20자 이내입니다.', 'name': item['name']})
             continue
-        out.append({'row': n, 'id': sid, 'update': bool(sid and sid in existing), 'item': item, 'name': item['name']})
+        if sid and sid in used:
+            out.append({'row': n, 'error': f'{used[sid]}행과 같은 사람입니다. 다른 분이면 교직원코드를 서로 다르게 적으세요.', 'name': item['name']})
+            continue
+        if sid:
+            used[sid] = n
+        entry = {'row': n, 'id': sid, 'update': bool(sid and sid in existing), 'item': item, 'name': item['name']}
+        if moved is not None:
+            entry['moved'] = {'from': moved, 'to': item.get('dept', '')}
+        if entry['update'] and 'homeroom' in keys and not item.get('homeroom') and existing[sid].get('homeroom'):
+            entry['homeroom'] = existing[sid]['homeroom']
+        out.append(entry)
     return out
+
+
+def absent(db, plan):
+    """Working people the file does not name: after a new year's list these are the ones who left.
+    A row that could not be read still names somebody, so nobody with that name is offered."""
+    seen, unsure = {e['id'] for e in plan if e.get('id')}, {e['name'] for e in plan if e.get('error')}
+    return [{'id': p['id'], 'name': p['name'], 'dept': p.get('dept', '')}
+            for p in sorted(staff_public(db), key=lambda p: (p['name'], p.get('dept', ''))) if p.get('active') is not False and p['id'] not in seen and p['name'] not in unsure]
 
 
 # ------------------------------------------------------------------ writes
@@ -739,9 +777,15 @@ def mutate(handler, db, path, data):
                 blob = base64.b64decode(data.get('file') or '', validate=True)
             except ValueError:
                 return handler.fail(400, '파일을 읽을 수 없습니다.')
-            plan = parse_import(db, handler.devices.read_xlsx(blob))
+            separate, left = data.get('separate') or [], data.get('left') or []
+            if not isinstance(separate, list) or not all(type(n) is int for n in separate) or not isinstance(left, list) or not all(isinstance(i, str) for i in left):
+                return handler.fail(400, '입력 형식이 올바르지 않습니다.')
+            plan = parse_import(db, handler.devices.read_xlsx(blob), set(separate))
+            missing = absent(db, plan)
             if not data.get('apply'):
-                return handler.reply(200, {'preview': plan})
+                return handler.reply(200, {'preview': plan, 'missing': missing})
+            if set(left) - {p['id'] for p in missing}:
+                return handler.fail(409, '그사이 명렬이 바뀌었습니다. 파일을 다시 올려 주세요.')
             if not box:
                 return handler.fail(503, '암호화 키를 열 수 없어 개인정보를 저장할 수 없습니다.')
             applied = 0
@@ -754,12 +798,18 @@ def mutate(handler, db, path, data):
                     current_item = {**json.loads(r['payload']), **(_secret(box, r['secret']) or {})}
                     current_item.pop('unavailable', None)
                 merged = {**current_item, **entry['item'], 'id': entry['id']}
+                if data.get('clearHomeroom') is True and entry.get('homeroom'):
+                    merged['homeroom'] = ''
                 _store_staff(handler, db, box, by, merged, entry['id'])
                 applied += 1
+            for sid in dict.fromkeys(left):
+                r = db.execute('SELECT payload, secret FROM staff WHERE id=?', (sid,)).fetchone()
+                gone = {**json.loads(r['payload']), **(_secret(box, r['secret']) or {}), 'id': sid, 'active': False}
+                _store_staff(handler, db, box, by, gone, sid)
             if timetable:
                 timetable.relink(db)
             db.commit()
-            return handler.reply(200, {'applied': applied, **public_data(db)})
+            return handler.reply(200, {'applied': applied, 'left': len(set(left)), **public_data(db)})
     except ValueError as e:
         db.rollback()
         return handler.fail(400, str(e))

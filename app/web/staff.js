@@ -47,6 +47,7 @@
   #staffDialog fieldset{border:1px solid var(--line);border-radius:9px;margin:10px 0;padding:10px 14px}
   #staffDialog fieldset label{display:inline-grid;gap:4px;margin:4px 12px 4px 0;font-size:12px;vertical-align:top}
   #staffDialog fieldset .ui-bar label{margin:0}#staffDialog fieldset label.st-show{display:flex;align-items:center;gap:6px;min-height:36px}#staffDialog .st-show input{width:18px;height:18px;margin:0}
+  #staffDialog fieldset .ui-checks label{display:flex;align-items:center;gap:8px;margin:0;font-size:14px}
   #staffDialog fieldset label.wide{display:grid;width:100%}
   #staffDialog fieldset textarea{min-height:120px}
   #staffDialog .st-month{margin:14px 0 4px;font-weight:700;color:#21344d}
@@ -204,7 +205,7 @@
     if (tab === 'admin' && !isAdmin()) tab = 'onboarding';
     renderTabs(); say('');
     const body = { onboarding: renderOnboarding, staff: renderStaff, roster: renderRoster, duties: renderDuties, guides: renderGuides, accounts: renderAccounts, school: renderSchool, calendar: renderCalendar, admin: renderAdmin }[tab];
-    body().then?.(() => {}).catch?.(e => say(e.message, true));
+    return body().catch(e => say(e.message, true));
   }
   const addBtn = (kind, text) => isAdmin() ? `<button data-new="${kind}">${text}</button>` : '';
   const editBtn = (kind, id) => isAdmin() ? `<button data-edit="${kind}" data-id="${h(id)}">수정</button>` : '';
@@ -635,6 +636,7 @@
       <div class="st-bar"><button id="stAddOne">한 명 추가</button><button id="stToList">교직원 명렬에서 수정·삭제</button></div>
       <p class="st-muted">처음 올릴 때는 [빈 양식 받기]로 받은 파일의 「명렬」 시트를 채워 올리세요. 작성 방법은 둘째 시트에 있습니다.</p>
       <p class="st-muted">[내려받기]는 가나다순·연령순·연수등록부 시트를 만듭니다(개인정보 포함, 내려받은 기록이 남습니다). 올릴 때는 첫 줄에 「교직원코드, 이름, 부서, 직위, 담당과목, 담임, 내선, 신발장, 근무장소, 휴대전화, 생년월일, 비상연락메모, 명렬순서」 중 필요한 열을 두세요. 교직원코드가 같거나, 코드가 없을 때 이름·부서가 같은 사람은 수정, 나머지는 새로 등록합니다.</p>
+      <p class="st-muted"><b>3월 새 학년</b>에는 새 명렬을 그대로 올리세요. 부서가 바뀐 분, 새로 온 분, 파일에 없는 분(전출·퇴직)을 나눠 보여 주고, 고른 것만 바꿉니다.</p>
       <a class="ui-button" href="/api/staff/admin/template.xlsx" download>빈 양식 받기</a> <a href="/api/staff/admin/export.xlsx"><button type="button">명렬 내려받기</button></a> <div class="ui-drop" data-kind="엑셀(.xlsx)"><input id="stXlsx" type="file" accept=".xlsx" style="display:inline-block;width:auto"></div><div id="stXlsxOut"></div></fieldset>
      ${me.sampleCount ? `<fieldset><legend>샘플 자료</legend><p class="st-muted">설치할 때 들어 있던 가상의 샘플 학교 자료가 ${me.sampleCount}건 있습니다. 실제 자료를 넣기 전에 지우세요. 기본 체크리스트는 남습니다.</p><button id="stClearSample">샘플 자료 지우기</button></fieldset>` : ''}
      <fieldset><legend>열람 기록 <span class="st-muted">최근 300건</span></legend><div class="st-scroll" style="max-height:28vh"><table><thead><tr><th>시각</th><th>누가</th><th>무엇</th><th>내용</th><th>IP</th></tr></thead><tbody>
@@ -699,8 +701,9 @@
     return out;
   }
   async function afterSave(res, text) {
-    data = { ...data, ...res }; priv = {}; editing = null; render(); say(text);
+    data = { ...data, ...res }; priv = {}; editing = null; const drawn = render(); say(text);
     window.dispatchEvent(new Event('campus-staff-changed'));
+    await drawn;        // 「관리」 탭은 기록을 받아 온 뒤에 그려집니다
   }
 
   function schoolForm() {
@@ -776,12 +779,18 @@
   async function importXlsx(file) {
     const b64 = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = no; r.readAsDataURL(file); });
     act(async () => {
-      const { preview } = await adminApi('/import', { file: b64 });
-      const ok = preview.filter(p => !p.error);
+      const { preview, missing } = await adminApi('/import', { file: b64 });
+      const ok = preview.filter(p => !p.error), moved = ok.filter(p => p.moved), rooms = ok.filter(p => p.homeroom);
       if (!preview.length) return void (el('stXlsxOut').innerHTML = '<p class="st-error">올릴 교직원이 없습니다. 「명렬」 시트(첫 번째 시트)의 둘째 줄부터 이름을 적어 주세요.</p>');
       el('stXlsxOut').innerHTML = `<p>${ok.filter(p => p.update).length}명 수정 · ${ok.filter(p => !p.update).length}명 신규 · ${preview.length - ok.length}줄 오류</p>
-        ${preview.filter(p => p.error).map(p => `<div class="st-error">${p.row}행 ${h(p.name)}: ${h(p.error)}</div>`).join('')}<button class="primary" id="stXlsxApply">반영하기</button>`;
-      el('stXlsxApply').onclick = () => act(async () => { const res = await adminApi('/import', { file: b64, apply: true }); await afterSave(res, `${res.applied}명을 반영했습니다.`); el('stXlsxOut').innerHTML = '<div class="ui-bar"><span>이제 시간표 만들기, CCTV 위치 보기 같은 일을 부장교사·부서·개인에게 맡길 수 있습니다.</span><button type="button" id="stGrants">권한 정하기</button></div>'; el('stGrants').onclick = () => window.CampusGrants.open(); });
+        ${preview.filter(p => p.error).map(p => `<div class="st-error">${p.row}행 ${h(p.name)}: ${h(p.error)}</div>`).join('')}
+        ${moved.length ? `<div class="ui-section"><b>부서가 다른 같은 이름 ${moved.length}명</b><p class="st-muted">같은 분으로 보고 부서만 바꿉니다. 이름만 같고 새로 온 다른 분이면 표시하세요.</p><div class="ui-checks">${moved.map(p => `<label><input type="checkbox" data-sep="${p.row}"> ${h(p.name)} (${h(p.moved.from || '부서 없음')} → ${h(p.moved.to || '적지 않음')})은 다른 분</label>`).join('')}</div></div>` : ''}
+        ${rooms.length ? `<div class="ui-section"><div class="ui-checks"><label><input type="checkbox" id="stNoRoom"> 파일에서 담임 칸이 빈 ${rooms.length}명의 담임 학급 지우기</label></div><p class="st-muted">${rooms.map(p => `${h(p.name)} ${h(p.homeroom)}`).join(', ')}. 표시하지 않으면 지금 담임이 그대로 남습니다.</p></div>` : ''}
+        ${missing.length ? `<details class="ui-section"><summary>파일에 없는 재직 중인 분 ${missing.length}명</summary><p class="st-muted">전출·퇴직한 분만 표시하세요. 목록과 로그인에서 빠지고 자료는 남습니다. 몇 명만 고치려고 올린 파일이면 그냥 두세요.</p><div class="ui-checks"><label><input type="checkbox" id="stLeftAll"> <b>모두</b></label>${missing.map(p => `<label><input type="checkbox" data-left="${h(p.id)}"> ${h(p.name)}${p.dept ? ` (${h(p.dept)})` : ''}</label>`).join('')}</div></details>` : ''}
+        <button class="primary" id="stXlsxApply">반영하기</button>`;
+      const box = el('stXlsxOut'), marked = k => [...box.querySelectorAll(`[data-${k}]:checked`)].map(i => i.dataset[k]);
+      if (missing.length) el('stLeftAll').onchange = e => box.querySelectorAll('[data-left]').forEach(i => { i.checked = e.target.checked; });
+      el('stXlsxApply').onclick = () => act(async () => { const left = marked('left'); if (left.length && !confirm(`${left.length}명을 전출·퇴직으로 바꿀까요? 로그인과 목록에서 빠집니다. 자료는 남고, [수정]에서 되돌릴 수 있습니다.`)) return; const res = await adminApi('/import', { file: b64, apply: true, separate: marked('sep').map(Number), clearHomeroom: !!el('stNoRoom')?.checked, left }); const text = `${res.applied}명을 반영했습니다.${res.left ? ` ${res.left}명은 전출·퇴직으로 바꿨습니다. 업무분장과 담당 교실에 남은 이름을 바꿔 주세요.` : ''}`; await afterSave(res, text); el('stXlsxOut').innerHTML = `<p role="status"><b>${h(text)}</b></p>` + '<div class="ui-bar"><span>이제 시간표 만들기, CCTV 위치 보기 같은 일을 부장교사·부서·개인에게 맡길 수 있습니다.</span><button type="button" id="stGrants">권한 정하기</button></div>'; el('stGrants').onclick = () => window.CampusGrants.open(); });
     });
   }
 

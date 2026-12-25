@@ -350,6 +350,46 @@ class RosterTemplate(Base):
         sid = next(p['id'] for p in out['staff'] if p['name'] == '홍가상')
         self.assertEqual(admin.get('/api/staff/private?part=contacts')[1]['contacts'][sid]['mobile'], '010-0000-5555')
 
+    def test_a_new_years_list_moves_people_and_marks_who_left(self):
+        admin, write = self.admin(), self.server_mod.devices.write_xlsx
+        people = {p['id']: p for p in admin.get('/api/staff/data')[1]['staff']}
+        home = next(p for p in people.values() if p.get('homeroom') and sum(q['name'] == p['name'] for q in people.values()) == 1)
+        blob = write([{'name': '명렬', 'rows': [['이름', '부서', '담임'], [home['name'], '새해부', ''], ['새로온', '새해부', '']]}])
+        out = self.upload(admin, blob)[1]
+        first = out['preview'][0]
+        self.assertEqual((first['id'], first['moved'], first['homeroom']), (home['id'], {'from': home['dept'], 'to': '새해부'}, home['homeroom']))
+        self.assertNotIn(home['id'], [p['id'] for p in out['missing']])
+        self.assertEqual(len(out['missing']), len(people) - 1)
+        gone = out['missing'][0]['id']
+        def send(**more):
+            return admin.post('/api/staff/admin/import', {'file': base64.b64encode(blob).decode(), 'apply': True, **more})
+        self.assertEqual(send(left=[home['id']])[0], 409)        # the file names them
+        self.assertEqual(send(left='x')[0], 400)
+        status, done = send(left=[gone], clearHomeroom=True)
+        self.assertEqual((status, done['applied'], done['left']), (200, 2, 1), done)
+        after = {p['id']: p for p in admin.get('/api/staff/data')[1]['staff']}
+        self.assertEqual(len(after), len(people) + 1)            # nobody twice
+        self.assertEqual((after[home['id']]['dept'], after[home['id']].get('homeroom', '')), ('새해부', ''))
+        self.assertIs(after[gone]['active'], False)
+        self.assertEqual(sum(p.get('active') is False for p in after.values()), 1 + sum(p.get('active') is False for p in people.values()))
+
+    def test_same_name_can_be_somebody_new_and_one_person_is_not_written_twice(self):
+        admin, write = self.admin(), self.server_mod.devices.write_xlsx
+        blob = write([{'name': '명렬', 'rows': [['이름', '부서'], ['김가람', '새해부']]}])
+        body = {'file': base64.b64encode(blob).decode(), 'apply': True, 'separate': [2]}
+        out = admin.post('/api/staff/admin/import', body)[1]
+        self.assertEqual(sorted(p['dept'] for p in out['staff'] if p['name'] == '김가람'), sorted(['교무기획부', '새해부']))
+        # two people with that name now: a third department cannot say which one it is
+        third = write([{'name': '명렬', 'rows': [['이름', '부서'], ['김가람', '또다른부']]}])
+        unsure = self.upload(admin, third)[1]
+        self.assertIn('교직원코드', unsure['preview'][0]['error'])
+        self.assertNotIn('김가람', [p['name'] for p in unsure['missing']])        # never offered as having left
+        # one row names the first exactly, so the other can only be the second
+        both = write([{'name': '명렬', 'rows': [['이름', '부서'], ['김가람', '교무기획부'], ['김가람', '또다른부']]}])
+        self.assertEqual(self.upload(admin, both)[1]['preview'][1]['moved'], {'from': '새해부', 'to': '또다른부'})
+        twice = write([{'name': '명렬', 'rows': [['이름', '부서'], ['김가람', '교무기획부'], ['김가람', '교무기획부']]}])
+        self.assertIn('2행과 같은', self.upload(admin, twice)[1]['preview'][1]['error'])
+
 
 class DeleteStaff(Base):
     def test_delete_removes_tray_connections_and_needs_csrf(self):
