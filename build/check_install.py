@@ -3,7 +3,7 @@
     python -X utf8 build/check_install.py --old CampusView-Setup-1.2.10-sample.exe --new out/CampusView-Setup-...exe
 
 순서: 예전 버전 설치 → 관리자 계정과 가상 자료 넣기 → 서버를 켠 채 새 버전 설치 → 자료 확인 →
-백업·되돌리기 → 학교망 주소로 접속 → 알림 프로그램 실행 → 제거한 뒤에도 자료가 남는지 확인.
+알림 프로그램 실행 → 백업·되돌리기 → 학교망 주소로 접속 → 예전 버전으로 돌아가기 → 제거한 뒤에도 자료가 남는지 확인.
 설치 폴더는 임시 폴더이고 이름에 한글과 빈칸을 넣습니다(선생님 PC의 사용자 이름이 한글인 경우가 많습니다).
 --old/--new에 설치 파일 대신 압축을 푼 폴더를 주면 윈도우가 아니어도 자료 부분을 미리 볼 수 있습니다.
 CampusView가 쓰는 8766 포트가 비어 있어야 합니다. 이미 CampusView를 쓰는 PC에서는 돌리지 마세요(설치 파일이 켜진 서버를 닫습니다).
@@ -160,6 +160,8 @@ def run(old, new, folder, version):
     admin.call('/api/devices/printers', PRINTER)
     structure = admin.call('/api/state')
     same_data(admin)
+    launch(app, '03-Backup', '\n')                        # 예전 버전은 문구가 달라 파일이 생겼는지로 봅니다
+    check(len(list((app / 'backups').glob('campus-*.sqlite3'))) == 1, f'{before}에서 백업')
 
     step(f'{before} 서버를 켠 채 새 버전 설치')
     if new.is_dir():
@@ -196,6 +198,19 @@ def run(old, new, folder, version):
         check(b'<html' in Client(address).raw('/').lower(), '서버 PC의 학교망 주소로 접속')
     else:
         print('    건너뜀: 이 컴퓨터에 네트워크 주소가 없습니다.')
+    stop(server)
+
+    step(f'{before}로 돌아가기')
+    install(old, app)
+    listed = sorted(p.name for p in (app / 'backups').glob('*.sqlite3'))
+    out = launch(app, '05-Restore', f'{len(listed)}\n예\n\n')      # 목록은 새것부터라 맨 끝이 업그레이드 전 백업입니다
+    if '되돌렸습니다' not in out:
+        print(out)
+    check('되돌렸습니다' in out, '업그레이드 전 백업을 되돌림')
+    server = start(app)
+    admin = Client().sign('/api/login')
+    check(admin.call('/api/version')['version'] == before, f'{before}로 켜짐')
+    same_data(admin)
     stop(server)
 
     if WINDOWS and not new.is_dir():
