@@ -13,7 +13,7 @@
   const save = settings => ui.act(async () => { await call('/api/hours/settings', { settings }); r = await call('/api/hours/report'); draw(); toast('저장하고 다시 셌습니다.'); });
   const dateText = iso => { const d = new Date(iso + 'T00:00'); return `${d.getMonth() + 1}월 ${d.getDate()}일(${'일월화수목금토'[d.getDay()]})`; };
   const signed = n => (n > 0 ? '+' + n : String(n));
-  const diff = n => (n < 0 ? `<span class="ui-pill bad">${-n}시간 부족</span>` : `<span class="ui-pill good">${n ? `${n}시간 남음` : '맞음'}</span>`);
+  const diff = n => (n < 0 ? `<span class="ui-pill bad">${-n}시간 부족</span>` : (n ? `${n}시간 남음` : '맞음'));
   const table = (head, body) => `<div class="ui-scroll"><table class="ui-table"><thead><tr>${head.map(([t, num]) => `<th${num ? ' class="num"' : ''}>${t}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
   const num = v => `<td class="num">${v}</td>`;
 
@@ -25,7 +25,7 @@
     }
     if (!r.ready) { ui.body.innerHTML = '<section class="ui-section"><p class="ui-empty">확정된 시간표가 없어 시수를 셀 수 없습니다. 시간표 담당 선생님이 시간표를 확정하면 여기에 나옵니다.</p></section>'; return; }
     if (tab === 'set' && !r.canManage) tab = 'rows';
-    ui.body.innerHTML = `${r.warnings.map(w => `<p class="notice">${h(w)}</p>`).join('')}
+    ui.body.innerHTML = `${r.warnings.length ? `<div class="notice">${r.warnings.map(w => `<p>${h(w)}</p>`).join('')}</div>` : ''}
       <div class="ui-tabs" role="tablist">${TABS.filter(([k]) => k !== 'set' || r.canManage).map(([k, t]) => `<button type="button" role="tab" aria-selected="${k === tab}" data-tab="${k}">${t}${k === 'check' && r.check.length ? ` <small>${r.check.length}</small>` : ''}</button>`).join('')}</div>
       ${({ rows: rowsTab, days: daysTab, teachers: teachersTab, check: checkTab, set: setTab })[tab]()}`;
   }

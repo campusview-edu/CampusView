@@ -25,6 +25,17 @@ class UiRules(unittest.TestCase):
         css = (WEB / 'ui.css').read_text(encoding='utf-8')
         self.assertEqual(set(re.findall(r'var\((--[\w-]+)', css)) - set(re.findall(r'(--[\w-]+)\s*:', css)), set())
 
+    def test_settings_hide_only_their_own_sections(self):
+        """조회 비밀번호·새 버전 상자는 설정 칸 안에 옮겨 넣은 <section>이라, 안쪽까지 숨기면 칸이 비어 보인다."""
+        home = (WEB / 'home.js').read_text(encoding='utf-8')
+        self.assertIn("querySelectorAll('.hm-set-body>section')", home)
+        self.assertNotIn("querySelectorAll('.hm-set-body section')", home)
+
+    def test_labels_have_no_pictographs(self):
+        for path in [*WEB.glob('*.js'), *WEB.glob('*.html')]:
+            text = path.read_text(encoding='utf-8')
+            self.assertEqual(re.findall(r'[\U0001F000-\U0001FAFF▣▦▧◈◉⇧⇩⌕⎙✥]|＋ [가-힣]', text), [], path.name)
+
     def test_new_files_are_served_and_smoke_tested(self):
         server = (REPO / 'app/server/server.py').read_text(encoding='utf-8')
         build = (REPO / 'build/build.ps1').read_text(encoding='ascii')

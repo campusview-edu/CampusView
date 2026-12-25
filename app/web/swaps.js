@@ -28,8 +28,6 @@
   .sw-chip{border:1px solid #c9d6ea;background:white;border-radius:8px;padding:6px 10px;font-size:13px;cursor:pointer}
   .sw-chip.on{border-color:var(--accent);background:#eaf1ff;font-weight:600}.sw-chip small{color:#6a7a90}
   .sw-list{list-style:none;margin:6px 0;padding:0}.sw-list li{border-top:1px solid #e5ebf3;padding:7px 0;font-size:13px}.sw-list li:first-child{border-top:0}
-  .sw-tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:9px;background:#eef3fb;color:#3f5675;margin-right:4px}
-  .sw-tag.ok{background:#dff5e6;color:#1f6b3a}.sw-tag.warn{background:#fff0c7;color:#7a5800}.sw-tag.bad{background:#ffe1e1;color:#a12a2a}
   .sw-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px}
   .sw-scroll{max-height:240px;overflow:auto}
   .sw-cover{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;width:100%;margin:0 0 4px;text-align:left}
@@ -37,9 +35,7 @@
   .sw-order{list-style:none;margin:6px 0;padding:0;max-width:420px}
   .sw-order li{display:flex;gap:6px;align-items:center;padding:3px 0;border-top:1px solid #e5ebf3}.sw-order li:first-child{border-top:0}
   .sw-order label{display:flex;flex:1;gap:8px;align-items:center;margin:0;font-size:14px}.sw-order input{width:16px;height:16px;margin:0}
-  .sw-card{border:1px solid #dfe6f0;border-radius:9px;padding:9px 11px;margin:8px 0;background:white}
-  .sw-card header{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px}.sw-card header b{font-size:14px}
-  .sw-ans{font-size:12px;color:#5b6b80}.sw-ans .yes{color:#1f6b3a}.sw-ans .no{color:#a12a2a}
+  .sw-ans{font-size:12px;color:var(--muted)}.sw-ans .yes{color:#1f6b3a}.sw-ans .no{color:#a12a2a}
   </style>`);
 
   // ---------------------------------------------------------------- 알림 수(받은 요청 + 승인할 것)

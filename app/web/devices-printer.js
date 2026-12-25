@@ -33,19 +33,17 @@
   #printerDialog th,#printerDialog td{border-bottom:1px solid var(--line,#e2e8f0);padding:7px 6px;text-align:left;vertical-align:middle}
   #printerDialog th{background:#f5f7fb;position:sticky;top:0}
   #printerDialog .dv-scroll{max-height:46vh;overflow:auto;border:1px solid var(--line,#e2e8f0);border-radius:8px}
-  #printerDialog .dv-connect{background:#2563eb;color:#fff;border:0;border-radius:6px;padding:6px 10px;text-decoration:none;white-space:nowrap;font-weight:600}
   #printerDialog fieldset{border:1px solid var(--line,#e2e8f0);border-radius:8px;margin:12px 0;padding:10px 12px}
   #printerDialog fieldset label{display:inline-grid;gap:4px;margin:4px 10px 4px 0;font-size:12px}
-  #printerDialog .dv-muted{color:#78879b;font-size:12px}
+  #printerDialog .dv-muted{color:var(--muted);font-size:12px}
   #printerDialog .dv-error{color:#b33333}
   #printerDialog.dv-busy{cursor:progress}
   #printerDialog.dv-busy button{pointer-events:none;opacity:.6}
-  #printerDialog .dv-pill{display:inline-block;border-radius:10px;padding:1px 8px;font-size:11px;background:#eef2f7}
   #printerDialog textarea{width:100%;min-height:90px;font:12px monospace}`;
   document.head.insertAdjacentHTML('beforeend', `<style>${css}</style>`);
 
   const nav = document.createElement('button');
-  nav.className = 'nav'; nav.id = 'printerNav'; nav.textContent = '⎙　프린터';
+  nav.className = 'nav'; nav.id = 'printerNav'; nav.textContent = '프린터';
   (el('planNav') || el('cameraNav')).after(nav);
 
   document.body.insertAdjacentHTML('beforeend', `
@@ -56,11 +54,13 @@
     <select id="dvBuilding" aria-label="건물 필터"><option value="">전체 건물</option></select>
     <span id="dvCount" class="dv-muted"></span>
     <span style="flex:1"></span>
-    <button data-admin-only id="dvAdd">＋ 프린터 등록</button>
-    <button data-admin-only id="dvScanOpen">⌕ 네트워크에서 찾기</button>
-    <button data-admin-only id="dvPasteOpen">⇩ PC 정보 붙여넣기</button>
-    <button data-admin-only id="dvXlsxDown">▦ 엑셀 양식 내려받기</button>
-    <button data-admin-only id="dvXlsxOpen">⇧ 엑셀 올리기</button>
+    <button data-admin-only class="primary" id="dvAdd">프린터 등록</button>
+   </div>
+   <div class="dv-bar dv-files" data-admin-only>
+    <button class="ui-link" id="dvScanOpen">네트워크에서 찾기</button>
+    <button class="ui-link" id="dvPasteOpen">PC 정보 붙여넣기</button>
+    <button class="ui-link" id="dvXlsxDown">엑셀 양식 내려받기</button>
+    <button class="ui-link" id="dvXlsxOpen">엑셀 올리기</button>
    </div>
    <p id="dvStatus" role="status"></p>
    <fieldset id="dvXlsx" hidden><legend>엑셀로 프린터 목록 올리기</legend>
@@ -76,7 +76,7 @@
     <label>건물<select id="dvB"></select></label>
     <label>층<select id="dvF"><option value="">-</option>${floorOptionsHtml()}</select></label>
     <label>실 이름<input id="dvRoom" maxlength="60" placeholder="예: 교무실"></label>
-    <label class="dv-loc">지도 위치 <output id="dvLoc"></output><button type="button" id="dvPick">📍 지도에서 지정</button><button type="button" id="dvUnpick">지우기</button></label>
+    <label class="dv-loc">지도 위치 <output id="dvLoc"></output><button type="button" id="dvPick">지도에서 지정</button><button type="button" id="dvUnpick">지우기</button></label>
     <label>상태<select id="dvState"></select></label>
     <label>Windows 드라이버 이름<input id="dvDriver" maxlength="120" placeholder="예: Samsung Universal Print Driver 3"></label>
     <label>드라이버 INF 경로(선택)<input id="dvInf" maxlength="260" placeholder="\\\\서버\\drivers\\samsung\\x.inf"></label>
@@ -112,8 +112,8 @@
     el('dvRows').innerHTML = list.length ? list.map(p => `<tr>
       <td><b>${h(p.name)}</b>${p.note ? `<br><span class="dv-muted">${h(p.note)}</span>` : ''}</td>
       <td>${h(p.model)}${p.driver ? `<br><span class="dv-muted">드라이버: ${h(p.driver)}</span>` : ''}</td>
-      <td>${h(where(p))}</td><td>${p.ip ? h(p.ip) : '<span class="dv-muted" title="관리자만 볼 수 있습니다">비공개</span>'}</td><td><span class="dv-pill">${h(p.status)}</span></td>
-      <td><a class="dv-connect" href="/api/devices/printers/${h(p.id)}/connect.cmd" download data-connect="${h(p.id)}">연결하기</a>
+      <td>${h(where(p))}</td><td>${p.ip ? h(p.ip) : '<span class="dv-muted" title="관리자만 볼 수 있습니다">비공개</span>'}</td><td><span class="dv-pill ${{ '고장': 'bad', '점검 필요': 'warn' }[p.status] || ''}">${h(p.status)}</span></td>
+      <td><a class="ui-button dv-connect" href="/api/devices/printers/${h(p.id)}/connect.cmd" download data-connect="${h(p.id)}">연결하기</a>
        ${typeof p.x === 'number' && window.CampusDeviceMap ? `<button data-locate="${h(p.id)}">지도</button>` : ''}
        ${admin() ? `<button data-edit="${h(p.id)}">수정</button>` : ''}</td></tr>`).join('')
       : `<tr><td colspan="6" class="dv-muted">${printers.length ? '조건에 맞는 프린터가 없습니다.' : '등록된 프린터가 없습니다. 관리자 메뉴에서 로그인한 뒤 등록하거나 찾아 주세요.'}</td></tr>`;

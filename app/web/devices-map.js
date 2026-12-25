@@ -2,9 +2,8 @@
 // 지도 위 정보화기기·프린터·보관 장소 표시, 정보화기기 현황 창, 실 배치도(선생님 자리).
 // app.js의 전역 함수(draw, project, elevation, roomsFor …)를 읽기만 하고, draw() 뒤에 표시층을 덧그립니다.
 (function () {
-  const KIND_ICON = { '프린터': '🖨', '데스크톱': '🖥', '노트북': '💻', '태블릿·단말기': '📱', '모니터': '▭', '전자칠판·TV': '📺', '프로젝터': '📽', '네트워크 장비': '📶', '충전 보관함': '🔋', '기타': '▪' };
-  // 지도 표시용 장비 배지(app/web/props/icons/device/). 종류와 이름으로 고르고, 맞는 배지가 없으면 위의 글자 아이콘을 씁니다.
-  const BADGE_TITLE = { dev_printer: '프린터', dev_server: '서버', dev_switch: '네트워크 스위치', dev_ap: '무선 AP', dev_cctv: 'CCTV·녹화기', dev_pc: '컴퓨터' };
+  // 지도 표시용 장비 배지(app/web/props/icons/device/). 종류와 이름으로 고릅니다. dev_box는 보관만 하는 자리에 앞세웁니다.
+  const BADGE_TITLE = { dev_printer: '프린터', dev_server: '서버', dev_switch: '네트워크 스위치', dev_ap: '무선 AP', dev_cctv: 'CCTV·녹화기', dev_pc: '컴퓨터', dev_tablet: '태블릿·단말기', dev_board: '전자칠판·TV', dev_projector: '프로젝터', dev_charger: '충전 보관함', dev_etc: '기타', dev_box: '보관 장소' };
   function badgeOf(d) {
     const name = `${d.name || ''} ${d.model || ''}`;
     if (d.kind === '프린터') return 'dev_printer';
@@ -12,8 +11,9 @@
     if (/CCTV|NVR|DVR|녹화기|감시/i.test(name)) return 'dev_cctv';
     if (d.kind === '네트워크 장비') return /(^|[^a-z])AP([^a-z]|$)|무선|와이파이|wi-?fi/i.test(name) ? 'dev_ap' : 'dev_switch';
     if (['데스크톱', '노트북', '모니터'].includes(d.kind)) return 'dev_pc';
-    return null;
+    return { '태블릿·단말기': 'dev_tablet', '전자칠판·TV': 'dev_board', '프로젝터': 'dev_projector', '충전 보관함': 'dev_charger' }[d.kind] || 'dev_etc';
   }
+  const toneOf = status => ({ '고장': 'bad', '점검 필요': 'warn' }[status] || '');
   const badgeHref = b => `/props/icons/device/${b}.svg`;
   let printers = [], assets = [], kinds = [], statuses = [], seatRooms = {}, furnRooms = {}, furnKinds = {}, busy = false, editing = null, focusKey = null, picking = null, down = null;
   const admin = () => typeof authState !== 'undefined' && !!authState.authenticated;
@@ -112,8 +112,8 @@
   function summary(list) {
     const count = new Map();
     for (const d of list) {
-      const badge = badgeOf(d), key = badge || d.kind, it = count.get(key) || { badge, icon: KIND_ICON[d.kind] || '▪', title: badge ? BADGE_TITLE[badge] : d.kind, n: 0 };
-      it.n += d.qty; count.set(key, it);
+      const badge = badgeOf(d), it = count.get(badge) || { badge, title: BADGE_TITLE[badge], n: 0 };
+      it.n += d.qty; count.set(badge, it);
     }
     return [...count.values()].sort((a, b) => b.n - a.n);
   }
@@ -124,9 +124,9 @@
         const p = project(g.x, g.y, z(g.b, g.f, 2)), storage = g.list.every(d => d.status === '보관');
         const parts = summary(g.list), top = p[1] - 32, slots = [];
         let x = 6;
-        if (storage) { slots.push({ x, text: '📦' }); x += 17; }
+        if (storage) { slots.push({ x, badge: 'dev_box' }); x += 20; }
         for (const it of parts.slice(0, 3)) {
-          if (it.badge) { slots.push({ x, badge: it.badge }); x += 19; } else { slots.push({ x, text: it.icon }); x += 15; }
+          slots.push({ x, badge: it.badge }); x += 19;
           slots.push({ x, text: String(it.n) }); x += String(it.n).length * 6.6 + 6;
         }
         if (parts.length > 3) { slots.push({ x, text: '…' }); x += 12; }
@@ -224,15 +224,10 @@
   .dvx fieldset{border:1px solid var(--line,#e2e8f0);border-radius:8px;margin:12px 0;padding:10px 12px}
   .dvx fieldset label{display:inline-grid;gap:4px;margin:4px 10px 4px 0;font-size:12px;vertical-align:top}
   .dvx fieldset input,.dvx fieldset select{margin:0;padding:6px 8px}
-  .dvx .dv-muted{color:#78879b;font-size:12px}
+  .dvx .dv-muted{color:var(--muted);font-size:12px}
   .dvx .dv-error{color:#b33333}
   .dvx.dv-busy{cursor:progress}.dvx.dv-busy button{pointer-events:none;opacity:.6}
-  .dvx .dv-pill{display:inline-block;border-radius:10px;padding:1px 8px;font-size:11px;background:#eef2f7}
-  .dvx .dv-pill.store{background:#fef3c7;color:#92400e}
   .dvx td button,.dvx td a{padding:4px 8px;font-size:12px}
-  .dvx .dv-connect{background:#2563eb;color:#fff;border-radius:6px;text-decoration:none;white-space:nowrap;font-weight:600;display:inline-block}
-  .dvx .dv-chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
-  .dvx .dv-chips span{background:#f1f5f9;border-radius:12px;padding:3px 10px;font-size:12px}
   #rpSvg{width:100%;height:auto;max-height:60vh;background:#f8fafc;border:1px solid var(--line,#e2e8f0);border-radius:8px;touch-action:none;user-select:none}
   #rpSvg [data-seat]{cursor:pointer}
   body.is-admin #rpSvg [data-seat]{cursor:move}
@@ -243,18 +238,18 @@
   document.head.insertAdjacentHTML('beforeend', `<style>${css}</style>`);
 
   const nav = document.createElement('button');
-  nav.className = 'nav'; nav.id = 'assetNav'; nav.textContent = '▣　정보화기기·보관';
+  nav.className = 'nav'; nav.id = 'assetNav'; nav.textContent = '정보화기기·보관';
   (el('printerNav') || el('planNav') || el('cameraNav')).after(nav);
   el('numbers').closest('label').insertAdjacentHTML('afterend', `
     <label class="toggle"><span>정보화기기·프린터</span><input id="dvLayerToggle" type="checkbox" checked></label>
     <label class="toggle"><span>선생님 자리</span><input id="seatLayerToggle" type="checkbox" checked></label>
     <label class="field">자리 찾기<input id="seatSearch" list="seatNames" maxlength="40" placeholder="선생님 이름 입력 후 Enter"></label><datalist id="seatNames"></datalist>`);
-  document.querySelector('.canvas-wrap').insertAdjacentHTML('beforeend', `<div id="dvPickBar" hidden>📍 <span id="dvPickText"></span><button id="dvPickCancel">취소</button></div>`);
+  document.querySelector('.canvas-wrap').insertAdjacentHTML('beforeend', `<div id="dvPickBar" hidden><span id="dvPickText"></span><button id="dvPickCancel">취소</button></div>`);
 
   document.body.insertAdjacentHTML('beforeend', `
   <dialog id="assetDialog" class="dvx" aria-labelledby="assetTitle">
    <div class="modal-title"><h2 id="assetTitle">정보화기기·보관 현황</h2><button class="close" aria-label="닫기">✕</button></div>
-   <p class="dv-muted">컴퓨터·노트북·태블릿 같은 기기를 위치와 함께 기록합니다. 창고·보관함에 여러 대를 모아 두었다면 한 줄에 <b>수량</b>을 적고 상태를 <b>보관</b>으로 두세요. 지도에 📦로 표시됩니다.</p>
+   <p class="dv-muted">컴퓨터·노트북·태블릿 같은 기기를 위치와 함께 기록합니다. 창고·보관함에 여러 대를 모아 두었다면 한 줄에 <b>수량</b>을 적고 상태를 <b>보관</b>으로 두세요. 지도에서는 상자 그림이 함께 보입니다.</p>
    <fieldset id="asWaiting" hidden></fieldset>
    <div class="dv-chips" id="asChips"></div>
    <div class="dv-bar">
@@ -262,10 +257,12 @@
     <select id="asKindFilter"></select><select id="asStatusFilter"></select><select id="asBuildingFilter"></select>
     <span id="asCount" class="dv-muted"></span>
     <span style="flex:1"></span>
-    <button data-admin-only class="primary" id="asAdd">＋ 기기 등록</button>
-    <button data-admin-only id="asXlsxDown">▦ 엑셀 양식 내려받기</button>
-    <button data-admin-only id="asXlsxOpen">⇧ 엑셀 올리기</button>
-    <button data-admin-only id="asLedgerDown">▤ 관리대장 내려받기</button>
+    <button data-admin-only class="primary" id="asAdd">기기 등록</button>
+   </div>
+   <div class="dv-bar dv-files" data-admin-only>
+    <button class="ui-link" id="asXlsxDown">엑셀 양식 내려받기</button>
+    <button class="ui-link" id="asXlsxOpen">엑셀 올리기</button>
+    <button class="ui-link" id="asLedgerDown">관리대장 내려받기</button>
    </div>
    <p role="status"></p>
    <fieldset id="asXlsx" hidden><legend>엑셀로 정보화기기 목록 올리기</legend>
@@ -292,7 +289,7 @@
     <label>건물<select id="asB"></select></label>
     <label>층<select id="asF"><option value="">-</option>${floorOptionsHtml()}</select></label>
     <label>실 이름<input id="asRoom" maxlength="60" placeholder="예: 2층 창고"></label>
-    <label class="dv-loc">지도 위치 <output id="asLoc"></output><button type="button" id="asPick">📍 지도에서 지정</button><button type="button" id="asUnpick">지우기</button></label>
+    <label class="dv-loc">지도 위치 <output id="asLoc"></output><button type="button" id="asPick">지도에서 지정</button><button type="button" id="asUnpick">지우기</button></label>
     <label style="display:grid;width:100%">메모<input id="asNote" maxlength="300"></label>
     <div class="dv-bar"><button class="primary" id="asSave">저장</button><button id="asCancel">취소</button><button id="asDelete">삭제</button></div>
     <details id="asHistoryBox" hidden><summary>변경 이력 (사용자·위치·상태가 언제 바뀌었는지)</summary><div class="dv-scroll" style="max-height:24vh"><table><thead><tr><th>날짜</th><th>바꾼 사람</th><th>구분</th><th>바뀐 내용</th></tr></thead><tbody id="asHistory"></tbody></table></div></details>
@@ -303,14 +300,14 @@
    <div class="modal-title"><h2 id="spotTitle">이 위치의 기기</h2><button class="close" aria-label="닫기">✕</button></div>
    <p role="status"></p>
    <div class="dv-scroll"><table><tbody id="spotRows"></tbody></table></div>
-   <div class="dv-bar"><button id="spotRoom">▦ 실 배치도·선생님 자리 보기</button></div>
+   <div class="dv-bar"><button id="spotRoom">실 배치도·선생님 자리 보기</button></div>
   </dialog>
   <dialog id="roomPlanDialog" class="dvx" aria-labelledby="rpTitle">
    <div class="modal-title"><h2 id="rpTitle">실 배치도</h2><button class="close" aria-label="닫기">✕</button></div>
    <p class="dv-muted" id="rpHelp"></p>
    <div class="dv-bar" data-admin-only>
-    <button id="rpAdd">＋ 자리 추가</button>
-    <span>가구</span><select id="rpKind" aria-label="추가할 가구"></select><button id="rpFAdd">＋ 가구 추가</button>
+    <button id="rpAdd">자리 추가</button>
+    <span>가구</span><select id="rpKind" aria-label="추가할 가구"></select><button id="rpFAdd">가구 추가</button>
     <span>격자로 추가</span><input id="rpRows" type="number" min="1" max="20" value="2" style="width:60px"> 줄 × <input id="rpCols" type="number" min="1" max="20" value="4" style="width:60px"> 칸 <button id="rpGrid">추가</button>
     <span style="flex:1"></span><button class="primary" id="rpSave">저장</button>
    </div>
@@ -354,12 +351,12 @@
     el('asCount').textContent = `${list.length}줄 · ${total}대`;
     const byKind = {};
     for (const a of assets) { const v = byKind[a.kind] ??= { all: 0, store: 0 }; v.all += a.qty; if (a.status === '보관') v.store += a.qty; }
-    el('asChips').innerHTML = Object.entries(byKind).map(([kk, v]) => `<span>${KIND_ICON[kk] || ''} ${h(kk)} ${v.all}대${v.store ? ` (보관 ${v.store})` : ''}</span>`).join('') || '<span>등록된 기기가 없습니다</span>';
+    el('asChips').innerHTML = Object.entries(byKind).map(([kk, v]) => `<span>${h(kk)} <b>${v.all}</b>${v.store ? ` (보관 ${v.store})` : ''}</span>`).join('') || '<span>등록된 기기가 없습니다</span>';
     el('asRows').innerHTML = list.length ? list.map(a => `<tr>
-      <td>${KIND_ICON[a.kind] || ''} ${h(a.kind)}</td>
+      <td>${h(a.kind)}</td>
       <td><b>${h(a.name)}</b>${a.mgmtNo ? `<br><span class="dv-muted">${h(a.mgmtNo)}</span>` : ''}${a.model || a.acquired ? `<br><span class="dv-muted">${h([a.model, a.acquired && a.acquired + ' 도입'].filter(Boolean).join(' · '))}</span>` : ''}${a.note ? `<br><span class="dv-muted">${h(a.note)}</span>` : ''}</td>
       <td>${a.qty}</td><td>${h(where(a))}${a.ip ? `<br><span class="dv-muted">${h(a.ip)}</span>` : ''}</td><td>${h(a.owner)}</td>
-      <td><span class="dv-pill ${a.status === '보관' ? 'store' : ''}">${h(a.status)}</span></td>
+      <td><span class="dv-pill ${toneOf(a.status)}">${h(a.status)}</span></td>
       <td>${placed(a) ? `<button data-locate="${h(a.id)}">지도</button>` : ''} ${window.CampusFaults?.usable() ? `<button type="button" data-fx-report="${h(a.id)}">고장 신고</button>` : ''} ${admin() ? `<button data-edit="${h(a.id)}">수정</button>` : ''}</td></tr>`).join('')
       : `<tr><td colspan="7" class="dv-muted">${assets.length ? '조건에 맞는 기기가 없습니다.' : '등록된 기기가 없습니다. 관리자로 로그인한 뒤 [기기 등록]을 누르세요.'}</td></tr>`;
   }
@@ -586,7 +583,7 @@
       const st = parseStatus(get('status')); if (st) item.status = st; else if (st === null) warn.push(`상태 '${get('status')}'을(를) 알 수 없어 ${old ? '기존 값' : '「사용」'} 유지`);
       const ac = parseDate(get('acquired')); if (ac) item.acquired = ac; else if (ac === null) warn.push(`도입일자 '${get('acquired')}'을(를) 알 수 없어 비워 둠`);
       const ip = parseIp(get('ip')); if (ip) item.ip = ip; else if (ip === null) warn.push(`IP '${get('ip')}'이(가) 올바르지 않아 비워 둠`);
-      const kind = /^(프린터|복합기|레이저프린터|잉크젯프린터|printer)$/.test(norm(get('kind'))) ? (error = '프린터는 [⎙ 프린터] 화면에서 관리합니다(이 줄은 제외)', undefined) : parseKind(get('kind'));
+      const kind = /^(프린터|복합기|레이저프린터|잉크젯프린터|printer)$/.test(norm(get('kind'))) ? (error = '프린터는 [프린터] 화면에서 관리합니다(이 줄은 제외)', undefined) : parseKind(get('kind'));
       if (kind) item.kind = kind; else if (kind === null) error ||= `종류 '${get('kind')}'을(를) 알 수 없음`; else if (!old) error ||= '종류가 비어 있음';
       if (get('qty')) { const q = Number(get('qty').replace(/[,대개]/g, '')); if (Number.isInteger(q) && q >= 1 && q <= 9999) item.qty = q; else error ||= `수량 '${get('qty')}'이(가) 올바르지 않음`; }
       const b = parseBuilding(get('b')); if (b) item.b = b; else if (b === null) warn.push(`건물 '${get('b')}'을(를) 찾지 못해 비워 둠`);
@@ -609,7 +606,7 @@
         else if (fin.room && typeof fin.f === 'number') mapNote = '지도에서 실을 찾지 못함';
       }
       if (!old && !error && assets.some(a => a.kind === item.kind && a.name === (item.name || item.kind) && a.b === (item.b ?? '') && a.f === (item.f ?? null) && a.room === (item.room ?? '')))
-        warn.push('⚠ 같은 기기가 이미 있음 — 같은 파일을 두 번 올렸다면 이 줄을 지우거나 관리번호를 적으세요');
+        warn.push('같은 기기가 이미 있음 — 같은 파일을 두 번 올렸다면 이 줄을 지우거나 관리번호를 적으세요');
       checked.push({ line, item, warn, error, mapNote, fin, kind: error ? '오류' : old ? '수정' : '신규' });
     });
     if (!checked.length) throw Error('엑셀에 기기 줄이 없습니다.');
@@ -660,9 +657,9 @@
     const list = items().filter(d => placed(d) && groupKey(d) === key);
     if (!list.length) return;
     el('spotTitle').textContent = where(list[0]);
-    el('spotRows').innerHTML = list.map(d => `<tr><td>${KIND_ICON[d.kind] || ''} ${h(d.kind)}</td><td><b>${h(d.name)}</b>${d.qty > 1 ? ` · ${d.qty}대` : ''}${d.owner ? `<br><span class="dv-muted">${h(d.owner)}</span>` : ''}${d.ip ? `<br><span class="dv-muted">${h(d.ip)}</span>` : ''}</td>
-      <td><span class="dv-pill ${d.status === '보관' ? 'store' : ''}">${h(d.status)}</span></td>
-      <td>${d.type === 'printer' ? `<a class="dv-connect" href="/api/devices/printers/${h(d.id)}/connect.cmd" download data-connect>연결하기</a>` : ''}
+    el('spotRows').innerHTML = list.map(d => `<tr><td>${h(d.kind)}</td><td><b>${h(d.name)}</b>${d.qty > 1 ? ` · ${d.qty}대` : ''}${d.owner ? `<br><span class="dv-muted">${h(d.owner)}</span>` : ''}${d.ip ? `<br><span class="dv-muted">${h(d.ip)}</span>` : ''}</td>
+      <td><span class="dv-pill ${toneOf(d.status)}">${h(d.status)}</span></td>
+      <td>${d.type === 'printer' ? `<a class="ui-button dv-connect" href="/api/devices/printers/${h(d.id)}/connect.cmd" download data-connect>연결하기</a>` : ''}
        ${admin() ? `<button data-spot-edit="${d.type}:${h(d.id)}">수정</button>` : ''}</td></tr>`).join('');
     const found = list[0].roomId && findRoom(list[0].b, list[0].f, list[0].roomId);
     spotRoomKey = found ? roomKey(found.part, list[0].f, found.room) : null;
@@ -712,7 +709,7 @@
     const devs = roomDevices();
     for (const d of devs) {
       const x = PAD + W * Math.max(0, Math.min(1, (d.x - rp.rect.x) / rp.rect.w)), y = PAD + H * Math.max(0, Math.min(1, (d.y - rp.rect.y) / rp.rect.d));
-      out += `<g pointer-events="visible"><title>${h(`${d.kind} · ${d.name}${d.qty > 1 ? ` ${d.qty}대` : ''} · ${d.status}`)}</title><circle cx="${x}" cy="${y}" r="11" fill="${d.status === '보관' ? '#fef3c7' : '#ccfbf1'}" stroke="#0f766e"/>${badgeOf(d) ? `<image href="${badgeHref(badgeOf(d))}" x="${x - 9}" y="${y - 9}" width="18" height="18" pointer-events="none"/>` : `<text x="${x}" y="${y + 5}" text-anchor="middle" font-size="13" pointer-events="none">${KIND_ICON[d.kind] || '▪'}</text>`}</g>`;
+      out += `<g pointer-events="visible"><title>${h(`${d.kind} · ${d.name}${d.qty > 1 ? ` ${d.qty}대` : ''} · ${d.status}`)}</title><circle cx="${x}" cy="${y}" r="11" fill="${d.status === '보관' ? '#fef3c7' : '#ccfbf1'}" stroke="#0f766e"/><image href="${badgeHref(badgeOf(d))}" x="${x - 9}" y="${y - 9}" width="18" height="18" pointer-events="none"/></g>`;
     }
     out += `<text x="${PAD + W / 2}" y="${PAD - 4}" text-anchor="middle" font-size="10" fill="#64748b">N · 북</text>`;
     svg.innerHTML = out;
@@ -724,10 +721,10 @@
     if (sel) { el('rpName').value = sel.name; el('rpNote').value = sel.note; el('rpW').value = sel.w; el('rpD').value = sel.d; }
     // 교직원 마스터와 연결된 자리면 staff.js가 선생님 카드(내선·업무분장·담당 교실)를 보여 줍니다.
     window.CampusStaff?.seatPanel(el('roomPlanDialog'), sel || null, admin(), () => { rp.dirty = true; drawRoom(); });
-    const devText = devs.map(d => `${KIND_ICON[d.kind] || ''}${h(d.name)}${d.qty > 1 ? ` ${d.qty}대` : ''}`).join(', ');
+    const devText = devs.map(d => `${h(d.name)}${d.qty > 1 ? ` ${d.qty}대` : ''}`).join(', ');
     el('rpRowsList').innerHTML = rp.seats.length || devs.length
       ? rp.seats.slice().sort((a, b) => a.y - b.y || a.x - b.x).map((s, i) => `<tr><td>${h(s.name || '빈 자리')}</td><td>${h(s.note)}</td><td>${i === 0 ? devText : ''}</td></tr>`).join('') || `<tr><td colspan="2" class="dv-muted">등록된 자리가 없습니다.</td><td>${devText}</td></tr>`
-      : `<tr><td colspan="3" class="dv-muted">등록된 자리와 기기가 없습니다.${admin() ? ' [＋ 자리 추가]나 [격자로 추가]를 누르세요.' : ''}</td></tr>`;
+      : `<tr><td colspan="3" class="dv-muted">등록된 자리와 기기가 없습니다.${admin() ? ' [자리 추가]나 [격자로 추가]를 누르세요.' : ''}</td></tr>`;
   }
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   function svgPoint(e) { const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(el('rpSvg').getScreenCTM().inverse()); return { x: (p.x - PAD) / rp.W * 100, y: (p.y - PAD) / rp.H * 100 }; }
@@ -828,8 +825,8 @@
   function badgeGroups() {
     if (!el('dvLayerToggle').checked) return [];
     return groups(items().filter(placed)).map(g => ({ key: g.key, x: g.x, y: g.y, b: g.b, f: g.f, storage: g.list.every(d => d.status === '보관'), title: where(g.list[0]),
-      parts: summary(g.list).map(it => ({ badge: it.badge, href: it.badge ? badgeHref(it.badge) : null, icon: it.icon, title: it.title, n: it.n })) }));
+      parts: summary(g.list).map(it => ({ badge: it.badge, href: badgeHref(it.badge), title: it.title, n: it.n })) }));
   }
-  window.CampusDeviceMap = { items, hitTest, saveSpots, where, iconOf: d => KIND_ICON[d.kind] || '▪', pick, locate, reload: load, findStaffSeat, badgeGroups, openSpot, openRoom, badgeOf, roomList, devicesIn, showRoom };
+  window.CampusDeviceMap = { items, hitTest, saveSpots, where, iconOf: d => badgeHref(badgeOf(d)), pick, locate, reload: load, findStaffSeat, badgeGroups, openSpot, openRoom, badgeOf, roomList, devicesIn, showRoom };
   load().catch(e => console.warn('기기 정보를 불러오지 못했습니다:', e.message));
 })();

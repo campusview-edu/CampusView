@@ -903,8 +903,8 @@ precision highp float;in vec3 P;${CUT}void main(){if(gone(P))discard;}`;
       html.push(l.key ? `<button type="button" class="g3d-room" data-room3d="${esc(l.key)}" ${at} title="${esc(l.name)} · 정면으로 보기">${esc(l.name)}</button>` : `<span class="g3d-room" ${at}>${esc(l.name)}</span>`);
     }
     for (const { g, s } of groups) {
-      const inner = g.parts.slice(0, 3).map(it => (it.href ? `<img src="${esc(it.href)}" alt="${esc(it.title)}">` : `<i>${esc(it.icon)}</i>`) + `<b>${it.n}</b>`).join('') + (g.parts.length > 3 ? '<b>…</b>' : '');
-      html.push(`<button type="button" class="g3d-dev${g.storage ? ' store' : ''}" data-dev="${esc(g.key)}" style="left:${s[0]}px;top:${s[1]}px" title="${esc(g.title)}" aria-label="${esc(g.title)} 기기">${g.storage ? '<i>📦</i>' : ''}${inner}</button>`);
+      const inner = g.parts.slice(0, 3).map(it => `<img src="${esc(it.href)}" alt="${esc(it.title)}"><b>${it.n}</b>`).join('') + (g.parts.length > 3 ? '<b>…</b>' : '');
+      html.push(`<button type="button" class="g3d-dev${g.storage ? ' store' : ''}" data-dev="${esc(g.key)}" style="left:${s[0]}px;top:${s[1]}px" title="${esc(g.title)}" aria-label="${esc(g.title)} 기기">${g.storage ? '<img src="/props/icons/device/dev_box.svg" alt="보관">' : ''}${inner}</button>`);
     }
     for (const { c, s } of cams) html.push(`<button type="button" class="g3d-cam" data-cam="${esc(c.id)}" style="left:${s[0]}px;top:${s[1]}px;background:${esc(colorOf(c))}" title="${c.number}번 ${esc(c.name)}" aria-label="${c.number}번 ${esc(c.name)}">${c.number}</button>`);
     // 보이는 이름표가 같으면(회전·이동 중) 새로 만들지 않고 자리만 옮깁니다.

@@ -46,11 +46,6 @@
   #hmResults button:hover,#hmResults button.on{background:#eff6ff}
   #hmResults small{color:var(--muted);display:block;margin-top:2px}.hm-kind{font-size:11px;color:#4e6c94;padding-top:2px}
   #hmResults p{margin:10px 12px;color:var(--muted)}
-  .hm-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;margin-bottom:24px}
-  .hm-tile{display:block;text-align:left;background:white;border:1px solid var(--line);border-radius:11px;padding:18px 20px;min-height:96px}
-  .hm-tile b{display:block;font-size:16px;margin-bottom:6px}.hm-tile span{color:var(--muted);font-size:12px;line-height:1.6}
-  .hm-tile i{font-style:normal;font-size:20px;display:block;margin-bottom:8px}
-  .hm-tile.warn{border-color:#fcd34d;background:#fffbeb}.hm-tile.warn em{font-style:normal;color:#b45309;font-size:12px;font-weight:600}
   .hm-card{background:white;border:1px solid var(--line);border-radius:11px;padding:18px 22px;margin-bottom:22px}
   .hm-card h2,.hm-h2{font-size:15px;margin:0 0 12px}.hm-card h2 small{color:var(--muted);font-weight:400;margin-left:6px}
   .hm-empty{color:var(--muted);margin:0;grid-column:1/-1;display:block!important}
@@ -91,13 +86,13 @@
   ['markers', 'coverage', 'numbers'].forEach(id => el(id)?.closest('label')?.classList.add('hm-cctv'));
   ['seatLayerToggle', 'seatSearch'].forEach(id => el(id)?.closest('label')?.classList.add('hm-seat'));
   el('dvLayerToggle')?.closest('label')?.classList.add('hm-devlayer');
-  el('sceneNav').textContent = '▧　학교 지도';
-  const homeNav = mkNav('homeNav', '⌂　홈');
+  el('sceneNav').textContent = '학교 지도';
+  const homeNav = mkNav('homeNav', '홈');
   const order = ['homeNav', 'sceneNav', 'staffNav', 'printerNav', 'assetNav', 'cameraNav', 'planNav', 'sourceNav'].map(el).filter(Boolean);
   let after = navTitle; order.forEach(b => { after.after(b); after = b; });
   after.insertAdjacentHTML('afterend', `<div class="section-title" data-admin-only>관리</div>
-    <button class="nav" id="adminNav" data-admin-only>✓　관리 화면</button>
-    <button class="nav" id="settingsNav" data-admin-only>⚙　학교 설정</button>`);
+    <button class="nav" id="adminNav" data-admin-only>관리 화면</button>
+    <button class="nav" id="settingsNav" data-admin-only>학교 설정</button>`);
 
   // ---------------------------------------------------------------- main: 홈·관리 화면 자리
   const main = document.querySelector('main');
@@ -116,10 +111,10 @@
     </div>
   </section>
   <section id="adminView" aria-label="관리 화면">
-    <div class="hm-hero"><div><h1>관리 화면</h1><p>지금 손볼 것과 자주 쓰는 편집을 모았습니다. [고치기]를 누르면 해당 화면이 편집 모드로 열립니다.</p></div>
+    <div class="hm-hero"><div><h1>관리 화면</h1><p>지금 손볼 것과 자주 하는 편집을 모았습니다.</p></div>
       <button class="primary" id="adSettings">학교 설정</button></div>
-    <h2 class="hm-h2">확인할 것</h2><div class="hm-grid" id="adTodo"></div>
-    <h2 class="hm-h2">바로 가기</h2><div class="hm-grid" id="adQuick"></div>
+    <section class="hm-card"><h2>확인할 것</h2><div id="adTodo"></div></section>
+    <section class="hm-card"><h2>자주 하는 편집</h2><div class="ad-quick" id="adQuick"></div></section>
   </section>`);
 
   // 지도 화면 위 「편집 모드」 단추 하나로 관리자 편집 단추를 모읍니다.
@@ -432,23 +427,24 @@
   function renderAdmin() {
     if (!isAdmin()) return;
     const list = todos();
-    el('adTodo').innerHTML = list.map((x, k) => `<button class="hm-tile warn" data-todo="${k}"><b>${h(x.t)}</b><span>${h(x.d)}</span><br><em>고치기</em></button>`).join('')
-      || '<p class="hm-empty">지금 확인할 것이 없습니다.</p>';
+    el('adTodo').innerHTML = list.length ? `<ul class="ui-rows">${list.map((x, k) => `<li class="ui-row wide"><div><b>${h(x.t)}</b><small>${h(x.d)}</small></div><button type="button" data-todo="${k}" aria-label="${h(x.t)} 고치기">고치기</button></li>`).join('')}</ul>`
+      : '<p class="hm-empty">지금 확인할 것이 없습니다.</p>';
     el('adTodo').onclick = e => { const b = e.target.closest('[data-todo]'); if (b) list[+b.dataset.todo].go(); };
     const quick = [
-      { f: 'cctv', t: 'CCTV 등록', d: '지도에서 새 CCTV를 놓습니다.', go: () => editOn('add') },
-      { t: '건물 구조 편집', d: '건물·연결통로의 위치와 크기', go: () => editOn('editLayout') },
-      { t: '실내 편집', d: '층별 교실·공간 배치', go: () => editOn('editInterior') },
-      { t: '부지·외부 시설', d: '운동장·주차장 등 바깥 시설', go: () => editOn('editSite') },
-      { t: '도면 올리기·AI 초안', d: '원본 구조도 파일과 AI 구조도 초안', go: () => el('planNav').click() },
-      { f: 'timetable', t: '시간표 자동 만들기', d: '시수표로 겹치지 않는 시간표 초안 만들기', go: () => el('makerNav')?.click() },
-      { f: 'timetable', t: '학기말 시수 점검', d: '학급·과목별 시수와 수업일수 확인', go: () => el('hoursNav')?.click() },
-      { f: 'timetable', t: '시간표 가져오기', d: 'NEIS 엑셀 올리기, 겹침 확인, 확정', go: () => window.CampusTimetable?.open('manage') },
-      { f: 'staff', t: '학교 생활 안내 자료', d: '교직원·업무분장·가이드·학사 일정 편집', go: () => window.CampusStaff?.open('admin') },
-      { t: '연수 이수증 설정', d: '저장 폴더, 담당자 차단·해제, 감사 기록', go: () => window.CampusTraining?.open('admin') },
-      { t: '학교 설정', d: '사용할 기능, 학교 이름·교표, 비밀번호, 백업', go: () => openSettings() },
+      { g: '지도·도면', f: 'cctv', t: 'CCTV 등록', d: '지도에서 새 CCTV를 놓습니다.', go: () => editOn('add') },
+      { g: '지도·도면', t: '건물 구조 편집', d: '건물·연결통로의 위치와 크기', go: () => editOn('editLayout') },
+      { g: '지도·도면', t: '실내 편집', d: '층별 교실·공간 배치', go: () => editOn('editInterior') },
+      { g: '지도·도면', t: '부지·외부 시설', d: '운동장·주차장 등 바깥 시설', go: () => editOn('editSite') },
+      { g: '지도·도면', t: '도면 올리기·AI 초안', d: '원본 구조도 파일과 AI 구조도 초안', go: () => el('planNav').click() },
+      { g: '시간표', f: 'timetable', t: '시간표 자동 만들기', d: '시수표로 겹치지 않는 시간표 초안 만들기', go: () => el('makerNav')?.click() },
+      { g: '시간표', f: 'timetable', t: '학기말 시수 점검', d: '학급·과목별 시수와 수업일수 확인', go: () => el('hoursNav')?.click() },
+      { g: '시간표', f: 'timetable', t: '시간표 가져오기', d: 'NEIS 엑셀 올리기, 겹침 확인, 확정', go: () => window.CampusTimetable?.open('manage') },
+      { g: '자료·설정', f: 'staff', t: '학교 생활 안내 자료', d: '교직원·업무분장·가이드·학사 일정 편집', go: () => window.CampusStaff?.open('admin') },
+      { g: '자료·설정', t: '연수 이수증 설정', d: '저장 폴더, 담당자 차단·해제, 감사 기록', go: () => window.CampusTraining?.open('admin') },
+      { g: '자료·설정', t: '학교 설정', d: '사용할 기능, 학교 이름·교표, 비밀번호, 백업', go: () => openSettings() },
     ].filter(x => !x.f || features[x.f] !== 'off');
-    el('adQuick').innerHTML = quick.map((x, k) => `<button class="hm-tile" data-quick="${k}"><b>${h(x.t)}</b><span>${h(x.d)}</span></button>`).join('');
+    el('adQuick').innerHTML = ['지도·도면', '시간표', '자료·설정'].map(g => [g, quick.map((x, k) => x.g !== g ? '' : `<li><button type="button" class="ui-link" data-quick="${k}">${h(x.t)}</button><small>${h(x.d)}</small></li>`).join('')])
+      .filter(x => x[1]).map(([g, li]) => `<div><h3>${g}</h3><ul>${li}</ul></div>`).join('');
     el('adQuick').onclick = e => { const b = e.target.closest('[data-quick]'); if (b) quick[+b.dataset.quick].go(); };
   }
 
@@ -536,7 +532,7 @@
 
   function openSection(name) {
     el('setMenu').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.sec === name));
-    el('settingsDialog').querySelectorAll('.hm-set-body section').forEach(s => { s.hidden = s.dataset.sec !== name; });
+    el('settingsDialog').querySelectorAll('.hm-set-body>section').forEach(s => { s.hidden = s.dataset.sec !== name; });
     el('setStatus').textContent = '';
   }
   // ---------------------------------------------------------------- 서버 전체 백업

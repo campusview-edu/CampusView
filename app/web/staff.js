@@ -29,32 +29,26 @@
   document.head.insertAdjacentHTML('beforeend', `<style>
   #staffDialog{width:min(1150px,96vw);max-width:none;max-height:93vh}
   #staffDialog .st-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:12px 0;border-bottom:1px solid var(--line)}
-  #staffDialog .st-tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;padding:9px 12px;background:transparent;color:#5b6b80}
+  #staffDialog .st-tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;padding:9px 12px;background:transparent;color:var(--muted)}
   #staffDialog .st-tabs button.on{border-color:var(--accent);color:var(--accent);font-weight:600}
   #staffDialog .st-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
   #staffDialog .st-bar input,#staffDialog .st-bar select{width:auto;display:inline-block;margin:0;padding:7px 9px}
   #staffDialog .st-scroll{max-height:56vh;overflow:auto;border:1px solid var(--line);border-radius:8px}
   #staffDialog table{font-size:13px}#staffDialog td,#staffDialog th{padding:8px 10px}#staffDialog td:first-child{font-weight:600}
-  #staffDialog .st-muted,.st-muted{color:#78879b;font-size:12px}
+  #staffDialog .st-muted,.st-muted{color:var(--muted);font-size:12px}
   #staffDialog .st-error,.st-error{color:#b33333}
   #staffDialog.st-busy{cursor:progress}#staffDialog.st-busy button{pointer-events:none;opacity:.6}
-  #staffDialog .st-lock{display:inline-block;font-size:11px;border-radius:9px;padding:1px 7px;background:#fff4dc;color:#8a5a00;margin-left:4px}
+  .st-lock{font-size:12px;font-weight:400;color:#8a5a00;margin-left:4px}
   #staffDialog .st-card,.st-card{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:8px 0;background:#fbfcfe}
-  #staffDialog .st-check{display:grid;grid-template-columns:28px 1fr auto;gap:8px;align-items:center;border:1px solid var(--line);border-radius:9px;padding:10px 12px;margin:6px 0;background:white}
-  #staffDialog .st-check.done{background:#f0fbf4;border-color:#bfe5cc}
   #staffDialog .st-check input{width:18px;height:18px;margin:0}
   #staffDialog .st-progress{height:8px;background:#eef2f7;border-radius:6px;overflow:hidden;margin:6px 0 12px}
   #staffDialog .st-progress i{display:block;height:100%;background:#22a06b}
-  #staffDialog .st-guide{border:1px solid var(--line);border-radius:9px;margin:8px 0;background:white}
-  #staffDialog .st-guide summary{padding:10px 12px;cursor:pointer;font-weight:600}
-  #staffDialog .st-guide pre{white-space:pre-wrap;font:13px/1.8 inherit;margin:0;padding:0 14px 12px;color:#2b3a50}
   #staffDialog .st-chip{border-radius:16px;padding:5px 11px;font-size:12px}#staffDialog .st-chip.on{background:var(--accent);color:white;border-color:var(--accent)}
   #staffDialog fieldset{border:1px solid var(--line);border-radius:9px;margin:10px 0;padding:10px 14px}
   #staffDialog fieldset label{display:inline-grid;gap:4px;margin:4px 12px 4px 0;font-size:12px;vertical-align:top}
   #staffDialog fieldset label.wide{display:grid;width:100%}
   #staffDialog fieldset textarea{min-height:120px}
   #staffDialog .st-month{margin:14px 0 4px;font-weight:700;color:#21344d}
-  #staffDialog .st-past{opacity:.55}
   #staffLoginDialog{width:min(460px,94vw)}#staffLoginDialog .st-pick{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;margin-top:6px}
   #staffLoginDialog .st-pick button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:9px 12px}
   #staffLoginDialog .st-pick button.on{background:#e8f0ff;font-weight:600}
@@ -123,7 +117,7 @@
   </style>`);
 
   const nav = document.createElement('button');
-  nav.className = 'nav'; nav.id = 'staffNav'; nav.textContent = '☰　학교 생활 안내';
+  nav.className = 'nav'; nav.id = 'staffNav'; nav.textContent = '학교 생활 안내';
   el('sceneNav').after(nav);
   const loginBtn = document.createElement('button');
   loginBtn.id = 'staffLoginButton'; loginBtn.textContent = '교직원 로그인';
@@ -190,7 +184,7 @@
     ['accounts', '공용 계정'], ['school', '학교 정보·교실'], ['calendar', '학사일정'], ['admin', '관리']];
   function renderTabs() {
     el('staffDialog').querySelector('.st-tabs').innerHTML = TABS.filter(([k]) => k !== 'admin' || isAdmin()).map(([k, t]) =>
-      `<button role="tab" data-tab="${k}" class="${k === tab ? 'on' : ''}">${t}${(k === 'accounts' || k === 'roster') && !isAdmin() ? '<span class="st-lock">로그인</span>' : ''}</button>`).join('');
+      `<button role="tab" data-tab="${k}" class="${k === tab ? 'on' : ''}">${t}${(k === 'accounts' || k === 'roster') && !signedIn() ? '<span class="st-lock">로그인 필요</span>' : ''}</button>`).join('');
     el('stWho').textContent = isAdmin() ? `관리자(${authState.username})로 보고 있습니다. 항목마다 [수정]으로 고칠 수 있습니다.`
       : me.staff ? `${me.staff.name} 선생님으로 로그인했습니다. 비상연락망·공용 계정까지 볼 수 있습니다.`
         : '로그인하지 않아도 학교 정보·업무분장·업무 가이드를 볼 수 있습니다. 비상연락망과 공용 계정은 교직원 로그인 후에 보입니다.';
@@ -211,7 +205,7 @@
     const body = { onboarding: renderOnboarding, staff: renderStaff, roster: renderRoster, duties: renderDuties, guides: renderGuides, accounts: renderAccounts, school: renderSchool, calendar: renderCalendar, admin: renderAdmin }[tab];
     body().then?.(() => {}).catch?.(e => say(e.message, true));
   }
-  const addBtn = (kind, text) => isAdmin() ? `<button data-new="${kind}">＋ ${text}</button>` : '';
+  const addBtn = (kind, text) => isAdmin() ? `<button data-new="${kind}">${text}</button>` : '';
   const editBtn = (kind, id) => isAdmin() ? `<button data-edit="${kind}" data-id="${h(id)}">수정</button>` : '';
   const delBtn = id => isAdmin() ? `<button class="ui-danger" data-del="${h(id)}">삭제</button>` : '';
   function removeStaff(id) {
@@ -241,11 +235,11 @@
       <p>학교에 처음 오셨다면 위에서부터 차례로 확인하세요. 항목의 [바로 가기]를 누르면 해당 화면이 열립니다.
        ${me.staff ? '확인한 항목은 체크해 두면 다음에도 남아 있습니다.' : isAdmin() ? '' : '교직원 로그인을 하면 확인한 항목을 체크해 둘 수 있습니다.'}</p>
       ${me.staff ? `<div class="st-muted">${n} / ${items.length} 확인</div><div class="st-progress"><i style="width:${items.length ? n / items.length * 100 : 0}%"></i></div>` : ''}
-      <div class="st-bar">${addBtn('onboarding', '항목 추가')}</div>
-      ${items.map((i, k) => `<div class="st-check ${done.has(i.id) ? 'done' : ''}">
-        ${!me.staff && isAdmin() ? '<span></span>' : `<input type="checkbox" data-done="${h(i.id)}" ${done.has(i.id) ? 'checked' : ''} ${me.staff ? '' : 'disabled'} aria-label="${h(i.title)} 확인">`}
+      ${isAdmin() ? `<div class="st-bar">${addBtn('onboarding', '항목 추가')}</div>` : ''}
+      <div class="st-list">${items.map((i, k) => `<div class="st-check ${done.has(i.id) ? 'done' : ''}">
+        ${!me.staff && isAdmin() ? '' : `<input type="checkbox" data-done="${h(i.id)}" ${done.has(i.id) ? 'checked' : ''} ${me.staff ? '' : 'disabled'} aria-label="${h(i.title)} 확인">`}
         <div><b>${k + 1}. ${h(i.title)}</b><div class="st-muted">${h(i.detail)}</div></div>
-        <div>${i.target ? `<button data-go="${h(i.target)}">바로 가기</button>` : ''} ${editBtn('onboarding', i.id)}</div></div>`).join('') || '<p class="st-muted">체크리스트 항목이 없습니다.</p>'}`;
+        <div>${i.target ? `<button data-go="${h(i.target)}">바로 가기</button>` : ''} ${editBtn('onboarding', i.id)}</div></div>`).join('') || '<p class="st-muted">체크리스트 항목이 없습니다.</p>'}</div>`;
   }
 
   // ---------------------------------------------------------------- staff master views
@@ -278,7 +272,7 @@
     }
     const focus = document.activeElement?.id === 'stSearch';
     el('stBody').innerHTML = `<div class="st-bar">
-       ${VIEWS.map(([k, t, lock]) => `<button class="st-chip ${k === view ? 'on' : ''}" data-view="${k}">${t}${lock && !isAdmin() ? '<span class="st-lock">로그인</span>' : ''}</button>`).join('')}</div>
+       ${VIEWS.map(([k, t, lock]) => `<button class="st-chip ${k === view ? 'on' : ''}" data-view="${k}">${t}${lock && !signedIn() ? '<span class="st-lock">로그인 필요</span>' : ''}</button>`).join('')}</div>
       <div class="st-bar"><input id="stSearch" type="search" placeholder="이름·부서·과목·내선 검색" value="${h(q)}">
        <label class="st-muted">정렬 <select id="stSort"><option value="name">가나다순</option><option value="dept">부서순</option><option value="age">연령순${isAdmin() ? '' : '(로그인)'}</option></select></label>
        <span class="st-muted">${list.length}명 · 줄을 누르면 업무분장·담당 교실이 함께 보입니다.</span><span style="flex:1"></span>${addBtn('staff', '교직원 추가')}</div>
@@ -395,7 +389,7 @@
           <button type="button" data-ro-up="${i}" aria-label="${h(p)} 위로" ${i ? '' : 'disabled'}>▲</button>
           <button type="button" data-ro-down="${i}" aria-label="${h(p)} 아래로" ${i < rosterForm.pinned.length - 1 ? '' : 'disabled'}>▼</button>
           <button type="button" data-ro-pdel="${i}" aria-label="${h(p)} 빼기">빼기</button></li>`).join('') || '<li class="st-muted">맨 위에 두는 직위가 없습니다.</li>'}</ol>
-        <div class="st-bar"><input id="roPinNew" list="roPositions" maxlength="40" placeholder="직위를 고르거나 적기" autocomplete="off"><button type="button" data-ro-padd>＋ 직위 넣기</button></div>
+        <div class="st-bar"><input id="roPinNew" list="roPositions" maxlength="40" placeholder="직위를 고르거나 적기" autocomplete="off"><button type="button" data-ro-padd>직위 넣기</button></div>
         <datalist id="roPositions">${view.positions.filter(p => !rosterForm.pinned.includes(p)).map(p => `<option value="${h(p)}">`).join('')}</datalist></div>
        <p class="st-muted">목록에 없는 부서는 뒤에 가나다순으로 놓습니다. 직위는 교직원 정보의 「직위」와 글자가 똑같아야 합니다. 부서별 명렬은 이 목록과 관계없이 교장, 교감이 항상 맨 위입니다. 부서 안에서는 교직원의 「명렬순서」 번호, 「부장」, 가나다순입니다.</p></fieldset>
       <fieldset><legend>직군 (이름순·연령순)</legend><div class="ro-groups">${rosterForm.groups.map((g, i) => `<div class="st-card ro-set" data-ro-group="${i}">
@@ -403,7 +397,7 @@
         <label><span>나머지 모두</span><input type="radio" name="roFallback" ${g.name === rosterForm.fallback ? 'checked' : ''} style="width:auto"></label>
         <button type="button" data-ro-gdel="${i}">직군 삭제</button></div>`).join('')}</div>
        <p class="st-muted">직위 지정이 부서 지정보다 먼저입니다. 어디에도 해당하지 않으면 「나머지 모두」로 고른 직군에 들어갑니다.</p>
-       <div class="st-bar"><button type="button" data-ro-gadd>＋ 직군 추가</button><span style="flex:1"></span><button type="button" class="primary" data-ro-save>설정 저장</button></div></fieldset></details>`;
+       <div class="st-bar"><button type="button" data-ro-gadd>직군 추가</button><span style="flex:1"></span><button type="button" class="primary" data-ro-save>설정 저장</button></div></fieldset></details>`;
   }
   function readRosterForm() {
     const split = v => v.split('\n').map(x => x.trim()).filter(Boolean);
@@ -572,7 +566,7 @@
     const rows = data.guides.filter(g => (!guideCat || g.category === guideCat) && (!q || [g.title, g.body, g.tags, g.category].join(' ').toLowerCase().includes(q)));
     el('stBody').innerHTML = `<div class="st-bar"><button class="st-chip ${guideCat ? '' : 'on'}" data-cat="">전체</button>${data.guideCategories.map(c => `<button class="st-chip ${c === guideCat ? 'on' : ''}" data-cat="${h(c)}">${h(c)}</button>`).join('')}</div>
      <div class="st-bar"><input id="stSearch" type="search" placeholder="예: 연가, 출장, 프린터, 들여쓰기" value="${h(q)}"><span class="st-muted">${rows.length}개</span><span style="flex:1"></span>${addBtn('guide', '가이드 추가')}</div>
-     ${rows.map(g => `<details class="st-guide" ${rows.length <= 2 || q ? 'open' : ''}><summary>${h(g.title)} <span class="st-muted">· ${h(g.category)}</span> ${editBtn('guide', g.id)}</summary><pre>${h(g.body)}</pre></details>`).join('') || '<p class="st-muted">조건에 맞는 가이드가 없습니다.</p>'}`;
+     <div class="st-list">${rows.map(g => `<div class="st-item"><details ${rows.length <= 2 || q ? 'open' : ''}><summary>${h(g.title)} <span class="st-muted">${h(g.category)}</span></summary><pre>${h(g.body)}</pre></details>${editBtn('guide', g.id)}</div>`).join('') || '<p class="st-muted">조건에 맞는 가이드가 없습니다.</p>'}</div>`;
     if (focus) { const i = el('stSearch'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
   }
 
@@ -615,10 +609,10 @@
     let month = '', out = '';
     for (const e of rows) {
       const m = e.start.slice(0, 7);
-      if (m !== month) { month = m; out += `<div class="st-month">${+m.slice(0, 4)}년 ${+m.slice(5)}월</div>`; }
-      out += `<div class="st-card ${(e.end || e.start) < today ? 'st-past' : ''}"><b>${h(e.start.slice(5).replace('-', '.'))}${e.end && e.end !== e.start ? '~' + h(e.end.slice(5).replace('-', '.')) : ''}</b> ${h(e.title)} ${e.category ? `<span class="st-muted">· ${h(e.category)}</span>` : ''} ${e.note ? `<div class="st-muted">${h(e.note)}</div>` : ''} ${editBtn('event', e.id)}</div>`;
+      if (m !== month) { out += `${month ? '</ul>' : ''}<div class="st-month">${+m.slice(0, 4)}년 ${+m.slice(5)}월</div><ul class="st-list">`; month = m; }
+      out += `<li class="st-item st-day ${(e.end || e.start) < today ? 'st-past' : ''}"><time>${h(e.start.slice(5).replace('-', '.'))}${e.end && e.end !== e.start ? '~' + h(e.end.slice(5).replace('-', '.')) : ''}</time><div><b>${h(e.title)}</b>${e.category || e.note ? `<div class="st-muted">${h([e.category, e.note].filter(Boolean).join(' · '))}</div>` : ''}</div>${editBtn('event', e.id)}</li>`;
     }
-    el('stBody').innerHTML = `<div class="st-bar"><span class="st-muted">지난 일정은 흐리게 표시됩니다.</span><span style="flex:1"></span>${isAdmin() ? '<button type="button" id="stAlertSet">NEIS 가져오기·알림 규칙</button>' : ''}${addBtn('event', '일정 추가')}</div>${out || '<p class="st-muted">등록된 학사일정이 없습니다.</p>'}`;
+    el('stBody').innerHTML = `<div class="st-bar"><span class="st-muted">지난 일정은 옅은 글자로 보입니다.</span><span style="flex:1"></span>${isAdmin() ? '<button type="button" id="stAlertSet">NEIS 가져오기·알림 규칙</button>' : ''}${addBtn('event', '일정 추가')}</div>${out && out + '</ul>' || '<p class="st-muted">등록된 학사일정이 없습니다.</p>'}`;
     el('stAlertSet')?.addEventListener('click', () => window.CampusAlerts?.openSettings());
   }
 
@@ -637,7 +631,7 @@
       ${reg.registrations.sort((a, b) => ko(a.name, b.name)).map(r => `<tr><td>${h(r.name)}${r.active ? '' : ' <span class="st-lock">퇴직·전출</span>'}</td><td>${h(r.dept)}</td><td>${r.registeredAt ? h(r.registeredAt.slice(0, 16).replace('T', ' ')) + (r.signedIn ? ' · 로그인 중' : '') : '<span class="st-muted">미등록</span>'}</td><td>${r.registeredAt ? `<button data-reset="${h(r.id)}">초기화</button>` : ''}</td></tr>`).join('')}
       </tbody></table></div></fieldset>
      <fieldset><legend>교직원 명렬 엑셀</legend>
-      <div class="st-bar"><button id="stAddOne">＋ 한 명 추가</button><button id="stToList">교직원 명렬에서 수정·삭제</button></div>
+      <div class="st-bar"><button id="stAddOne">한 명 추가</button><button id="stToList">교직원 명렬에서 수정·삭제</button></div>
       <p class="st-muted">처음 올릴 때는 [빈 양식 받기]로 받은 파일의 「명렬」 시트를 채워 올리세요. 작성 방법은 둘째 시트에 있습니다.</p>
       <p class="st-muted">[내려받기]는 가나다순·연령순·연수등록부 시트를 만듭니다(개인정보 포함, 내려받은 기록이 남습니다). 올릴 때는 첫 줄에 「교직원코드, 이름, 부서, 직위, 담당과목, 담임, 내선, 신발장, 근무장소, 휴대전화, 생년월일, 비상연락메모, 명렬순서」 중 필요한 열을 두세요. 교직원코드가 같거나, 코드가 없을 때 이름·부서가 같은 사람은 수정, 나머지는 새로 등록합니다.</p>
       <a class="ui-button" href="/api/staff/admin/template.xlsx" download>빈 양식 받기</a> <a href="/api/staff/admin/export.xlsx"><button type="button">명렬 내려받기</button></a> <div class="ui-drop" data-kind="엑셀(.xlsx)"><input id="stXlsx" type="file" accept=".xlsx" style="display:inline-block;width:auto"></div><div id="stXlsxOut"></div></fieldset>
@@ -717,7 +711,7 @@
     el('stBody').insertAdjacentHTML('afterbegin', `<fieldset id="stSchoolForm"><legend>학교 기본정보·학생 수</legend>
       ${[['level', '학교급', '예: 고등학교'], ['address', '주소'], ['phone', '대표 전화'], ['fax', '팩스']].map(([k, t, p]) => `<label>${t}<input data-s="${k}" value="${h(sc[k])}" placeholder="${h(p || '')}"></label>`).join('')}
       <label class="wide">기타 안내<textarea data-s="note" rows="3">${h(sc.note)}</textarea></label>
-      <div id="stGrades"></div><div class="st-bar"><button id="stGradeAdd">＋ 학년 추가</button><span style="flex:1"></span><button class="primary" id="stSchoolSave">저장</button><button id="stSchoolCancel">취소</button></div></fieldset>`);
+      <div id="stGrades"></div><div class="st-bar"><button id="stGradeAdd">학년 추가</button><span style="flex:1"></span><button class="primary" id="stSchoolSave">저장</button><button id="stSchoolCancel">취소</button></div></fieldset>`);
     draw();
     const f = el('stSchoolForm');
     f.oninput = e => {

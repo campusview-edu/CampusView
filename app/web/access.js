@@ -64,7 +64,7 @@
       checkUpdate(el('updateOn').checked);
     } catch (e) { el('updateMsg').textContent = e.message; el('updateOn').checked = !el('updateOn').checked; }
   };
-  document.querySelector('.sidebar-bottom')?.insertAdjacentHTML('beforeend', '<button id="viewLogout" hidden>🔒 조회 끝내기(잠그기)</button>');
+  document.querySelector('.sidebar-bottom')?.insertAdjacentHTML('beforeend', '<button id="viewLogout" hidden>조회 끝내기(잠그기)</button>');
 
   async function refresh() {
     try {

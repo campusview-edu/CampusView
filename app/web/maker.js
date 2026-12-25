@@ -41,7 +41,7 @@
   // ---------------------------------------------------------------- 준비물
   const isBoss = () => document.body.classList.contains('is-admin'), manages = () => !!window.CampusTimetable.data()?.canManage;
   const may = go => (go === 'staff' ? isBoss() : go === 'timetable' ? manages() : true);
-  const NEED = { must: ['꼭 필요', 'accent'], some: ['있으면', ''] };
+  const NEED = { must: ['꼭 필요', 'warn'], some: ['있으면', ''] };
   function prepStep() {
     const r = data.ready, real = r.staff - r.sampleStaff, days = r.periods.map(g => `${g.grade}학년 ${g.days.map((n, i) => DAY[i] + n).join(' ')}`).join(' · '), blocks = new Set(plan.rows.filter(x => x.group).map(x => x.group)).size;
     const list = [

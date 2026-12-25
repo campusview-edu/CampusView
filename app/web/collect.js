@@ -158,7 +158,7 @@ window.CampusCollect = (function () {
     const people = () => {
       const opt = (t, w, text) => (has(t, w) ? '' : `<option value="${h(`${t}:${w}`)}">${h(text)}</option>`);
       el('clWho').innerHTML = rules.map((r, i) => `<li>${h(r.label)}<button type="button" data-drop="${i}" aria-label="${h(r.label)} 빼기">✕</button></li>`).join('') || '<li class="none">아직 고르지 않았습니다</li>';
-      el('clAdd').innerHTML = `<option value="">＋ 부서·직위·선생님 고르기</option>${[['묶음', opt('all', '', `모두 (${who.total}명)`) + opt('head', '', `부장교사 모두 (직위에 「부장」, ${who.heads}명)`)], ['부서', who.dept.map(v => opt('dept', v, v)).join('')],
+      el('clAdd').innerHTML = `<option value="">부서·직위·선생님 고르기</option>${[['묶음', opt('all', '', `모두 (${who.total}명)`) + opt('head', '', `부장교사 모두 (직위에 「부장」, ${who.heads}명)`)], ['부서', who.dept.map(v => opt('dept', v, v)).join('')],
         ['직위', who.position.map(v => opt('position', v, v)).join('')], ['개인', who.person.map(p => opt('person', p.id, p.name + (p.dept ? ` (${p.dept})` : ''))).join('')]].map(([t, o]) => (o ? `<optgroup label="${t}">${o}</optgroup>` : '')).join('')}`;
     };
     const swap = () => { f.querySelectorAll('[data-for]').forEach(b => { b.hidden = b.dataset.for !== kind(); }); if (f.elements.blankForm) f.elements.blankForm.required = kind() === 'table'; };

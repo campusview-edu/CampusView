@@ -52,7 +52,7 @@
   document.head.insertAdjacentHTML('beforeend', `<style>
   #ttDialog{width:min(1200px,97vw);max-width:none;max-height:94vh}
   #ttDialog .tt-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:10px 0;border-bottom:1px solid var(--line)}
-  #ttDialog .tt-tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;padding:9px 12px;background:transparent;color:#5b6b80}
+  #ttDialog .tt-tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;padding:9px 12px;background:transparent;color:var(--muted)}
   #ttDialog .tt-tabs button.on{border-color:var(--accent);color:var(--accent);font-weight:600}
   .tt-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
   .tt-bar select,.tt-bar input{width:auto;display:inline-block;margin:0;padding:7px 9px}
@@ -69,7 +69,7 @@
   .tt-wide thead th{position:sticky;top:0;background:#eef3fb;z-index:1}.tt-wide thead tr:nth-child(2) th{top:22px}
   .tt-wide tbody th{position:sticky;left:0;background:#f6f8fc;text-align:left;min-width:74px;z-index:1}
   .tt-wide td.chg{background:#fff2a8}.tt-wide .day{border-left:2px solid #9fb2cc}
-  .tt-note,.tt-mini-note{color:#78879b;font-size:12px}
+  .tt-note,.tt-mini-note{color:var(--muted);font-size:12px}
   .tt-legend{display:inline-block;width:12px;height:12px;background:#fff2a8;border:1px solid #e3cf5a;vertical-align:-2px;margin-right:4px}
   .tt-box{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:10px 0;background:#fbfcfe}
   .tt-box.bad{border-color:#efb3b3;background:#fff6f6}.tt-box.warn{border-color:#f0d89a;background:#fffbef}.tt-box.ok{border-color:#bfe5cc;background:#f0fbf4}
@@ -93,7 +93,7 @@
   </style>`);
 
   const nav = document.createElement('button');
-  nav.className = 'nav'; nav.id = 'timetableNav'; nav.textContent = '▦　시간표';
+  nav.className = 'nav'; nav.id = 'timetableNav'; nav.textContent = '시간표';
   (el('staffNav') || el('sceneNav')).after(nav);
   nav.onclick = () => open();
 
@@ -493,7 +493,7 @@
        <h4>과목별 교실</h4><p class="tt-note">과학은 과학실처럼 특별실을 쓰는 과목을 적습니다. 규칙이 없는 수업은 그 반 교실로 봅니다.</p>
        <div>${rules.map((r, i) => `<div class="tt-bar"><input data-rs="${i}" maxlength="40" value="${h(r.subject)}" placeholder="과목">
          <select data-rr="${i}">${info.rooms.map(x => `<option value="${h(x.id)}" ${x.id === r.roomId ? 'selected' : ''}>${h(x.name)}</option>`).join('')}</select><button type="button" data-rdel="${i}">빼기</button></div>`).join('')}</div>
-       <button type="button" id="tsAddRule" ${info.rooms.length ? '' : 'disabled'}>＋ 규칙 추가</button>
+       <button type="button" id="tsAddRule" ${info.rooms.length ? '' : 'disabled'}>규칙 추가</button>
        ${admin ? `<h4>시간표를 볼 수 있는 사람</h4>
         <label><select id="tsVis"><option value="all" ${s.visibility === 'all' ? 'selected' : ''}>CampusView를 여는 누구나</option><option value="staff" ${s.visibility === 'staff' ? 'selected' : ''}>교직원 로그인한 사람만</option></select></label>
         <h4>시간표 담당 선생님</h4><p class="tt-note">시간표를 만들거나 확정할 사람은 부장교사·부서·개인으로 고를 수 있습니다.</p><button type="button" data-open-grants>권한에서 정하기</button>` : ''}

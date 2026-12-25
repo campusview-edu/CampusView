@@ -17,7 +17,7 @@
     const groups = [['묶음', option('head', '', `부장교사 모두 (직위에 「부장」, ${info.heads}명)`, c.rules)],
       ['부서', info.depts.map(d => option('dept', d, d, c.rules)).join('')], ['직위', info.positions.map(d => option('position', d, d, c.rules)).join('')],
       ['개인', info.staff.map(p => option('person', p.id, p.name + (p.note ? ` (${p.note})` : ''), c.rules)).join('')]];
-    return `<select data-gr-add="${c.id}" aria-label="${h(c.name)} 권한 줄 사람"><option value="">＋ 권한 줄 부서·직위·선생님 고르기</option>${groups.map(([t, o]) => (o ? `<optgroup label="${t}">${o}</optgroup>` : '')).join('')}</select>`;
+    return `<select data-gr-add="${c.id}" aria-label="${h(c.name)} 권한 줄 사람"><option value="">권한 줄 부서·직위·선생님 고르기</option>${groups.map(([t, o]) => (o ? `<optgroup label="${t}">${o}</optgroup>` : '')).join('')}</select>`;
   }
   function card(c) {
     const waits = c.id === 'cctv' && info.cctv !== 'picked';

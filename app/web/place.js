@@ -97,18 +97,18 @@
   }
 
   // ---------------------------------------------------------------- 그리기
-  const labelOf = id => { if (S.tab === 'cctv') { const c = cameras.find(c => c.id === id); return `${c.number}번 ${c.name}`; } const d = devices().find(d => d.key === id); return `${D().iconOf(d)} ${d.name}`; };
+  const labelOf = id => { if (S.tab === 'cctv') { const c = cameras.find(c => c.id === id); return `${c.number}번 ${c.name}`; } const d = devices().find(d => d.key === id); return d.name; };
   const whereDev = key => { const d = devices().find(d => d.key === key); return isPlaced(d) ? D().where(d) + (d.b === 'outside' ? '(실외)' : '') : d.room ? `미배치 · 기록된 장소 ${D().where(d)}` : '미배치'; };
   function rows() {
     const q = el('plSearch').value.trim().toLowerCase(), all = el('plAll').checked, seen = (placed, id) => all || !placed || id === S.sel;
-    const list = S.tab === 'cctv' ? cameras.map(c => ({ id: c.id, mark: String(c.number), name: c.name, place: whereCam(c), placed: c.x !== null })) : devices().map(d => ({ id: d.key, mark: D().iconOf(d), name: d.name + (d.qty > 1 ? ` ${d.qty}대` : ''), place: whereDev(d.key), placed: isPlaced(d) }));
+    const list = S.tab === 'cctv' ? cameras.map(c => ({ id: c.id, mark: String(c.number), name: c.name, place: whereCam(c), placed: c.x !== null })) : devices().map(d => ({ id: d.key, mark: '', icon: D().iconOf(d), name: d.name + (d.qty > 1 ? ` ${d.qty}대` : ''), place: whereDev(d.key), placed: isPlaced(d) }));
     const hits = list.filter(r => seen(r.placed || S.moved.has(r.id), r.id) && (!q || `${r.mark} ${r.name} ${r.place}`.toLowerCase().includes(q))).sort((a, b) => a.placed - b.placed);
     return { hits, total: list.length, left: list.filter(r => !r.placed).length };
   }
   function refresh() {
     if (!S) return; const { hits, total, left } = rows(), shown = hits.slice(0, 200);
     panel.querySelectorAll('[data-pl-tab]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.plTab === S.tab))); el('plTip').textContent = TIP[S.tab];
-    setHtml(el('plList'), shown.map(r => `<li><button type="button" data-pl="${h(r.id)}" aria-pressed="${r.id === S.sel}" class="${r.placed ? 'on' : ''}"><i>${h(r.mark)}</i><span>${h(r.name)}<small>${h(r.place)}</small></span><b aria-hidden="true">⠿</b></button></li>`).join('') + (hits.length > 200 ? `<li class="pl-none">외 ${hits.length - 200}건은 검색해서 찾으세요.</li>` : '') || `<li class="pl-none">${!total ? '등록된 기록이 없습니다. 먼저 등록하세요.' : !left && !el('plAll').checked ? '모두 배치했습니다. 옮기려면 지도의 표시를 끌거나 「배치된 것도」를 켜세요.' : '맞는 기록이 없습니다.'}</li>`);
+    setHtml(el('plList'), shown.map(r => `<li><button type="button" data-pl="${h(r.id)}" aria-pressed="${r.id === S.sel}" class="${r.placed ? 'on' : ''}"><i>${r.icon ? `<img src="${h(r.icon)}" alt="">` : h(r.mark)}</i><span>${h(r.name)}<small>${h(r.place)}</small></span><b aria-hidden="true">⠿</b></button></li>`).join('') + (hits.length > 200 ? `<li class="pl-none">외 ${hits.length - 200}건은 검색해서 찾으세요.</li>` : '') || `<li class="pl-none">${!total ? '등록된 기록이 없습니다. 먼저 등록하세요.' : !left && !el('plAll').checked ? '모두 배치했습니다. 옮기려면 층을 고른 뒤 지도의 표시를 끌거나 「배치된 것도」를 켜세요.' : '맞는 기록이 없습니다.'}</li>`);
     detail(); paintFoot(); M().setPlacing(hook); render();
   }
   function detail() {
@@ -123,9 +123,9 @@
     frame() {
       if (!S) return; const list = [];
       if (S.tab === 'cctv') for (const c of M().visibleCameras()) { if (!M().devPoint(c)) continue; const p = M().camPoint(c), s = M().toScreen([p.x, p.y, p.z]); if (s) list.push({ id: c.id, text: c.number, s, c: cameraColor(c, false), title: `${c.number}번 ${c.name}` }); if (c.id === S.sel && s) { const a = (c.angle || 0) * Math.PI / 180, t = M().toScreen([p.x + (c.range ?? 6) * Math.sin(a), p.ground, p.z - (c.range ?? 6) * Math.cos(a)]); if (t) list.push({ aim: true, text: '◎', s: t, title: '끌어서 방향과 거리 바꾸기' }); } }
-      else for (const d of devices()) { if (!isPlaced(d) || !belongsToBuilding(d.b || 'unknown', selectedBuilding())) continue; const p = M().devPoint(d), s = p && M().toScreen([p.x, p.y, p.z]); if (s && list.length < 400) list.push({ id: d.key, text: D().iconOf(d), s, c: '#0f766e', title: d.name }); }
-      const shape = list.map(p => `${p.aim ? 'aim' : p.id}|${p.text}|${p.c}|${p.id === S.sel}`).join('\n');
-      if (shape !== pins._shape) { pins._shape = shape; pins.innerHTML = list.map(p => p.aim ? `<button type="button" class="pl-aim" data-pl-aim title="${p.title}" aria-label="${p.title}">${p.text}</button>` : `<button type="button" class="pl-pin${p.id === S.sel ? ' sel' : ''}" data-pl-pin="${h(p.id)}" style="background:${h(p.c)}" title="${h(p.title)}" aria-label="${h(p.title)}">${h(p.text)}</button>`).join(''); }
+      else for (const d of devices()) { if (!isPlaced(d) || !belongsToBuilding(d.b || 'unknown', selectedBuilding())) continue; const p = M().devPoint(d), s = p && M().toScreen([p.x, p.y, p.z]); if (s && list.length < 400) list.push({ id: d.key, text: '', icon: D().iconOf(d), s, c: '#0f766e', title: d.name }); }
+      const shape = list.map(p => `${p.aim ? 'aim' : p.id}|${p.text}${p.icon || ''}|${p.c}|${p.id === S.sel}`).join('\n');
+      if (shape !== pins._shape) { pins._shape = shape; pins.innerHTML = list.map(p => p.aim ? `<button type="button" class="pl-aim" data-pl-aim title="${p.title}" aria-label="${p.title}">${p.text}</button>` : `<button type="button" class="pl-pin${p.id === S.sel ? ' sel' : ''}" data-pl-pin="${h(p.id)}" style="background:${h(p.c)}" title="${h(p.title)}" aria-label="${h(p.title)}">${p.icon ? `<img src="${h(p.icon)}" alt="">` : h(p.text)}</button>`).join(''); }
       list.forEach((p, i) => { const n = pins.children[i]; if (n) { n.style.left = p.s[0] + 'px'; n.style.top = p.s[1] - (p.aim ? 0 : 24) + 'px'; } });
     },
     // 목록에서 고른 뒤 지도를 누르면 그 자리에 놓습니다(끌기가 어려운 화면용).
