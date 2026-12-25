@@ -27,6 +27,7 @@
   body.no-staff :is(#staffNav,#staffLoginButton,[data-feature=staff]),
   body.no-timetable :is(#timetableNav,#hoursNav,#makerNav,[data-feature=timetable]),
   body.no-reminders :is(#remindersNav,[data-feature=reminders]),
+  body.no-booking [data-feature=booking],
   body.no-printers :is(#printerNav,[data-feature=printers]),
   body.no-assets :is(#assetNav,[data-feature=assets]),
   body.no-seats :is(.hm-seat,[data-feature=seats]),
@@ -177,6 +178,7 @@
     body.classList.toggle('no-staff', f.staff === 'off');
     body.classList.toggle('no-timetable', f.timetable === 'off');
     body.classList.toggle('no-reminders', f.reminders === 'off');
+    body.classList.toggle('no-booking', f.booking === 'off');
     body.classList.toggle('no-printers', f.printers === 'off');
     body.classList.toggle('no-assets', f.assets === 'off');
     body.classList.toggle('no-seats', f.seats === 'off');
@@ -300,6 +302,7 @@
     [['기한 알림', 'remindersNav', 'reminders'], ['연수 이수증', 'trainingNav'], ['학교 지도', 'sceneNav'], ['학교 생활 안내', 'staffNav', 'staff'], ['시간표', 'timetableNav', 'timetable'], ['시수 점검', 'hoursNav', 'timetable'], ['프린터', 'printerNav', 'printers'], ['정보화기기·보관', 'assetNav', 'assets'],
       ['CCTV 목록', 'cameraNav', 'cctv'], ['학교 도면 원본', 'planNav'], ['자료 기준 및 확인사항', 'sourceNav']]
       .filter(([, id, f]) => el(id) && (!f || on(f)) && getComputedStyle(el(id)).display !== 'none' && !(adminOnly() && id === 'remindersNav')).forEach(([t, id]) => out.push({ k: '메뉴', t, d: '', q: t, go: () => el(id).click() }));
+    if (window.CampusBookings?.usable()) out.push({ k: '메뉴', t: '특별실 예약', d: '교실별 빈 교시와 내 예약', q: '특별실 예약 교실 빌리기 빈 교실', go: () => window.CampusBookings.open() });
     if (isAdmin()) [['학교 설정', () => openSettings()], ['관리 화면', () => show('admin')]].forEach(([t, go]) => out.push({ k: '메뉴', t, d: '', q: t + ' 설정 관리', go }));
     return out;
   }
@@ -410,6 +413,7 @@
     ['seats', '선생님 자리', '지도에 선생님 자리를 표시하고 이름으로 찾습니다.'],
     ['staff', '학교 생활 안내', '교직원 연락처, 업무분장, 업무 가이드, 학사 일정, 교직원 로그인'],
     ['timetable', '시간표', '학급·교사·교실 시간표, NEIS 엑셀 가져오기·내보내기'],
+    ['booking', '특별실 예약', '선생님이 과학실·체육관 같은 교실의 빈 교시를 예약합니다.'],
     ['printers', '프린터', '프린터 위치와 드라이버 안내'],
     ['assets', '정보화기기·보관', '노트북·태블릿 등 기기 목록과 위치'],
   ];

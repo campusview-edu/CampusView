@@ -326,7 +326,7 @@
   function renderRoom() {
     const used = new Set(data.slots.map(x => x.r).filter(Boolean));
     if (!data.rooms.some(r => r.id === pick.room)) pick.room = data.rooms.find(r => used.has(r.id))?.id || '';
-    el('ttBody').innerHTML = `<div class="tt-bar">${picker('ttPickRoom', data.rooms.map(r => [r.id, r.name + (used.has(r.id) ? '' : ' (수업 없음)')]), pick.room, '교실 고르기')}${pick.room ? `<button type="button" data-room-id="${h(pick.room)}">교실 정보</button>` : ''}${tools()}</div>
+    el('ttBody').innerHTML = `<div class="tt-bar">${picker('ttPickRoom', data.rooms.map(r => [r.id, r.name + (used.has(r.id) ? '' : ' (수업 없음)')]), pick.room, '교실 고르기')}${pick.room ? `<button type="button" data-room-id="${h(pick.room)}">교실 정보</button>` : ''}<button type="button" data-bk-open data-feature="booking">특별실 예약</button>${tools()}</div>
       ${pick.room ? roomGrid(pick.room) : '<p class="tt-note">교실이 없습니다. 「학교 생활 안내」의 교실 목록을 먼저 채워 주세요.</p>'}
       <p class="tt-note">학교 설정의 「과목별 교실」 규칙을 먼저 보고, 규칙이 없으면 그 반 교실로 정합니다. 이동 수업(블록)은 규칙이 있을 때만 교실이 정해집니다.</p>`;
     el('ttPickRoom').onchange = e => { pick.room = e.target.value; render(); };

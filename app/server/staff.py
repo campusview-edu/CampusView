@@ -792,6 +792,9 @@ def release(db, sid, name=None):
     db.execute('DELETE FROM rm_items WHERE owner=? AND id NOT IN (SELECT item_id FROM rm_people)', (sid,))
     db.execute('UPDATE rm_items SET owner=? WHERE owner=?', (kept, sid))
 
+    # 교실 예약: 앞으로 쓸 것은 비우고, 지난 것은 이름만 남깁니다.
+    db.execute('DELETE FROM rb_bookings WHERE staff_id=? AND date>=?', (sid, date.today().isoformat()))
+    db.execute('UPDATE rb_bookings SET staff_id=? WHERE staff_id=?', (kept, sid))
     db.execute("UPDATE pc_devices SET staff_id='' WHERE staff_id=?", (sid,))      # PC는 학교 것이라 기록은 남고 이름만 떨어집니다
 
     # 시간표 담당, 학사일정 알림 수신자

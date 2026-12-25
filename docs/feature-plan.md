@@ -1,6 +1,6 @@
 # 교내망에서 더할 기능 설계
 
-2026-12-25 작성. **아직 만들지 않은 기능의 설계**이며, 만들기 전에 순서와 「정해 둔 것」을 확인받는다.
+2026-12-25 작성. 1번 특별실 예약은 만들었다(1.2.11). **나머지는 아직 만들지 않은 설계**이며, 만들기 전에 순서와 「정해 둔 것」을 확인받는다.
 
 ## 조사 방법과 한계
 
@@ -13,7 +13,7 @@
 
 | 필요 | 근거 | 지금 CampusView |
 | --- | --- | --- |
-| 특별실 예약 | 교사가 만든 예약 앱이 여럿이다: [IDAM-room](https://github.com/K-edufine/IDAM-room), [room-booking](https://github.com/jjsolnae-high/room-booking), [special-room-reserve](https://github.com/hoodylover/special-room-reserve), [booking](https://github.com/kssaembo/booking). 지금 누가 쓰는지, 매주 반복, 수업과 겹침 확인이 공통이다 | 교실별 수업은 보이지만 예약은 없음 |
+| 특별실 예약 | 교사가 만든 예약 앱이 여럿이다: [IDAM-room](https://github.com/K-edufine/IDAM-room), [room-booking](https://github.com/jjsolnae-high/room-booking), [special-room-reserve](https://github.com/hoodylover/special-room-reserve), [booking](https://github.com/kssaembo/booking). 지금 누가 쓰는지, 매주 반복, 수업과 겹침 확인이 공통이다 | 조사할 때는 없었음. 1.2.11에서 만듦 |
 | 시험 감독 배정 | [exam-proctor](https://github.com/08hwichemi/exam-proctor), [exam-timetable](https://github.com/cksgml0810/exam-timetable/pull/4), [exam-director](https://github.com/jookang-L/exam-director), [포에듀케이터](https://www.foreducator.com/community/board/6491), [컴시간 자료실](http://comcigan.co.kr/xe/jdata/19460). 누적 시수 균등, 자기 반 제외, 정·부감독, 복도 감독이 공통이다 | 없음 |
 | 보강 배정 순서와 누적 | 학교 규정이 같은 교과·학년 → 그날 수업이 적은 교사 순으로 정한 예([만수중 규정집](https://mansu.icems.kr/boardCnts/fileDown.do?fileSeq=497494c47b6c210da89c12e550c5ef0d)). 부담이 쏠린다는 글도 있다([에듀니티](https://comm.eduniety.net/bbs/board.php?brd_article_seq=20140316141708088938&brd_code=CBGA20111216165111255339&comty_seq=C20110221110315724528&page_rows=)) | 같은 교과·그날 수업 수로 추천함. 누적은 안 봄 |
 | 기기 고장 접수·대여 | 충남 조사에서 763개교 중 701개교가 고장 접수와 장비 관리를 교사에게 맡겼다([천안아산신문](http://www.canews.kr/news/articleView.html?idxno=9286)). 대여·반납 부담 기사([전북일보](https://www.jjan.kr/article/20240403580231)) | 상태는 관리자만 고침. 접수·대여 없음 |
@@ -33,7 +33,7 @@
 5. 시험 감독 배정
 6. 수업 전 알림
 
-## 1. 특별실 예약
+## 1. 특별실 예약 (만듦)
 
 - **화면**: 교실 정보의 「비어 있음」 칸을 누르면 [예약]. 날짜·교시·쓸 일만 적는다. 새 메뉴를 만들지 않고, 홈에는 내 예약만 보인다.
 - **규칙**: 확정 시간표와 승인된 교체로 수업이 있으면 예약할 수 없다. 뒤늦게 교체가 승인되어 겹치면 예약한 선생님께 트레이로 알리고, 예약을 저절로 지우지 않는다.

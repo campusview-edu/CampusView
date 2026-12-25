@@ -38,6 +38,7 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit, parse_qs
 
 reminders = None
+bookings = None   # app/server/bookings.py, set by server.py
 staff = None      # app/server/staff.py, set by bind()
 
 KEY = 'timetable'
@@ -1106,6 +1107,8 @@ def mutate(handler, db, path, data):
                 db.execute('DELETE FROM tt_slots WHERE version_id=?', (old['id'],))
                 db.execute('DELETE FROM tt_versions WHERE id=?', (old['id'],))
             tell_teachers(db, version(db, row['id']), base_date)
+            if bookings:
+                bookings.refresh(db)
             changed = p['diff']['count'] if p['diff'] else p['slotCount']
             log(db, by, '확정', f'{label} · 기준일 {base_date} · 바뀐 칸 {changed}개')
             db.commit()
@@ -1129,6 +1132,8 @@ def mutate(handler, db, path, data):
             changed = [k for k in clean if clean[k] != current[k]]
             if changed:
                 log(db, by, '설정', ', '.join(changed))
+            if 'subjectRooms' in changed and bookings:
+                bookings.refresh(db)
             db.commit()
             return handler.reply(200, {'settings': clean})
     except LookupError as e:

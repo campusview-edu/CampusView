@@ -10,7 +10,7 @@ SCRIPT = r"""
 const fs = require('fs'), stub = new Proxy({}, { get: (t, k) => t[k] ??= () => {}, set: () => true });
 const maps = [['a|2|1', '1학년 3반', '본관', 2], ['a|1|1', '과학실', '본관', 1], ['b|3|1', '과학실', '별관', 3], ['a|-1|1', '창고', '본관', -1], ['a|2|2', '창고', '본관', 2], ['a|1|9', '도서관', '본관', 1], ['a|1|8', '복도', '본관', 1, 'corridor']]
   .map(([key, name, building, f, type]) => ({ key, name, building, f, type: type || 'classroom' }));
-globalThis.window = { CampusUI: { h: s => s, el: () => stub }, CampusDeviceMap: { roomList: () => maps } };
+globalThis.window = { addEventListener() {}, CampusUI: { h: s => s, el: () => stub }, CampusDeviceMap: { roomList: () => maps } };
 globalThis.document = { body: { insertAdjacentHTML() {} }, addEventListener() {} };
 eval(fs.readFileSync(process.argv[1], 'utf8'));
 const R = window.CampusRooms, recs = [{ id: '1', name: '1-3 교실', use: '1학년 3반' }, { id: '2', name: '과학실', building: '별관', floor: '3층' }, { id: '3', name: '창고' }, { id: '4', name: '창고', floor: '지하 1층' }, { id: '5', name: '체육관' }, { id: '6', name: '무한상상실', use: '과학실' }];

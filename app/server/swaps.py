@@ -31,6 +31,7 @@ from urllib.parse import parse_qs, urlsplit
 KEY = 'swaps'
 tt = None
 reminders = None
+bookings = None          # set by server.py
 staff = None
 
 STATUS = {'draft': '작성 중', 'asked': '수락 기다림', 'fix': '고칠 것 있음', 'agreed': '승인 기다림', 'approved': '승인됨',
@@ -509,6 +510,8 @@ def approve(db, b, by, s):
                      c['afterId'], c['afterName'], c['afterSubject'], c['kind']) for n, c in enumerate(changes)])
     db.execute("UPDATE sw_bundles SET status='approved', decided_at=?, decided_by=?, updated_at=? WHERE id=?", (stamp(), by, stamp(), b['id']))
     tell(db, b['id'], changes)
+    if bookings:
+        bookings.refresh(db, {c['date'] for c in changes})
     tt.log(db, by, '교체 승인' if not b['direct'] else '교체 바로 반영',
            f'#{b["id"]} {b["owner_name"]} · {len(items_of(b))}건 · {", ".join(fmt(d) for d in dates_of(items_of(b))[:5])}')
 
@@ -885,6 +888,8 @@ def mutate(handler, db, path, data):
             db.execute('DELETE FROM sw_changes WHERE bundle_id=?', (b['id'],))
             db.execute('UPDATE sw_bundles SET status=?, note=?, decided_at=?, decided_by=?, updated_at=? WHERE id=?',
                        (status, _CTRL.sub('', note).strip(), stamp(), ctx['label'], stamp(), b['id']))
+            if bookings:
+                bookings.refresh(db)
             tt.log(db, ctx['label'], '교체 반려' if status == 'rejected' else '교체 승인 취소', f'#{b["id"]} {b["owner_name"]} {note[:80]}')
             db.commit()
             return handler.reply(200, {'bundle': describe(db, bundle(db, b['id']), ctx)})

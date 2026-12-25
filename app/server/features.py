@@ -17,6 +17,7 @@ CHOICES = {
     'cctv': ('staff', 'all', 'picked', 'admin', 'off'),  # CCTV: 로그인한 교직원만 / 누구나 / 권한을 받은 사람만(grants.py) / 관리자만 / 사용 안 함
     'timetable': ('on', 'off'),      # 시간표
     'reminders': ('on', 'off'),      # 기한 알림
+    'booking': ('on', 'off'),        # 특별실 예약
 }
 
 

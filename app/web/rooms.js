@@ -33,7 +33,7 @@ window.CampusRooms = (function () {
       if (hits.length === 1) map = hits[0]; else many = hits;
     }
     if (!rec && !map && !many.length) return;
-    now = { rec, map, many, iso: today() };
+    now = { rec, map, many, iso: ref.iso || today() };
     if (!el('roomDialog').open) el('roomDialog').showModal();
     await draw();
   }
@@ -47,9 +47,17 @@ window.CampusRooms = (function () {
     const { rec, map, iso } = now, cls = classOf(rec?.name) || classOf(rec?.use) || classOf(map?.name), [y, m, d] = iso.split('-').map(Number);
     let r; try { r = await T().roomDay(rec?.id || '', cls, iso); } catch { r = { state: 'error' }; }
     const say = { error: '시간표를 불러오지 못했습니다.', hidden: '시간표는 교직원 로그인을 하면 보입니다.', none: '확정된 시간표가 아직 없습니다.', off: '수업이 없는 요일입니다.' }[r.state];
+    // 예약: 로그인했고 교실 목록에 있는 교실이면, 빈 교시에 예약한 사람이나 [예약] 단추를 보입니다.
+    const BK = window.CampusBookings; now.room = null;
+    if (!say && rec && BK?.usable()) { try { const b = await BK.board(rec.id, iso); now.board = b; now.room = b.rooms[0]; } catch { /* 예약 없이 수업만 보입니다 */ } }
+    const booked = p => {
+      const c = now.room?.cells.find(x => x.p === p), b = c?.booking;
+      if (b) return `<div class="ri-book"><span class="ui-pill ${b.clash ? 'bad' : b.waiting ? 'warn' : 'accent'}">${b.clash ? '예약과 겹침' : b.waiting ? '예약 확인 중' : '예약'}</span> ${h(b.name)} · ${h(b.purpose)}${b.mine || b.runs ? ` <button type="button" data-ri-drop="${p}">취소</button>` : ''}</div>`;
+      return c && !c.lessons.length && now.room.open && now.board.canBook ? `<button type="button" data-ri-book="${p}">예약</button>` : '';
+    };
     const nothing = !say && !r.rows.some(x => x.list.length);
-    const rows = say ? `<p class="ui-note">${say}</p>` : `<table><tbody>${r.rows.map(x => `<tr class="${iso === today() && x.now ? 'on' : ''}"><th>${x.p}교시${x.time ? ` <small>${h(x.time)}</small>` : ''}</th><td>${x.list.length ? x.list.map(v => `${h(v.c)} ${h(v.s)} <span>${h(v.t)}</span>${v.swp ? ' <small>바뀐 수업</small>' : ''}`).join('<br>') + (clash(x.list) ? '<br><small>다른 반 수업이 겹칩니다</small>' : '') : '<span class="ui-empty">비어 있음</span>'}</td></tr>`).join('')}</tbody></table>
-      ${nothing ? '<p class="ui-note">이 교실에 잡힌 수업이 없습니다. 특별실이면 시간표의 「관리 → 과목별 교실」에 과목을 적어야 여기에 나옵니다.</p>' : ''}`;
+    const rows = say ? `<p class="ui-note">${say}</p>` : `<table><tbody>${r.rows.map(x => `<tr class="${iso === today() && x.now ? 'on' : ''}"><th>${x.p}교시${x.time ? ` <small>${h(x.time)}</small>` : ''}</th><td>${x.list.length ? x.list.map(v => `${h(v.c)} ${h(v.s)} <span>${h(v.t)}</span>${v.swp ? ' <small>바뀐 수업</small>' : ''}`).join('<br>') + (clash(x.list) ? '<br><small>다른 반 수업이 겹칩니다</small>' : '') : '<span class="ui-empty">비어 있음</span>'} ${booked(x.p)}</td></tr>`).join('')}</tbody></table>
+      ${nothing && !now.room?.open ? '<p class="ui-note">이 교실에 잡힌 수업이 없습니다. 특별실이면 시간표의 「관리 → 과목별 교실」에 과목을 적어야 여기에 나옵니다.</p>' : ''}`;
     return `<section data-feature="timetable"><div class="ri-day"><h2>${m}월 ${d}일(${DAYS[(new Date(y, m - 1, d).getDay() + 6) % 7]}) 수업</h2><button type="button" data-ri-day="-1" aria-label="앞날">‹</button><button type="button" data-ri-day="0">오늘</button><button type="button" data-ri-day="1" aria-label="다음 날">›</button></div>${rows}</section>`;
   }
   function devices() {
@@ -71,13 +79,16 @@ window.CampusRooms = (function () {
     const b = e.target.closest('button'); if (!b || !now) return; const d = b.dataset, { rec, map } = now;
     if (d.riDay !== undefined) { now.iso = +d.riDay ? move(now.iso, +d.riDay) : today(); return void draw(); }
     if (d.riKey) { now.map = mapRooms().find(m => m.key === d.riKey) || null; now.many = []; return void draw(); }
+    if (d.riBook) return window.CampusBookings.form(now.room, now.board, +d.riBook);
+    if (d.riDrop) return window.CampusBookings.drop(now.room.cells.find(c => c.p === +d.riDrop)?.booking);
     if (d.riPrint) { close(); return window.CampusPrinters?.open(d.riPrint); }
     if (d.ri === 'map') { close(); D().showRoom(map.key); }
     else if (d.ri === 'plan') { close(); D().openRoom(map.key); }
     else if (d.ri === 'week') { close(); T().open('room:' + rec.id); }
   };
+  window.addEventListener('campus-bookings-changed', () => { if (el('roomDialog').open && now) draw(); });
   // 다른 화면의 [교실 정보] 단추: data-room-id(교실 목록) 또는 data-room-name
-  document.addEventListener('click', e => { const b = e.target.closest('[data-room-id],[data-room-name]'); if (!b) return; e.preventDefault(); open(b.dataset.roomId ? { id: b.dataset.roomId } : { name: b.dataset.roomName }); });
+  document.addEventListener('click', e => { const b = e.target.closest('[data-room-id],[data-room-name]'); if (!b) return; e.preventDefault(); open(b.dataset.roomId ? { id: b.dataset.roomId, iso: b.dataset.roomDate } : { name: b.dataset.roomName }); });
 
   // 통합 검색: 교실 목록과 지도를 합치되, 짝이 맞는 실은 한 번만 보입니다.
   function searchItems(records) {

@@ -198,7 +198,22 @@ def fill(store, ask, data):
     for t in data['training']:
         ask(store, t['by'], '/api/training/save', {**t['item'], 'start': f'{today.year}-01-01', 'end': f'{today.year}-12-31'})
     _swaps(store, ask, data['swaps'], today)
+    for b in data.get('bookings', []):
+        _booking(store, ask, b, today)
     return data['roles']
+
+
+def _booking(store, ask, wanted, today):
+    """The first empty period of a room on the next school days."""
+    with store.connect() as db:
+        rid = next(r['id'] for r in db.execute("SELECT id, payload FROM staff_records WHERE kind='room'") if json.loads(r['payload'])['name'] == wanted['room'])
+    for ahead in range(1, 8):
+        day = today + timedelta(days=ahead)
+        board = ask(store, wanted['by'], f'/api/bookings/board?date={day.isoformat()}&room={rid}', None)
+        free = [c['p'] for c in board['rooms'][0]['cells'] if not c['lessons'] and not c['booking']]
+        if day.weekday() < 5 and free:
+            until = {'until': (day + timedelta(days=7 * (wanted['weeks'] - 1))).isoformat()} if wanted.get('weeks') else {}
+            return ask(store, wanted['by'], '/api/bookings/book', {'room': rid, 'date': day.isoformat(), 'periods': free[:1], 'purpose': wanted['purpose'], **until})
 
 
 def _swaps(store, ask, wanted, today):
