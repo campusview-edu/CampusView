@@ -12,6 +12,7 @@ import subprocess
 import threading
 import time
 import unittest
+from datetime import date, timedelta
 
 from test_staff import INITIAL, REPO, Base
 
@@ -222,6 +223,62 @@ class FirstMorning(Base):
         self.assertEqual(status, 409, out)
         with self.httpd.store.connect() as db:
             self.assertEqual(db.execute('SELECT pw_hash FROM staff WHERE id=?', (sid,)).fetchone()[0], 'first')
+
+
+class SavingTogether(Base):
+    def test_writers_wait_in_line_and_always_leave_it(self):
+        store, held = self.httpd.store, self.httpd.store.line.locked
+        with store.connect() as db:
+            db.execute('SELECT 1')
+            self.assertFalse(held(), 'readers do not wait')
+            for leave in (db.commit, db.rollback):
+                db.execute('BEGIN IMMEDIATE')
+                self.assertTrue(held())
+                leave()
+                self.assertFalse(held())
+            db.execute('BEGIN IMMEDIATE')
+            with self.assertRaises(sqlite3.OperationalError):
+                db.execute('BEGIN IMMEDIATE')            # a mistake inside does not let anyone else in early
+            self.assertTrue(held())
+        self.assertFalse(held(), 'closing is leaving')
+        with self.assertRaises(ZeroDivisionError), store.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            1 / 0
+        self.assertFalse(held())
+        got = []
+
+        def add(n):
+            with store.connect() as db:
+                db.execute('BEGIN IMMEDIATE')
+                row = db.execute("SELECT value FROM settings WHERE key='testLine'").fetchone()
+                db.execute("INSERT OR REPLACE INTO settings VALUES('testLine',?)", (str(int(row[0]) + 1 if row else 1),))
+                db.commit()
+                got.append(n)
+        many = [threading.Thread(target=add, args=(n,)) for n in range(40)]
+        for m in many:
+            m.start()
+        for m in many:
+            m.join(30)
+        with store.connect() as db:
+            self.assertEqual((len(got), db.execute("DELETE FROM settings WHERE key='testLine' RETURNING value").fetchone()[0]), (40, '40'))
+
+    def test_received_reminders_do_not_cost_a_question_each(self):
+        reminders, asked = self.server_mod.reminders, []
+        with self.httpd.store.connect() as db:
+            people = [r[0] for r in db.execute('SELECT id FROM staff ORDER BY id LIMIT 4')]
+            due = (date.today() + timedelta(days=5)).isoformat()
+            db.set_trace_callback(asked.append)
+            counts = []
+            for _ in range(2):
+                for n in range(8):
+                    reminders.write(db, people[0], 'save', {'title': f'기한 {n}', 'note': '', 'date': due, 'time': '', 'leads': ['d1'], 'people': people[1:]})
+                asked.clear()
+                seen = reminders.view(db, people[1])
+                counts.append(len(asked))
+            self.assertEqual((len(seen['items']), seen['items'][0]['total'], seen['items'][0]['doneCount']), (16, 3, 0))
+            self.assertNotIn('people', seen['items'][0])
+            self.assertEqual(counts[0], counts[1])
+            db.rollback()
 
 
 class SharedRequests(unittest.TestCase):

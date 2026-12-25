@@ -220,20 +220,21 @@ def view(db, uid):
     """Everything one teacher sees: alerts due now, and the reminders they made or receive."""
     loans.remind(db, uid)
     t, names = local_now(), _names(db)
-    rows = db.execute('''SELECT i.*, p.done_at, p.acked, p.staff_id AS mine FROM rm_items i
+    rows = db.execute('''SELECT i.*, p.done_at, p.acked, p.staff_id AS mine, (SELECT COUNT(*) FROM rm_people WHERE item_id=i.id) AS total,
+                           (SELECT COUNT(*) FROM rm_people WHERE item_id=i.id AND done_at IS NOT NULL AND done_at<>'') AS done_count FROM rm_items i
                          LEFT JOIN rm_people p ON p.item_id=i.id AND p.staff_id=?
                          WHERE i.owner=? OR p.staff_id IS NOT NULL ORDER BY i.due_date, i.due_time, i.title''', (uid, uid)).fetchall()
     alerts, items = bell.alerts(db, uid, t) + duties.alerts(db, uid, t) + news_of(db, uid), []
     for r in rows:
-        people = [{'id': x['staff_id'], 'name': names.get(x['staff_id'], '(명렬에 없음)'), 'done': bool(x['done_at']), 'seen': bool(x['acked'])}
-                  for x in db.execute('SELECT * FROM rm_people WHERE item_id=? ORDER BY staff_id', (r['id'],))]
         own = r['owner'] == uid
         item = {'id': r['id'], 'title': r['title'], 'note': r['note'], 'date': r['due_date'], 'time': r['due_time'], 'leads': json.loads(r['leads']),
                 'dateText': date_text(r), 'when': when_text(r, t), 'over': t >= deadline(r['due_date'], r['due_time']),
                 'owner': names.get(r['owner'], '(명렬에 없음)'), 'own': own, 'receiving': r['mine'] is not None,
-                'done': bool(r['done_at']), 'closed': bool(r['closed']), 'total': len(people), 'doneCount': sum(p['done'] for p in people)}
+                'done': bool(r['done_at']), 'closed': bool(r['closed']), 'total': r['total'], 'doneCount': r['done_count']}
         if own:
-            item['people'] = people        # who has finished is for the person who asked, not for the other recipients
+            # who has finished is for the person who asked, not for the other recipients
+            item['people'] = [{'id': x['staff_id'], 'name': names.get(x['staff_id'], '(명렬에 없음)'), 'done': bool(x['done_at']), 'seen': bool(x['acked'])}
+                              for x in db.execute('SELECT * FROM rm_people WHERE item_id=? ORDER BY staff_id', (r['id'],))]
         items.append(item)
         if r['mine'] is None or r['done_at'] or r['closed']:
             continue

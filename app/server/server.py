@@ -445,13 +445,48 @@ def password_hash(password, salt):
 def credentials_valid(username, password):
     return isinstance(username, str) and re.fullmatch(r'[A-Za-z0-9_.-]{3,40}', username) and isinstance(password, str) and 12 <= len(password) <= 128
 
+class InLine(sqlite3.Connection):
+    """Writers wait for each other here, in turn. SQLite itself only looks again now and then (up to every 0.1 s), so when
+    a whole staff room saves at once most of the time would pass with nobody writing."""
+    line, mine = None, False
+
+    def execute(self, sql, *args):
+        if sql == 'BEGIN IMMEDIATE' and self.line and not self.mine:
+            self.mine = self.line.acquire(timeout=10)        # after that, SQLite's own waiting decides
+            try:
+                return super().execute(sql, *args)
+            except BaseException:
+                self.next()
+                raise
+        return super().execute(sql, *args)
+
+    def next(self):
+        if self.mine:
+            self.mine = False
+            self.line.release()
+
+    def commit(self):
+        super().commit()
+        self.next()
+
+    def rollback(self):
+        super().rollback()
+        self.next()
+
+    def close(self):
+        try:
+            super().close()
+        finally:
+            self.next()
+
+
 class Store:
     def __init__(self, path, package=None):
         """package: 체험 학교의 자료 폴더. 없으면 이 설치본의 학교(server/seed.json 등)를 쓴다."""
         self.path = Path(path)
         self.package = package
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.limit_lock = threading.Lock()
+        self.limit_lock, self.line = threading.Lock(), threading.Lock()
         self.attempts = {}
         with self.connect() as db:
             db.executescript('''
@@ -560,8 +595,8 @@ class Store:
 
     @contextmanager
     def connect(self):
-        db = sqlite3.connect(self.path, timeout=10)
-        db.row_factory = sqlite3.Row
+        db = sqlite3.connect(self.path, timeout=10, factory=InLine)
+        db.line, db.row_factory = self.line, sqlite3.Row
         if self.package:        # 체험 학교는 쓰고 버리는 자료라 기록마다 디스크 확정을 기다리지 않습니다. 실제 학교는 기다립니다
             db.execute('PRAGMA synchronous=OFF')
         try:
