@@ -30,10 +30,11 @@
   body.no-booking [data-feature=booking],
   body.no-faults [data-feature=faults],
   body:is(.no-loans,.no-assets) [data-feature=loans],
+  body.no-proctor :is(#proctorNav,[data-feature=proctor]),
   body.no-printers :is(#printerNav,[data-feature=printers]),
   body.no-assets :is(#assetNav,[data-feature=assets]),
   body.no-seats :is(.hm-seat,[data-feature=seats]),
-  body:not(.is-admin):not(.has-staff) :is(#trainingNav,#hoursNav),
+  body:not(.is-admin):not(.has-staff) :is(#trainingNav,#hoursNav,#proctorNav),
   body.no-devlayer .hm-devlayer,
   body.no-cctv :is(#cameraNav,.stats,.list-section,#add,#cameraRecallForm,.hm-cctv,[data-feature=cctv],.viewer-footer>span:first-child){display:none!important}
   .hm-hero{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:18px}
@@ -183,6 +184,7 @@
     body.classList.toggle('no-booking', f.booking === 'off');
     body.classList.toggle('no-faults', f.faults === 'off');
     body.classList.toggle('no-loans', f.loans === 'off');
+    body.classList.toggle('no-proctor', f.proctor === 'off');
     body.classList.toggle('no-printers', f.printers === 'off');
     body.classList.toggle('no-assets', f.assets === 'off');
     body.classList.toggle('no-seats', f.seats === 'off');
@@ -303,7 +305,7 @@
       go: () => (placed(a) && window.CampusDeviceMap ? window.CampusDeviceMap.locate(a) : el('assetNav')?.click()) }));
     if (on('cctv')) camList().forEach(c => out.push({ k: 'CCTV', t: `${c.number ?? ''}번 ${c.name || ''}`, d: [c.monitor, c.status].filter(Boolean).join(' · '), q: [c.number, c.name, c.monitor, c.note].join(' '), go: () => findCamera(c) }));
     if (on('timetable')) (window.CampusTimetable?.searchItems?.() || []).forEach(x => out.push(x));
-    [['기한 알림', 'remindersNav', 'reminders'], ['연수 이수증', 'trainingNav'], ['학교 지도', 'sceneNav'], ['학교 생활 안내', 'staffNav', 'staff'], ['시간표', 'timetableNav', 'timetable'], ['시수 점검', 'hoursNav', 'timetable'], ['프린터', 'printerNav', 'printers'], ['정보화기기·보관', 'assetNav', 'assets'],
+    [['기한 알림', 'remindersNav', 'reminders'], ['연수 이수증', 'trainingNav'], ['학교 지도', 'sceneNav'], ['학교 생활 안내', 'staffNav', 'staff'], ['시간표', 'timetableNav', 'timetable'], ['시수 점검', 'hoursNav', 'timetable'], ['시험 감독', 'proctorNav', 'proctor'], ['프린터', 'printerNav', 'printers'], ['정보화기기·보관', 'assetNav', 'assets'],
       ['CCTV 목록', 'cameraNav', 'cctv'], ['학교 도면 원본', 'planNav'], ['자료 기준 및 확인사항', 'sourceNav']]
       .filter(([, id, f]) => el(id) && (!f || on(f)) && getComputedStyle(el(id)).display !== 'none' && !(adminOnly() && id === 'remindersNav')).forEach(([t, id]) => out.push({ k: '메뉴', t, d: '', q: t, go: () => el(id).click() }));
     if (window.CampusBookings?.usable()) out.push({ k: '메뉴', t: '특별실 예약', d: '교실별 빈 교시와 내 예약', q: '특별실 예약 교실 빌리기 빈 교실', go: () => window.CampusBookings.open() });
@@ -422,6 +424,7 @@
     ['booking', '특별실 예약', '선생님이 과학실·체육관 같은 교실의 빈 교시를 예약합니다.'],
     ['faults', '기기 고장 접수', '선생님이 고장을 신고하고, 담당 선생님이나 학교 밖의 기사님이 처리 내용을 적습니다.'],
     ['loans', '기기 대여', '선생님이 보관 중인 노트북·태블릿 등을 날짜를 정해 빌립니다. 「정보화기기·보관」을 함께 켜야 씁니다.'],
+    ['proctor', '시험 감독', '시험 날짜와 고사실을 넣으면 감독을 고르게 배정하고, 확정하면 선생님마다 자기 감독 시간을 알립니다.'],
     ['printers', '프린터', '프린터 위치와 드라이버 안내'],
     ['assets', '정보화기기·보관', '노트북·태블릿 등 기기 목록과 위치'],
   ];

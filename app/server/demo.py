@@ -212,6 +212,8 @@ def fill(store, ask, data):
         mine = next(x for x in made if x['target'] == target)
         for n in t.get('notes', []):
             ask(store, admin, '/api/faults/note', {'id': mine['id'], **{k: v for k, v in n.items() if k != 'visitIn'}, **({'visit': _shift(n['visitIn'])} if 'visitIn' in n else {})})
+    for x in data.get('proctor', []):
+        _proctor(store, ask, x, today)
     return data['roles']
 
 
@@ -250,6 +252,24 @@ def _covers(store, ask, wanted, today):
                 bundle = ask(store, 'admin', '/api/swaps/item/add', {'direct': True, 'item': item})['bundle']
                 ask(store, 'admin', '/api/swaps/publish', {'bundleId': bundle['id'], 'reason': w['reason']})
                 break
+
+
+FIXED_HOLIDAYS = {(1, 1), (3, 1), (5, 5), (6, 6), (8, 15), (10, 3), (10, 9), (12, 25)}      # so that no made-up exam falls on one
+
+
+def _proctor(store, ask, wanted, today):
+    """An exam on the next school days, with every class as a room."""
+    classes, day, days = ask(store, 'admin', '/api/proctor/list', None)['classes'], today + timedelta(days=wanted['in']), []
+    for subjects in wanted['days']:
+        while day.weekday() > 4 or (day.month, day.day) in FIXED_HOLIDAYS:
+            day += timedelta(days=1)
+        days.append({'date': day.isoformat(), 'periods': [{'no': k + 1, 'start': f'{9 + k:02d}:00', 'end': f'{9 + k:02d}:50', 'halls': wanted['halls'], 'subjects': s}
+                                                          for k, s in enumerate(subjects)]})
+        day += timedelta(days=1)
+    x = ask(store, 'admin', '/api/proctor/create', {'name': wanted['name'], 'days': days, 'places': [{'name': c, 'cls': c, 'grade': int(c.split('-')[0]), 'need': 1} for c in classes]})
+    if wanted.get('confirmed'):
+        x = ask(store, 'admin', '/api/proctor/assign', {'id': x['id'], 'rev': x['rev'], 'seed': 1})
+        ask(store, 'admin', '/api/proctor/confirm', {'id': x['id'], 'rev': x['rev'], 'gaps': True})
 
 
 def _swaps(store, ask, wanted, today):
