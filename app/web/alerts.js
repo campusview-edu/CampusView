@@ -54,7 +54,7 @@
       ${shown.map(a => `<div class="al-item ${a.acked ? 'acked' : ''}"><div class="al-when">${h(a.when)}</div>
         <div><b>${h(a.title)}</b> <small>${h(a.dateText)} · ${h(a.rule)}</small>
           <div><small>${h(a.note)}${a.swaps ? ` 이 기간에 승인된 교체·보강이 ${a.swaps}건 있습니다.` : ''}</small></div></div>
-        <div class="al-btns"><button type="button" data-al-week="${h(a.start)}">그 주 시간표</button>${a.acked ? '' : `<button type="button" class="primary" data-al-ack="${h(a.key)}">확인</button>`}</div></div>`).join('')
+        <div class="al-btns"><button type="button" data-al-week="${h(a.start)}">그 주 시간표</button>${a.acked ? '' : `<button type="button" data-al-ack="${h(a.key)}">확인</button>`}</div></div>`).join('')
       || '<p class="tt-note">확인하지 않은 알림이 없습니다.</p>'}`;
   }
   async function ack(keys) {

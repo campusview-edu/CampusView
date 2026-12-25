@@ -201,7 +201,7 @@ def news_of(db, uid):
     out = []
     for r in db.execute('SELECT * FROM rm_news WHERE staff_id=? AND acked=0 AND until>=? ORDER BY at DESC, rowid DESC LIMIT 50', (uid, t.isoformat())):
         made = datetime.fromisoformat(r['at']).astimezone().date()
-        out.append({'key': r['id'], 'id': r['id'], 'news': True, 'title': r['title'], 'note': r['note'], 'dateText': f'{made.month}월 {made.day}일', 'when': '새 소식',
+        out.append({'key': r['id'], 'id': r['id'], 'news': True, 'title': r['title'], 'note': r['note'], 'dateText': f'{made.month}월 {made.day}일', 'when': '새 소식', 'about': r['tag'].split(':')[0],
                     'owner': 'CampusView', 'own': False, 'over': False, 'acked': False})
     return out
 

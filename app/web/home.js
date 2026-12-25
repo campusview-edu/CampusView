@@ -39,7 +39,6 @@
   body.no-devlayer .hm-devlayer,
   body.no-cctv :is(#cameraNav,.stats,.list-section,#add,#cameraRecallForm,.hm-cctv,[data-feature=cctv],.viewer-footer>span:first-child){display:none!important}
   .hm-hero{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:18px}
-  .hm-hero h1{margin:0;font-size:24px;font-weight:600}.hm-hero p{margin:6px 0 0;color:var(--muted)}
   .hm-search{position:relative;margin-bottom:22px}
   .hm-search input{width:100%;box-sizing:border-box;font-size:16px;padding:15px 18px;border:1px solid #cbd5e1;border-radius:11px;background:white}
   #hmResults{position:absolute;z-index:20;left:0;right:0;top:calc(100% + 6px);background:white;border:1px solid var(--line);border-radius:11px;box-shadow:0 12px 40px #17365d22;max-height:420px;overflow:auto;padding:6px}
@@ -54,8 +53,6 @@
   .hm-tile.warn{border-color:#fcd34d;background:#fffbeb}.hm-tile.warn em{font-style:normal;color:#b45309;font-size:12px;font-weight:600}
   .hm-card{background:white;border:1px solid var(--line);border-radius:11px;padding:18px 22px;margin-bottom:22px}
   .hm-card h2,.hm-h2{font-size:15px;margin:0 0 12px}.hm-card h2 small{color:var(--muted);font-weight:400;margin-left:6px}
-  #hmEvents{list-style:none;margin:0;padding:0}#hmEvents li{display:grid;grid-template-columns:150px 64px 1fr;gap:10px;padding:9px 0;border-top:1px solid #f1f5f9}
-  #hmEvents li:first-child{border-top:0}.hm-cat{font-size:11px;background:#eff6ff;color:#1d4ed8;border-radius:5px;padding:2px 6px;justify-self:start}
   .hm-empty{color:var(--muted);margin:0;grid-column:1/-1;display:block!important}
   .layout{min-height:calc(100vh - 77px)}
   #hmTodo{border-color:#fcd34d;background:#fffbeb;color:#92400e}
@@ -76,7 +73,7 @@
   .hm-names{list-style:none;margin:0 0 12px;padding:0}.hm-names li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-top:1px solid #f1f5f9;overflow-wrap:anywhere}
   .hm-names small{display:block;color:var(--muted);margin-top:3px}.hm-how{padding-left:18px;line-height:1.7;font-size:13px;color:#475569}
   #setStatus:empty{display:none}#setStatus{background:#f8fafc;border-radius:7px;padding:8px 12px}
-  @media(max-width:700px){.hm-set{grid-template-columns:1fr}#setMenu{flex-direction:row;flex-wrap:wrap;border-right:0;padding-right:0}#hmEvents li{grid-template-columns:1fr}}
+  @media(max-width:700px){.hm-set{grid-template-columns:1fr}#setMenu{flex-direction:row;flex-wrap:wrap;border-right:0;padding-right:0}}
   </style>`);
 
   // ---------------------------------------------------------------- sidebar: 메뉴 다시 배치
@@ -106,17 +103,17 @@
   const main = document.querySelector('main');
   main.insertAdjacentHTML('afterbegin', `
   <section id="homeView" aria-label="홈">
-    <div class="hm-hero"><div><h1 id="hmSchool">학교</h1><p id="hmDate"></p></div>
-      <div class="hm-hero-acts"><button type="button" data-guide>화면 길라잡이</button> <button id="hmTodo" data-admin-only hidden>확인할 것 <b id="hmTodoCount">0</b>개</button></div></div>
+    <div class="hm-hero"><div><h1 id="hmDate"></h1><p id="hmNow"></p></div>
+      <div class="hm-hero-acts"><button id="hmTodo" data-admin-only hidden>확인할 것 <b id="hmTodoCount">0</b>개</button><button type="button" class="ui-link" id="hmTidy" hidden>홈 정리</button><button type="button" class="ui-link" data-guide>화면 길라잡이</button></div></div>
+    <section class="hm-card" id="hmToday" data-feature="timetable"></section>
     <div class="hm-search"><input id="hmSearch" type="search" autocomplete="off" aria-label="통합 검색" aria-controls="hmResults"
-      placeholder="선생님 이름·내선, 교실, 프린터, 기기 이름으로 찾기"><div id="hmResults" role="listbox" hidden></div></div>
-    <div class="hm-cols">
-      <div class="hm-col"><section class="hm-card" id="hmDeadlines" data-feature="reminders"></section>
+      placeholder="선생님 이름·내선, 교실, 프린터, 기기 이름으로 찾기"><kbd aria-hidden="true" title="/ 키를 누르면 바로 찾을 수 있습니다">/</kbd><div id="hmResults" role="listbox" hidden></div></div>
+    <nav class="hm-links" id="hmLinks" aria-label="바로 가기"></nav>
+    <div class="hm-cols" id="hmCols">
+      <div class="hm-main" id="hmMain"><section class="hm-card" id="hmDeadlines" data-feature="reminders"></section>
         <section class="hm-card hm-alerts" id="hmAlerts" hidden></section></div>
-      <div class="hm-col"><section class="hm-card" id="hmToday" data-feature="timetable"></section>
-        <section class="hm-card" data-feature="staff"><h2>다가오는 학교 일정<small id="hmEventsNote"></small></h2><ul id="hmEvents"></ul></section></div>
+      <div class="hm-side" id="hmSide"><section class="hm-card" id="hmPlan" data-feature="staff"><h2>학교 일정<small id="hmEventsNote"></small></h2><ul id="hmEvents"></ul></section></div>
     </div>
-    <h2 class="hm-h2">자주 쓰는 곳</h2><div class="hm-grid hm-links" id="hmTiles"></div>
   </section>
   <section id="adminView" aria-label="관리 화면">
     <div class="hm-hero"><div><h1>관리 화면</h1><p>지금 손볼 것과 자주 쓰는 편집을 모았습니다. [고치기]를 누르면 해당 화면이 편집 모드로 열립니다.</p></div>
@@ -231,35 +228,40 @@
   const DAY = ['일', '월', '화', '수', '목', '금', '토'];
   const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const md = s => { const d = new Date(s + 'T00:00:00'); return isNaN(d) ? s : `${d.getMonth() + 1}월 ${d.getDate()}일(${DAY[d.getDay()]})`; };
-  function tiles() {
-    const s = staffData;
-    const all = [
-      ...(window.CampusTrayInfo?.available && window.CampusTrayInfo.windowsPc ? [{ f: 'reminders', i: 'remindersNav', t: '알림 프로그램 받기', d: '내려받기부터 PC 연결까지 한 창에서 끝냅니다.', go: () => window.CampusTrayInfo.open() }] : []),
-      { f: 'staff', i: 'staffNav', t: '학교 생활 안내', d: s ? `교직원 ${s.staff.filter(x => x.active !== false).length}명 · 업무 가이드 ${s.guides.length}개 · 첫 주 체크리스트` : '교직원 연락처·업무분장·업무 가이드', go: () => el('staffNav')?.click() },
-      { f: 'timetable', i: 'timetableNav', t: '시간표', d: window.CampusSwaps?.count?.() ? `답하거나 승인할 교체 요청 ${window.CampusSwaps.count()}건이 있습니다.` : window.CampusAlerts?.count?.() ? `확인할 학사일정 알림 ${window.CampusAlerts.count()}건이 있습니다.` : '내 시간표와 학급·교사·교실 시간표, 날짜별 교체를 봅니다.',
-        go: () => window.CampusTimetable?.open(window.CampusSwaps?.count?.() ? 'swap' : undefined) },
-      { f: null, i: 'sceneNav', t: '학교 지도', d: '건물·층별 공간과 기기 위치를 봅니다.', go: () => el('sceneNav').click() },
-      { f: 'seats', i: 'sceneNav', t: '선생님 자리 찾기', d: '이름으로 자리를 찾아 지도에 표시합니다.', go: () => { show('map'); later(() => el('seatSearch')?.focus()); } },
-      { f: 'printers', i: 'printerNav', t: '프린터', d: printers.length ? `${printers.length}대 등록 · 위치와 드라이버 확인` : '프린터 위치와 드라이버를 모읍니다.', go: () => el('printerNav')?.click() },
-    ].filter(x => (!x.f || on(x.f)) && !(adminOnly() && x.i === 'remindersNav'));
-    // 왼쪽 메뉴를 그대로 되풀이하지 않도록 네 개만 둡니다. 답할 교체 요청이 있으면 시간표가 맨 앞에 옵니다.
-    const wanted = [...(window.CampusSwaps?.count?.() ? ['시간표'] : []), '알림 프로그램 받기', '선생님 자리 찾기', '프린터', '학교 생활 안내', '학교 지도', '시간표'];
-    return [...new Set(wanted)].map(t => all.find(x => x.t === t)).filter(Boolean).slice(0, 4);
+  // 바로 가기로 고를 수 있는 것. 홈 정리(homeset.js)에서 고르지 않았으면 앞에서부터 여섯 개를 보입니다.
+  function links() {
+    const nav = (id, k, t, f) => ({ k, t, f, ok: el(id) && getComputedStyle(el(id)).display !== 'none' && !(adminOnly() && id === 'remindersNav'), go: () => el(id).click() });
+    return [
+      { k: 'tray', t: '알림 프로그램 받기', f: 'reminders', ok: !adminOnly() && window.CampusTrayInfo?.available && window.CampusTrayInfo.windowsPc, go: () => window.CampusTrayInfo.open() },
+      { k: 'booking', t: '교실 예약', ok: window.CampusBookings?.usable(), go: () => window.CampusBookings.open() },
+      { k: 'fault', t: '고장 신고', ok: window.CampusFaults?.usable(), go: () => window.CampusFaults.report() },
+      { k: 'loan', t: '기기 빌리기', ok: window.CampusLoans?.canBorrow(), go: () => window.CampusLoans.borrow() },
+      { k: 'seat', t: '선생님 자리 찾기', f: 'seats', ok: true, go: () => { show('map'); later(() => el('seatSearch')?.focus()); } },
+      nav('printerNav', 'printer', '프린터 연결', 'printers'), nav('staffNav', 'guide', '학교 생활 안내', 'staff'), nav('sceneNav', 'map', '학교 지도'), nav('timetableNav', 'timetable', '시간표', 'timetable'),
+      nav('remindersNav', 'reminders', '기한 알림', 'reminders'), nav('collectNav', 'collect', '자료 취합', 'collect'), nav('trainingNav', 'training', '연수 이수증'), nav('proctorNav', 'proctor', '시험 감독', 'proctor'),
+      nav('hoursNav', 'hours', '시수 점검', 'timetable'), nav('assetNav', 'assets', '정보화기기', 'assets'),
+      { k: 'faults', t: '고장 접수 목록', ok: window.CampusFaults?.usable(), go: () => window.CampusFaults.open() },
+      { k: 'loans', t: '대여 목록', ok: window.CampusLoans?.usable(), go: () => window.CampusLoans.open() },
+    ].filter(x => x.ok && (!x.f || on(x.f)));
+  }
+  function renderLinks() {
+    const all = links(), mine = window.CampusHomeSet?.links(), list = mine ? mine.map(k => all.find(x => x.k === k)).filter(Boolean) : all.slice(0, 6);
+    const html = list.map(x => `<button type="button" data-link="${x.k}">${h(x.t)}</button>`).join('');
+    if (el('hmLinks').dataset.was !== html) { el('hmLinks').dataset.was = html; el('hmLinks').innerHTML = html; }     // 5초마다 다시 그려도 누르던 단추가 사라지지 않게
+    el('hmLinks').hidden = !list.length;
+    el('hmLinks').onclick = e => { const b = e.target.closest('[data-link]'); if (b) links().find(x => x.k === b.dataset.link)?.go(); };
   }
   function renderHome() {
-    el('hmSchool').textContent = (el('sceneSchoolName')?.textContent || '학교').trim() + ' 현황판';
-    el('hmDate').textContent = new Date().toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
-    const list = tiles();
-    el('hmTiles').innerHTML = list.map((x, k) => `<button class="hm-tile" data-tile="${k}"><i>${window.CampusUI.icon(x.i)}</i><span><b>${h(x.t)}</b><span>${h(x.d)}</span></span></button>`).join('');
-    el('hmTiles').onclick = e => { const b = e.target.closest('[data-tile]'); if (b) list[+b.dataset.tile].go(); };
+    el('hmDate').textContent = new Date().toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'long' });
+    renderLinks(); renderNow();
     // 일정: 학교 생활 안내의 학사 일정. 2주 안 일정을 먼저, 없으면 가장 가까운 다음 일정을 보여 줍니다.
     const today = ymd(new Date()), limit = ymd(new Date(Date.now() + 14 * 864e5));
     const ahead = (staffData?.events || []).filter(e => e.start && (e.end || e.start) >= today).sort((a, b) => a.start.localeCompare(b.start));
     const soon = ahead.filter(e => e.start <= limit), ev = (soon.length ? soon : ahead).slice(0, 5);
     el('hmEventsNote').textContent = soon.length ? '오늘부터 2주' : ev.length ? '2주 안에는 없어 다음 일정을 보여 드립니다' : '';
-    el('hmEvents').innerHTML = ev.map(e => `<li><span>${h(md(e.start))}${e.end && e.end !== e.start ? ' ~ ' + h(md(e.end)) : ''}</span>
-      <span class="hm-cat">${h(e.category || '일정')}</span><span>${h(e.title)}</span></li>`).join('')
+    el('hmEvents').innerHTML = ev.map(e => `<li><span>${h(md(e.start).split('(')[0])}</span><span>${h(e.title)}<small>${h([`${DAY[new Date(e.start + 'T00:00:00').getDay()]}요일`, e.end && e.end !== e.start && `${md(e.end)}까지`, e.category].filter(Boolean).join(' · '))}</small></span></li>`).join('')
       || `<li class="hm-empty">등록된 앞으로의 일정이 없습니다.${isAdmin() ? ' 일정은 「학교 생활 안내」의 학사 일정에서 넣을 수 있습니다.' : ''}</li>`;
+    window.CampusHomeSet?.settle();
     renderToday();
     const n = todos().length;
     el('hmTodo').hidden = !isAdmin() || !n; el('hmTodoCount').textContent = n;
@@ -276,19 +278,52 @@
     }
     if (!box.innerHTML) paintToday();
   }
+  const clock = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  // 제목 아래 한 줄: 학교 이름, 오늘 수업 수와 다음 수업, 답할 교체 요청.
+  function renderNow() {
+    const t = today, out = [h((el('sceneSchoolName')?.textContent || '학교').trim())], swaps = window.CampusSwaps?.count?.() || 0;
+    if (on('timetable') && t?.state === 'ok' && t.schoolDay) {
+      const next = t.rows.find(r => r.time && r.time > clock());
+      out.push(t.rows.length ? `오늘 수업 ${t.rows.length}시간` : '오늘은 수업이 없습니다');
+      if (next) out.push(`다음은 ${next.p}교시(${h(next.time)}) ${h(`${next.classes} ${next.subjects}`.trim())}`);
+    }
+    const html = out.join(' · ') + (swaps ? ` · <button type="button" class="ui-link" data-hm-swaps>답하거나 승인할 교체 요청 ${swaps}건</button>` : '');
+    if (el('hmNow').dataset.was !== html) { el('hmNow').dataset.was = html; el('hmNow').innerHTML = html; }
+    // 시간표 띠에서 지난 교시는 흐리게, 지금 교시는 굵은 줄로. 끝나는 시각은 모르므로 다음 교시가 시작할 때 넘어갑니다.
+    const times = t?.times || [], at = times.filter(x => x && x <= clock()).length;
+    document.querySelectorAll('#hmToday .hm-day li').forEach(li => { const p = +li.dataset.p; li.classList.toggle('past', p < at); li.classList.toggle('now', p === at && (!!times[p] || clock() < plus(times[p - 1], 60))); });
+  }
+  const plus = (time, min) => { const [a, b] = time.split(':').map(Number), n = a * 60 + b + min; return `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`; };
+  function dayStrip(t) {
+    const last = Math.max(t.total || 0, ...t.rows.map(r => r.p), ...t.gone.map(g => g.p));
+    return `<ol class="hm-day" style="--periods:${last}">${Array.from({ length: last }, (_, i) => i + 1).map(p => {
+      const r = t.rows.find(x => x.p === p), g = t.gone.find(x => x.p === p), head = `<small>${p}교시${t.times?.[p - 1] ? ` ${h(t.times[p - 1])}` : ''}</small>`;
+      return `<li data-p="${p}" class="${r ? 'own' : g ? 'gone' : 'free'}">${head}${r ? `<b>${h(r.classes || '전체')} ${h(r.subjects)}</b><span>${h(r.room)}${r.swapped ? `${r.room ? ' · ' : ''}<em>교체</em>` : ''}</span>`
+        : g ? `<b>${h(g.c)} ${h(g.s)}</b><span>${h(g.to)} 선생님이 대신</span>` : ''}</li>`; }).join('')}</ol>`;
+  }
   function paintToday() {
-    const t = today, note = text => `<p class="hm-empty">${text}</p>`;
+    const t = today, box = el('hmToday'), note = text => `<p class="hm-empty">${text}</p>`, out = t && (t.state === 'signin' || t.state === 'hidden');
+    // 로그인 전 안내는 「할 일」 칸이 이미 하고, 관리자 로그인에는 자기 수업이 없습니다.
+    box.hidden = !!out && (adminOnly() || on('reminders'));
     const inside = !t ? note('불러오는 중…')
       : t.state === 'none' ? note('아직 확정된 시간표가 없습니다.')
-      : (t.state === 'signin' || t.state === 'hidden') && adminOnly() ? note('선생님 시간표는 「시간표」 화면의 「교사」 탭에서 볼 수 있습니다.')
-      : t.state === 'signin' || t.state === 'hidden' ? note('교직원 로그인을 하면 오늘 수업이 보입니다.') + '<button type="button" data-hm-login>교직원 로그인</button>'
+      : out ? note('교직원 로그인을 하면 오늘 수업이 보입니다.') + '<button type="button" data-hm-login>교직원 로그인</button>'
       : t.state === 'nolessons' ? note('확정된 시간표에 선생님 수업이 없습니다.')
       : t.state === 'error' ? note('시간표를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.')
       : !t.schoolDay ? note('오늘은 수업이 없는 요일입니다.')
-      : (t.rows.map(r => `<li><span class="ui-pill">${r.p}교시</span><span><b>${h(r.classes || '전체')}</b> ${h(r.subjects)}${r.swapped ? ' <span class="ui-pill warn">교체</span>' : ''}</span><small>${h([r.time, r.room].filter(Boolean).join(' · '))}</small></li>`)
-        .concat(t.gone.map(g => `<li class="gone"><span class="ui-pill">${g.p}교시</span><span>${h(g.c)} ${h(g.s)}</span><small>${h(g.to)} 선생님이 대신</small></li>`)).join('') || note('오늘은 수업이 없습니다.'));
-    el('hmToday').innerHTML = `<h2>오늘 내 수업${t?.state === 'ok' ? `<small>${h(t.name)} 선생님${t.live ? '' : ' (이 PC에서 마지막으로 로그인)'}</small>` : ''}</h2>${inside.startsWith('<li') ? `<ul class="hm-lessons">${inside}</ul>` : inside}`;
+      : t.rows.length || t.gone.length ? dayStrip(t) : note('오늘은 수업이 없습니다.');
+    box.innerHTML = `<h2>오늘 내 수업${t?.state === 'ok' ? `<small>${h(t.name)} 선생님${t.live ? '' : ' (이 PC에서 마지막으로 로그인)'}</small><span class="ui-fill"></span><button type="button" class="ui-link" data-hm-week>이번 주 시간표</button>` : ''}</h2>${inside}`;
+    renderNow(); window.CampusHomeSet?.settle();
   }
+  el('homeView').addEventListener('click', e => {
+    if (e.target.closest('[data-hm-week]')) window.CampusTimetable?.open();
+    else if (e.target.closest('[data-hm-swaps]')) window.CampusTimetable?.open('swap');
+  });
+  // 어디서든 /를 누르면 찾기로 갑니다. 글을 쓰는 중이거나 창이 열려 있으면 그대로 둡니다.
+  document.addEventListener('keydown', e => {
+    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || view !== 'home' || window.CampusUI.current() || document.querySelector('dialog:modal') || e.target.closest?.('input,textarea,select,[contenteditable]')) return;
+    e.preventDefault(); el('hmSearch').focus();
+  });
   window.addEventListener('campus-staff-session', () => { if (view === 'home') renderHome(); renderToday(true); });
   window.addEventListener('campus-staff-logout', () => renderToday(true));
 
@@ -607,7 +642,7 @@
   }).observe(body, { attributes: true, attributeFilter: ['class'] });
   setInterval(() => { if (view !== 'map' && !document.hidden && !window.CampusUI.current()) { if (view === 'home') renderHome(); else renderAdmin(); } }, 5000);
 
-  window.CampusHome = { show, mark, view: () => view, openSettings, reloadFeatures: loadFeatures, features: () => ({ ...features }) };
+  window.CampusHome = { show, mark, view: () => view, openSettings, reloadFeatures: loadFeatures, links, redraw: () => { if (view === 'home') renderHome(); }, on, adminOnly, features: () => ({ ...features }) };
   apply(location.hash.slice(1) || 'home');
   loadFeatures(); refreshData();
 })();

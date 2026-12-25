@@ -786,7 +786,7 @@ def release(db, sid, name=None):
     # 로그인·알림 프로그램·연결 번호·확인 표시
     for table, column in (('staff_sessions', 'staff_id'), ('staff_onboarding_done', 'staff_id'), ('rm_devices', 'staff_id'),
                           ('rm_codes', 'staff_id'), ('cal_alert_acks', 'who'), ('rm_people', 'staff_id'),
-                          ('rm_news', 'staff_id'), ('rm_bell', 'staff_id')):
+                          ('rm_news', 'staff_id'), ('rm_bell', 'staff_id'), ('hm_prefs', 'who')):
         db.execute(f'DELETE FROM {table} WHERE {column}=?', (sid,))
     # 내가 만든 기한: 받는 사람이 없으면 지우고, 다른 선생님이 받은 것은 그분들에게 남깁니다.
     db.execute('DELETE FROM rm_items WHERE owner=? AND id NOT IN (SELECT item_id FROM rm_people)', (sid,))

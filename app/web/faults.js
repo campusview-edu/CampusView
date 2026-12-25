@@ -105,11 +105,11 @@ window.CampusFaults = (function () {
   // ---------------------------------------------------------------- 홈
   const box = document.createElement('section'); box.className = 'hm-card'; box.id = 'hmFaults'; box.dataset.feature = 'faults'; box.hidden = true; el('hmRooms').after(box);
   function card() {
-    const live = data.tickets.filter(t => t.open);
-    box.innerHTML = `<h2>고장 신고${data.runs && live.length ? `<small>진행 중 ${live.length}건</small>` : ''}</h2>${data.runs && data.linked && data.sync?.error ? '<p class="ui-status bad">기사님 연결에 문제가 있습니다. 접수 목록에서 까닭을 확인하세요.</p>' : ''}${live.length ? `<ul class="hm-lessons">${live.slice(0, 4).map(t => `<li>${pill(t)}<span><b>${h(t.place || '')}</b> ${h(t.name)}<small class="bk-when">${h(t.notes.filter(n => n.text).pop()?.text || t.what)}</small></span><button type="button" data-fx-open="${h(t.id)}">보기</button></li>`).join('')}</ul>` : `<p class="hm-empty">${data.runs ? '진행 중인 접수가 없습니다.' : '신고한 기기가 없습니다.'}</p>`}
-      <div class="ui-actions ri-go"><button type="button" data-fx-report>고장 신고하기</button><button type="button" data-fx-open="">접수 목록</button></div>`;
+    const live = data.tickets.filter(t => t.open), broken = data.runs && data.linked && data.sync?.error;
+    box.hidden = !live.length && !broken; if (box.hidden) return;
+    box.innerHTML = `<h2>고장 신고${data.runs && live.length ? `<small>진행 중 ${live.length}건</small>` : ''}<span class="ui-fill"></span><button type="button" class="ui-link" data-fx-open="">접수 목록</button></h2>${broken ? '<p class="ui-status bad">기사님 연결에 문제가 있습니다. 접수 목록에서 까닭을 확인하세요.</p>' : ''}${live.length ? `<ul class="hm-lessons">${live.slice(0, 4).map(t => `<li>${pill(t)}<span><b>${h(t.place || '')}</b> ${h(t.name)}<small class="bk-when">${h(t.notes.filter(n => n.text).pop()?.text || t.what)}</small></span><button type="button" data-fx-open="${h(t.id)}">보기</button></li>`).join('')}</ul>` : ''}`;
   }
-  async function refresh() { box.hidden = !usable(); if (box.hidden) return; try { await load(); } catch { box.hidden = true; } }
+  async function refresh() { if (!usable()) { box.hidden = true; return; } try { await load(); } catch { box.hidden = true; } }
   document.addEventListener('click', e => { const r = e.target.closest('[data-fx-report]'), o = e.target.closest('[data-fx-open]'); if (r) report(r.dataset.fxReport); else if (o) open(o.dataset.fxOpen); });
   let was = '';
   const watch = () => { const now = `${signed()}|${body.classList.contains('is-admin')}|${body.classList.contains('no-faults')}`; if (now === was) return; was = now; if (!signed()) { data = { tickets: [], reported: {}, statuses: [], kinds: [] }; el('fxList').close(); el('fxForm').close(); } refresh(); };

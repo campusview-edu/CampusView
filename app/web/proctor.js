@@ -311,8 +311,7 @@ window.CampusProctor = (function () {
   async function refresh() {
     let mine = []; if (usable()) try { mine = (await get('mine')).duties; } catch { /* 다음에 다시 묻습니다 */ }
     card.hidden = !mine.length; if (!mine.length) return;
-    card.innerHTML = `<h2>내 시험 감독${mine.length > 4 ? `<small>모두 ${mine.length}번</small>` : ''}</h2><ul class="hm-lessons">${mine.slice(0, 4).map(d => `<li><span class="ui-pill">${d.no}교시</span><span><b>${h(d.place)}</b> ${h(d.start)}~${h(d.end)}<small class="bk-when">${h(nice(d.date))} · ${h(d.name)}</small></span></li>`).join('')}</ul>
-      <button type="button" data-px-open="${h(mine[0].exam)}">배정표 보기</button>`;
+    card.innerHTML = `<h2>내 시험 감독${mine.length > 4 ? `<small>모두 ${mine.length}번</small>` : ''}<span class="ui-fill"></span><button type="button" class="ui-link" data-px-open="${h(mine[0].exam)}">배정표</button></h2><ul class="hm-lessons">${mine.slice(0, 4).map(d => `<li><span>${h(nice(d.date).split('(')[0])}</span><span><b>${h(d.place)}</b> ${h(d.start)}~${h(d.end)}<small class="bk-when">${h(nice(d.date).match(/\((.)\)/)?.[1] || '')}요일 ${d.no}교시 · ${h(d.name)}</small></span></li>`).join('')}</ul>`;
   }
   card.onclick = e => { const b = e.target.closest('[data-px-open]'); if (b) open(b.dataset.pxOpen); };
   let was = '';

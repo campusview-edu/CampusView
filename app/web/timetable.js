@@ -603,7 +603,7 @@
       const r = rows[x.p] ||= { p: x.p, time: S().times[x.p - 1] || '', classes: new Set(), subjects: new Set(), room: roomName(x.r), swapped: false };
       if (x.c) r.classes.add(x.c); r.subjects.add(x.s); r.swapped ||= !!x.swp;
     });
-    return { state: 'ok', name: mine.t.name, live: mine.live, schoolDay: d < S().days,
+    return { state: 'ok', name: mine.t.name, live: mine.live, schoolDay: d < S().days, total: d < S().days ? periodsOf(0, d) : 0, times: S().times,
       rows: Object.values(rows).sort((a, b) => a.p - b.p).map(r => ({ ...r, classes: [...r.classes].sort(byCls).join('·'), subjects: [...r.subjects].join('/') })),
       gone: o.gone.filter(g => g.key === mine.t.key && g.d === d) };
   }

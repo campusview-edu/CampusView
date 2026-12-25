@@ -97,6 +97,8 @@ collect.bind(staff, reminders, training, grants, features, timetable)
 faults = _module('faults')
 faults.bind(staff, devices, reminders, features, grants, _module('relay'), pcs, timetable)
 staff.grants = features.grants = timetable.grants = grants
+homes = _module('homes')
+homes.bind(staff)
 loans = _module('loans')
 loans.bind(staff, devices, reminders, features, faults, swaps)
 staff.loans = reminders.loans = loans          # whoever reads their notices is told what is due back
@@ -440,6 +442,7 @@ class Store:
             bookings.initialize(db)
             faults.initialize(db)
             loans.initialize(db)
+            homes.initialize(db)
             bell.initialize(db)
             proctor.initialize(db)
             alerts.initialize(db)
@@ -870,6 +873,8 @@ class Handler(BaseHTTPRequestHandler):
                     return bookings.get(self, db, path)
                 if path.startswith('/api/faults/'):
                     return faults.get(self, db, path)
+                if path == '/api/home':
+                    return homes.get(self, db)
                 if path.startswith('/api/loans/'):
                     return loans.get(self, db, path)
                 if path.startswith('/api/proctor/'):
@@ -937,7 +942,7 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r'/props/((?:icons/(?:top|device)|textures)/[a-z0-9_]{1,40}\.svg)', path)
         if m:
             return self.send_static('props/' + m[1]) if (ROOT / 'dist/props' / m[1]).is_file() else self.fail(404, '파일이 없습니다.')
-        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/trial.js': 'trial.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/place.js': 'place.js', '/ai-school.js': 'ai-school.js', '/guide.js': 'guide.js', '/grants.js': 'grants.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/reminders.js': 'reminders.js', '/tray.js': 'tray.js', '/hours.js': 'hours.js', '/curriculum.js': 'curriculum.js', '/rooms.js': 'rooms.js', '/bookings.js': 'bookings.js', '/faults.js': 'faults.js', '/collect.js': 'collect.js', '/loans.js': 'loans.js', '/proctor.js': 'proctor.js', '/maker.js': 'maker.js', '/setup.js': 'setup.js', '/map3d.js': 'map3d.js', '/ui.js': 'ui.js', '/ui.css': 'ui.css', '/CampusTray.exe': 'CampusTray.exe', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/welcome.html': 'welcome.html', '/welcome.js': 'welcome.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
+        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/sync.js': 'sync.js', '/trial.js': 'trial.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/place.js': 'place.js', '/ai-school.js': 'ai-school.js', '/guide.js': 'guide.js', '/grants.js': 'grants.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/reminders.js': 'reminders.js', '/tray.js': 'tray.js', '/hours.js': 'hours.js', '/curriculum.js': 'curriculum.js', '/rooms.js': 'rooms.js', '/bookings.js': 'bookings.js', '/faults.js': 'faults.js', '/collect.js': 'collect.js', '/homeset.js': 'homeset.js', '/loans.js': 'loans.js', '/proctor.js': 'proctor.js', '/maker.js': 'maker.js', '/setup.js': 'setup.js', '/map3d.js': 'map3d.js', '/ui.js': 'ui.js', '/ui.css': 'ui.css', '/CampusTray.exe': 'CampusTray.exe', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/welcome.html': 'welcome.html', '/welcome.js': 'welcome.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
         if path not in allowed or (path == '/CampusTray.exe' and not (ROOT / 'dist/CampusTray.exe').exists()):
             return self.fail(404, '파일이 없습니다.')
         if path in ('/', '/index.html') or path in LOCKED_FILES:
@@ -1065,6 +1070,10 @@ class Handler(BaseHTTPRequestHandler):
             # The administrator or a timetable officer (a staff member chosen in 학교 설정) authorises in timetable.py.
             with self.store.connect() as db:
                 return timetable.mutate(self, db, path, data)
+        if path == '/api/home' and self.command == 'POST':
+            # 홈 정리: everyone signed in keeps their own. Authorised in homes.py.
+            with self.store.connect() as db:
+                return homes.mutate(self, db, data)
         if path.startswith('/api/swaps/') and self.command == 'POST':
             # Teachers ask for date-specific swaps; the timetable officer approves. Authorised in swaps.py.
             with self.store.connect() as db:

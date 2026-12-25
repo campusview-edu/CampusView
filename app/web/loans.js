@@ -85,9 +85,9 @@ window.CampusLoans = (function () {
   const box = document.createElement('section'); box.className = 'hm-card'; box.id = 'hmLoans'; box.dataset.feature = 'loans'; box.hidden = true; el('hmFaults').after(box);
   function card() {
     const live = data.loans.filter(x => x.state !== 'back'), mine = live.filter(x => x.mine), late = live.filter(x => x.state === 'late' && !x.mine).length;
-    box.innerHTML = `<h2>빌린 기기${mine.length > 4 ? `<small>모두 ${mine.length}건</small>` : ''}</h2>${late ? `<p class="ui-status bad">다른 선생님이 빌린 기기 ${late}건이 늦어지고 있습니다.</p>` : ''}
-      ${mine.length ? `<ul class="hm-lessons">${mine.slice(0, 4).map(x => line(x)).join('')}</ul>` : `<p class="hm-empty">${data.runs && live.length ? `학교에서 빌려 간 기기가 ${live.length}건 있습니다.` : data.items ? '빌린 기기가 없습니다.' : '빌려 주는 기기가 아직 없습니다.'}</p>`}
-      <div class="ui-actions ri-go">${data.canBorrow && data.items ? '<button type="button" data-ln-borrow>기기 빌리기</button>' : ''}<button type="button" data-ln-open>${data.runs ? '전체 대여 목록' : '대여 목록'}</button></div>`;
+    box.hidden = !mine.length && !late && !(data.runs && live.length); if (box.hidden) return;
+    box.innerHTML = `<h2>빌린 기기${mine.length > 4 ? `<small>모두 ${mine.length}건</small>` : ''}<span class="ui-fill"></span><button type="button" class="ui-link" data-ln-open>${data.runs ? '전체 목록' : '대여 목록'}</button></h2>${late ? `<p class="ui-status bad">다른 선생님이 빌린 기기 ${late}건이 늦어지고 있습니다.</p>` : ''}
+      ${mine.length ? `<ul class="hm-lessons">${mine.slice(0, 4).map(x => line(x)).join('')}</ul>` : data.runs ? `<p class="hm-empty">학교에서 빌려 간 기기가 ${live.length}건 있습니다.</p>` : ''}`;
   }
   function draw() {
     const open = data.loans.filter(x => x.state !== 'back'), ended = data.loans.filter(x => x.state === 'back'), rows = filter === 'open' ? open : ended;
@@ -101,7 +101,7 @@ window.CampusLoans = (function () {
     const b = e.target.closest('[data-ln-borrow],[data-ln-open],[data-ln-back],[data-ln-filter]'); if (!b) return; const d = b.dataset;
     if ('lnBorrow' in d) borrow(); else if ('lnOpen' in d) open(); else if (d.lnBack) back(d.lnBack); else { filter = d.lnFilter; draw(); }
   });
-  async function refresh() { box.hidden = !usable(); if (box.hidden) return; try { await load(); } catch { box.hidden = true; } }
+  async function refresh() { if (!usable()) { box.hidden = true; return; } try { await load(); } catch { box.hidden = true; } }
   let was = '';
   const watch = () => { const now = `${signed()}|${body.classList.contains('is-admin')}|${usable()}`; if (now === was) return; was = now; if (!usable()) { data = EMPTY; el('lnList').close(); el('lnForm').close(); } refresh(); };
   new MutationObserver(watch).observe(body, { attributes: true, attributeFilter: ['class'] });
@@ -138,5 +138,5 @@ window.CampusLoans = (function () {
       catch (err) { say.classList.add('bad'); say.textContent = err.message; }
     };
   }
-  return { open, borrow, usable, searchItems };
+  return { open, borrow, usable, canBorrow: () => usable() && !!data.canBorrow && !!data.items, searchItems };
 })();

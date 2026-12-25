@@ -90,13 +90,13 @@ window.CampusBookings = (function () {
   el('hmToday').after(card);
   let my = { mine: [], waiting: [] };
   async function refresh() {
-    card.hidden = !usable(); if (card.hidden) return;
+    if (!usable()) { card.hidden = true; return; }
     try { my = await get('/mine'); } catch { card.hidden = true; return; }
-    const line = (b, i, kind) => `<li><span class="ui-pill">${h(b.label)}</span><span><b>${h(b.roomName)}</b> ${kind === 'ask' ? `${h(b.name)} · ` : ''}${h(b.purpose)}${b.clash ? ' <span class="ui-pill bad">수업과 겹침</span>' : b.waiting && kind !== 'ask' ? ' <span class="ui-pill warn">확인 기다림</span>' : ''}<small class="bk-when">${nice(b.date)}</small></span><span class="ui-actions">${kind === 'ask' ? `<button type="button" data-bk-yes="${i}">확인</button>` : ''}<button type="button" data-bk-no="${kind}:${i}">${kind === 'ask' ? '거절' : '취소'}</button></span></li>`;
-    card.innerHTML = `<h2>내 교실 예약${my.mine.length > 4 ? `<small>모두 ${my.mine.length}건</small>` : ''}</h2>
+    card.hidden = !my.mine.length && !my.waiting.length; if (card.hidden) return;
+    const line = (b, i, kind) => `<li><span>${nice(b.date).split('(')[0]}</span><span><b>${h(b.roomName)}</b> ${kind === 'ask' ? `${h(b.name)} · ` : ''}${h(b.purpose)}${b.clash ? ' <span class="ui-pill bad">수업과 겹침</span>' : b.waiting && kind !== 'ask' ? ' <span class="ui-pill warn">확인 기다림</span>' : ''}<small class="bk-when">${nice(b.date).match(/\((.)\)/)?.[1] || ''}요일 ${h(b.label)}</small></span><span class="ui-actions">${kind === 'ask' ? `<button type="button" data-bk-yes="${i}">확인</button>` : ''}<button type="button" data-bk-no="${kind}:${i}">${kind === 'ask' ? '거절' : '취소'}</button></span></li>`;
+    card.innerHTML = `<h2>내 교실 예약${my.mine.length > 4 ? `<small>모두 ${my.mine.length}건</small>` : ''}<span class="ui-fill"></span><button type="button" class="ui-link" data-bk-open>현황·예약</button></h2>
       ${my.waiting.length ? `<p class="ui-note">내가 관리하는 교실의 예약 신청입니다.</p><ul class="hm-lessons">${my.waiting.slice(0, 5).map((b, i) => line(b, i, 'ask')).join('')}</ul>` : ''}
-      ${my.mine.length ? `<ul class="hm-lessons">${my.mine.slice(0, 4).map((b, i) => line(b, i, 'mine')).join('')}</ul>` : my.waiting.length ? '' : `<p class="hm-empty">${my.rooms ? '앞으로 쓸 예약이 없습니다.' : '예약을 받는 교실이 아직 없습니다.'}</p>`}
-      <button type="button" data-bk-open>특별실 현황·예약</button>`;
+      ${my.mine.length ? `<ul class="hm-lessons">${my.mine.slice(0, 4).map((b, i) => line(b, i, 'mine')).join('')}</ul>` : ''}`;
   }
   card.onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;

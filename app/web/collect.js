@@ -45,7 +45,7 @@ window.CampusCollect = (function () {
   el('hmDeadlines').after(home);
   const todo = () => info.inbox.filter(x => x.asked && !x.closed && !x.mine);
   function card() {
-    const list = todo(); home.hidden = !list.length;
+    const list = todo(), was = home.hidden; home.hidden = !list.length; if (was !== home.hidden) window.CampusReminders?.repaint();
     home.innerHTML = `<h2>낼 자료<small>${list.length}건</small></h2><ul class="ui-rows">${list.slice(0, 5).map(x => row(x, true)).join('')}</ul>${list.length > 5 ? `<button type="button" class="ui-link" data-cl="open">모두 보기 (${list.length}건)</button>` : ''}`;
   }
 

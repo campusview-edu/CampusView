@@ -46,6 +46,12 @@
   }
   // 프로그램이 알려 주는 소식(시간표가 바뀜 등): 끝낼 일이 아니라 읽으면 그만입니다.
   const news = () => info.alerts.filter(a => a.news && !a.acked);
+  // 홈에서는 제목과 첫 줄만 보이고 누르면 펼칩니다. 낼 자료는 바로 아래 「낼 자료」에 나오므로 되풀이하지 않습니다.
+  const homeNews = () => news().filter(a => a.about !== 'collect' || !el('hmCollect') || el('hmCollect').matches('[hidden],.hm-off'));
+  const opened = new Set();
+  const homeNewsRows = () => homeNews().length ? `<ul class="ui-rows">${homeNews().slice(0, 4).map(a => { const [first, ...more] = a.note.split('\n').filter(Boolean); return `<li class="ui-row new" data-id="${h(a.id)}"><span class="ui-pill">${h(a.dateText)}</span>
+      <div>${more.length ? `<details ${opened.has(a.id) ? 'open' : ''}><summary><b>${h(a.title)}</b><small>${h(first)}</small></summary><p>${h(more.join('\n'))}</p></details>` : `<b>${h(a.title)}</b><small>${h(first || '')}</small>`}</div>
+      <div class="ui-row-actions"><button type="button" data-rm="read">확인</button></div></li>`; }).join('')}</ul>` : '';
   const newsRows = small => news().length ? `<ul class="ui-rows">${news().slice(0, small ? 3 : 50).map(a => `<li class="ui-row new" data-id="${h(a.id)}"><span class="ui-pill accent">${h(a.when)}</span>
       <div><b>${h(a.title)}</b><small>${h(a.dateText)}</small><p style="white-space:pre-line">${h(a.note)}</p></div>
       <div class="ui-row-actions"><button type="button" data-rm="read">확인</button></div></li>`).join('')}</ul>` : '';
@@ -53,11 +59,11 @@
 
   function paintHome() {
     const box = el('hmDeadlines'); if (!box) return;
-    const n = info.count, list = todo(), fresh = list.filter(alertOf), shown = [...fresh, ...list.filter(i => !alertOf(i))].slice(0, 5);
-    box.innerHTML = `<h2>다가오는 기한${n ? `<small>새 알림 ${n}건</small>` : ''}<span class="ui-fill"></span>
-        ${n > 1 ? '<button type="button" data-rm="ackall">모두 확인</button>' : ''}${info.signedIn ? '<button type="button" data-rm="new" class="primary">새 기한</button>' : ''}</h2>
+    const said = homeNews().length, n = said + info.alerts.filter(a => !a.news && !a.acked).length, list = todo(), fresh = list.filter(alertOf), shown = [...fresh, ...list.filter(i => !alertOf(i))].slice(0, 5);
+    box.innerHTML = `<h2>할 일${n ? `<small>새 알림 ${n}건</small>` : ''}<span class="ui-fill"></span>
+        ${n > 1 ? '<button type="button" data-rm="ackall">모두 확인</button>' : ''}${info.signedIn ? '<button type="button" data-rm="new">새 기한</button>' : ''}</h2>
       ${failed ? `<p class="ui-empty">${h(failed)}</p>` : !info.signedIn ? '<p class="ui-empty">교직원 로그인을 하면 받은 기한이 보이고, 새 기한도 만들 수 있습니다.</p><button type="button" data-hm-login>교직원 로그인</button>'
-        : newsRows(true) + (news().length && !shown.length ? '' : rows(shown, '지금 해야 할 기한이 없습니다.', true)) + (list.length > shown.length ? `<button type="button" class="ui-link" data-rm="all">모두 보기 (${list.length}개)</button>` : '')}`;
+        : homeNewsRows() + (said && !shown.length ? '' : rows(shown, '지금 해야 할 기한이 없습니다.', true)) + (list.length > shown.length ? `<button type="button" class="ui-link" data-rm="all">모두 보기 (${list.length}개)</button>` : '')}`;
   }
   function paint() {
     const tip = info.count ? `확인할 기한 알림 ${info.count}건` : '';
@@ -183,6 +189,7 @@
     act(async () => { await send('bell', { minutes: n }); toast(n ? `수업 ${n}분 전에 알려 드립니다.` : '수업 전 알림을 껐습니다.'); });
   });
   el('hmDeadlines')?.addEventListener('click', click);
+  el('hmDeadlines')?.addEventListener('toggle', e => { const id = e.target.closest('[data-id]')?.dataset.id; if (id) opened[e.target.open ? 'add' : 'delete'](id); }, true);
 
   async function open(which) {
     if (which) tab = which;
@@ -195,7 +202,7 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden && info.signedIn) refresh(); });
   paint();
 
-  window.CampusReminders = { open, refresh, count: () => info.count, forgetCode: () => { code = null; paint(); } };
+  window.CampusReminders = { repaint: paintHome, open, refresh, count: () => info.count, forgetCode: () => { code = null; paint(); } };
 })();
 
 // ================================================================ 연수 이수증 취합
