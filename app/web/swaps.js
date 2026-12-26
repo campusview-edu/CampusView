@@ -28,13 +28,14 @@
   .sw-chip{border:1px solid #c9d6ea;background:white;border-radius:8px;padding:6px 10px;font-size:13px;cursor:pointer}
   .sw-chip.on{border-color:var(--accent);background:#eaf1ff;font-weight:600}.sw-chip small{color:#6a7a90}
   .sw-list{list-style:none;margin:6px 0;padding:0}.sw-list li{border-top:1px solid #e5ebf3;padding:7px 0;font-size:13px}.sw-list li:first-child{border-top:0}
-  .sw-tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:9px;background:#eef3fb;color:#3f5675;margin-right:4px}
-  .sw-tag.ok{background:#dff5e6;color:#1f6b3a}.sw-tag.warn{background:#fff0c7;color:#7a5800}.sw-tag.bad{background:#ffe1e1;color:#a12a2a}
   .sw-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px}
   .sw-scroll{max-height:240px;overflow:auto}
-  .sw-card{border:1px solid #dfe6f0;border-radius:9px;padding:9px 11px;margin:8px 0;background:white}
-  .sw-card header{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px}.sw-card header b{font-size:14px}
-  .sw-ans{font-size:12px;color:#5b6b80}.sw-ans .yes{color:#1f6b3a}.sw-ans .no{color:#a12a2a}
+  .sw-cover{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;width:100%;margin:0 0 4px;text-align:left}
+  .sw-cover .sw-tag{margin:0}.sw-cover .load{margin-left:auto}
+  .sw-order{list-style:none;margin:6px 0;padding:0;max-width:420px}
+  .sw-order li{display:flex;gap:6px;align-items:center;padding:3px 0;border-top:1px solid #e5ebf3}.sw-order li:first-child{border-top:0}
+  .sw-order label{display:flex;flex:1;gap:8px;align-items:center;margin:0;font-size:14px}.sw-order input{width:16px;height:16px;margin:0}
+  .sw-ans{font-size:12px;color:var(--muted)}.sw-ans .yes{color:#1f6b3a}.sw-ans .no{color:#a12a2a}
   </style>`);
 
   // ---------------------------------------------------------------- 알림 수(받은 요청 + 승인할 것)
@@ -64,7 +65,7 @@
     mgr = me.canManage ? await call('/manage') : null;
     if (!me.canRequest && ui.mode === 'ask') ui.mode = me.canManage ? 'direct' : 'ask';
     if (!ui.date) ui.date = nextSchoolDay(me.today);
-    const v = D().version;
+    const v = D().base.version;
     if (!v) { box.innerHTML = '<p>아직 확정된 시간표가 없어 교체할 수 없습니다.</p>'; return; }
     box.innerHTML = `
       ${inboxView()}
@@ -140,7 +141,7 @@
   function bundleCard(b, mine) {
     const forms = `<button type="button" data-form="${b.id}">신청서 인쇄</button><button type="button" data-dl="/api/swaps/form.xlsx?id=${b.id}">엑셀</button>${me.hasTemplate ? `<button type="button" data-dl="/api/swaps/form.hwpx?id=${b.id}">학교 양식(HWPX)</button>` : ''}`;
     return `<div class="sw-card"><header><b>#${b.id}${mine ? '' : ` ${h(b.ownerName)}`}</b>${tag(b)}${b.direct ? '<span class="sw-tag">바로 반영</span>' : ''}
-        <span class="tt-note">${h(b.reason)} · ${h((b.sentAt || b.createdAt || '').slice(0, 10))}${b.firstAt && ['asked', 'fix', 'agreed'].includes(b.status) ? ` · ${h(b.firstAt.replace('T', ' '))}까지 승인 안 되면 만료` : ''}</span></header>
+        <span class="tt-note">${h(b.reason)} · ${h(campusTime(b.sentAt || b.createdAt, 10))}${b.firstAt && ['asked', 'fix', 'agreed'].includes(b.status) ? ` · ${h(b.firstAt.replace('T', ' '))}까지 승인 안 되면 만료` : ''}</span></header>
       <ul class="sw-list">${b.items.map(it => `<li>${itemLine(it)}</li>`).join('')}</ul>
       ${b.note ? `<p class="tt-note">메모: ${h(b.note)}</p>` : ''}
       <div class="sw-row">${b.canEdit && b.status === 'fix' ? `<button type="button" class="primary" data-fix="${b.id}">거절된 교체 고치기</button>` : ''}
@@ -164,7 +165,7 @@
       ${waiting.length ? `<details><summary><b>수락을 기다리는 요청 ${waiting.length}건</b></summary>${waiting.map(b => `<div class="sw-card"><header><b>#${b.id} ${h(b.ownerName)}</b>${tag(b)}<span class="tt-note">${h(b.reason)}</span></header>
           <ul class="sw-list">${b.items.map(it => `<li>${itemLine(it)}</li>`).join('')}</ul><div class="sw-row"><button type="button" data-reject="${b.id}">반려</button></div></div>`).join('')}</details>` : ''}
       ${approved.length ? `<details><summary><b>최근 승인·반영 ${approved.length}건</b></summary>${approved.map(b => `<div class="sw-card"><header><b>#${b.id} ${h(b.ownerName)}</b>${tag(b)}${b.direct ? '<span class="sw-tag">바로 반영</span>' : ''}
-          <span class="tt-note">${h(b.reason)} · ${h((b.decidedAt || '').slice(0, 10))} ${h(b.decidedBy || '')}</span></header><ul class="sw-list">${b.items.map(it => `<li>${h(it.text)}</li>`).join('')}</ul>
+          <span class="tt-note">${h(b.reason)} · ${h(campusTime(b.decidedAt, 10))} ${h(b.decidedBy || '')}</span></header><ul class="sw-list">${b.items.map(it => `<li>${h(it.text)}</li>`).join('')}</ul>
           <div class="sw-row"><button type="button" data-revoke="${b.id}">승인 취소</button><button type="button" data-form="${b.id}">신청서 인쇄</button><button type="button" data-dl="/api/swaps/form.xlsx?id=${b.id}">엑셀</button></div></div>`).join('')}</details>` : ''}
       <details><summary><b>교체 설정과 신청서 양식</b></summary><div id="swSetHere"></div></details></div>`;
   }
@@ -198,8 +199,9 @@
       <div class="sw-cols"><div><b>맞교체</b> <span class="tt-note">같은 반의 그 주 다른 수업과 서로 바꿉니다. 두 선생님 모두 빈 시간인 것만 보입니다.</span>
         <div class="sw-scroll">${c.swaps.map((x, i) => `<button type="button" class="sw-chip" data-swap="${i}" style="margin:3px">${h(x.dateText)} ${x.period}교시 ${h(x.subject)} <small>${h(x.teacherName)}</small></button>`).join('')
           || '<p class="tt-note">바꿀 수 있는 수업이 없습니다.</p>'}</div></div>
-       <div><b>보강</b> <span class="tt-note">그 시간에 수업이 없는 선생님이 대신 들어갑니다. 같은 과목, 그날 수업이 적은 순입니다.</span>
-        <div class="sw-scroll">${c.covers.map((x, i) => `<button type="button" class="sw-chip" data-cover="${i}" style="margin:3px">${h(x.name)} <small>${h(x.subject)}${x.sameSubject ? ' · 같은 과목' : ''} · 그날 ${x.lessons}시간</small></button>`).join('')
+       <div><b>보강</b> <span class="tt-note">그 시간에 수업이 없는 선생님이 대신 들어갑니다.</span>
+        <p class="tt-note">순서: ${h(c.coverOrder.join(' → '))}. ${c.term.inside ? `보강 횟수는 ${h(c.term.fromText)}부터 ${h(c.term.toText)}까지 승인된 것입니다.` : `이 날짜는 시수 점검의 학기(${h(c.term.fromText)}~${h(c.term.toText)}) 밖이라 보강 횟수가 맞지 않을 수 있습니다. 시간표 담당 선생님이 「시수 점검 › 기준 정하기」에서 학기를 고칠 수 있습니다.`}</p>
+        <div class="sw-scroll">${c.covers.map((x, i) => `<button type="button" class="sw-chip sw-cover" data-cover="${i}"><span>${h(x.name)} <small>${h(x.subject)}</small></span>${x.sameSubject ? '<span class="sw-tag ok">같은 교과</span>' : ''}${x.sameGrade ? '<span class="sw-tag">같은 학년</span>' : ''}<small class="load">이번 학기 보강 ${x.covered}회 · 그날 ${x.lessons}시간 · 주 ${x.weekly}시간</small></button>`).join('')
           || '<p class="tt-note">비어 있는 선생님이 없습니다.</p>'}</div></div></div></div>`;
     el('swUntil').onchange = e => { ui.until = e.target.value; };
     area.querySelectorAll('[data-swap]').forEach(b => { b.onclick = () => addItem({ type: 'swap', date2: c.swaps[+b.dataset.swap].date, period2: c.swaps[+b.dataset.swap].period, teacher2: c.swaps[+b.dataset.swap].teacher }); });
@@ -292,11 +294,11 @@
       .list{margin-top:14px}.foot{margin-top:18px;color:#555;font-size:12px}@page{size:A4}</style>
       <h1>${h(school ? school + ' ' : '')}${h(s.title)}</h1>
       ${s.signers.length ? `<table class="sign"><tr><th rowspan="2" style="width:28px">결<br>재</th>${s.signers.map(x => `<th>${h(x)}</th>`).join('')}</tr><tr>${s.signers.map(() => '<td></td>').join('')}</tr></table>` : ''}
-      <table class="info"><tr><th>신청자</th><td>${h(b.ownerName)}</td><th>신청일</th><td>${h((b.sentAt || b.createdAt || '').slice(0, 10))}</td></tr>
+      <table class="info"><tr><th>신청자</th><td>${h(b.ownerName)}</td><th>신청일</th><td>${h(campusTime(b.sentAt || b.createdAt, 10))}</td></tr>
        <tr><th>기간</th><td>${h(dates)}</td><th>바뀌는 수업</th><td>${b.rows.length}칸</td></tr><tr><th>사유</th><td colspan="3">${h(b.reason)}</td></tr></table>
       <table class="list"><thead><tr><th>날짜</th><th>교시</th><th>학급</th><th>바꾸기 전</th><th>바꾼 뒤</th><th>구분</th></tr></thead><tbody>
        ${b.rows.map(r => `<tr><td>${h(r.dateText)}</td><td>${r.period}</td><td>${h(r.cls)}</td><td>${h(r.before)}</td><td>${h(r.after)}</td><td>${h(r.kind)}</td></tr>`).join('')}</tbody></table>
-      <p class="foot">${b.status === 'approved' ? `CampusView 승인: ${h((b.decidedAt || '').slice(0, 10))} ${h(b.decidedBy || '')}` : `상태: ${h(b.statusLabel)} (아직 승인 전입니다)`}</p>`);
+      <p class="foot">${b.status === 'approved' ? `CampusView 승인: ${h(campusTime(b.decidedAt, 10))} ${h(b.decidedBy || '')}` : `상태: ${h(b.statusLabel)} (아직 승인 전입니다)`}</p>`);
     w.document.close(); w.focus(); w.print();
   }
 
@@ -310,20 +312,37 @@
       <label>승인 안 된 요청 만료<select id="swsExp"><option value="lesson" ${s.expire === 'lesson' ? 'selected' : ''}>첫 수업 시작 시각</option><option value="day" ${s.expire === 'day' ? 'selected' : ''}>첫 교체 날짜 0시</option></select></label>
       <label>신청서 제목<input id="swsTitle" maxlength="40" value="${h(s.title)}"></label>
       <label>결재란(쉼표로, 6칸까지)<input id="swsSign" maxlength="80" value="${h(s.signers.join(', '))}"></label>
-      <div class="tt-bar"><button type="button" class="primary" id="swsSave">교체 설정 저장</button><span id="swsMsg" class="tt-note"></span></div>
+      <h4>보강 선생님 추천 순서</h4>
+      <p class="tt-note">위에 있는 기준부터 봅니다. 표시를 끈 기준은 쓰지 않고, 모두 같으면 이름순입니다.</p>
+      <ol class="sw-order" id="swsOrder" aria-label="보강 선생님 추천 순서">${[...s.coverOrder, ...Object.keys(info.coverChoices).filter(k => !s.coverOrder.includes(k))].map(k => `<li data-key="${h(k)}"><label><input type="checkbox" ${s.coverOrder.includes(k) ? 'checked' : ''}>${h(info.coverChoices[k])}</label>
+        <button type="button" data-move="up" aria-label="${h(info.coverChoices[k])} 위로">↑</button><button type="button" data-move="down" aria-label="${h(info.coverChoices[k])} 아래로">↓</button></li>`).join('')}</ol>
+      <div class="tt-bar"><button type="button" class="primary" id="swsSave">교체 설정 저장</button><span id="swsMsg" class="tt-note" role="status"></span></div>
       <h4>학교 신청서 양식(HWPX)</h4>
       <p class="tt-note">한글에서 학교 양식을 열어 채울 칸에 {{신청자}}, {{사유}}, {{날짜1}}, {{교시1}}처럼 적고 「HWPX 문서」로 저장해 올립니다. 올리지 않으면 기본 양식으로 인쇄합니다.</p>
-      <p>${t ? `지금 양식: <b>${h(t.name)}</b> <span class="tt-note">${h((t.uploadedAt || '').slice(0, 10))} ${h(t.uploadedBy)} · 찾은 표시 ${t.tokens.length}개: ${h(t.tokens.join(', '))}</span> <button type="button" id="swsDel">기본 양식으로 돌아가기</button>` : '<span class="tt-note">올린 양식이 없습니다(기본 양식 사용).</span>'}</p>
-      <div class="tt-bar"><input type="file" id="swsFile" accept=".hwpx"><button type="button" id="swsUp">양식 올리기</button></div>
+      <p>${t ? `지금 양식: <b>${h(t.name)}</b> <span class="tt-note">${h(campusTime(t.uploadedAt, 10))} ${h(t.uploadedBy)} · 찾은 표시 ${t.tokens.length}개: ${h(t.tokens.join(', '))}</span> <button type="button" id="swsDel">기본 양식으로 돌아가기</button>` : '<span class="tt-note">올린 양식이 없습니다(기본 양식 사용).</span>'}</p>
+      <div class="tt-bar"><div class="ui-drop" data-kind="HWPX"><input type="file" id="swsFile" accept=".hwpx"></div><button type="button" id="swsUp">양식 올리기</button></div>
       <details><summary class="tt-note">쓸 수 있는 표시 보기</summary><ul class="tt-note">${Object.entries(info.tokens).map(([k, v]) => `<li>{{${h(k)}}}: ${h(v)}</li>`).join('')}
         <li>{{날짜1}}~{{날짜30}}, {{교시N}}, {{학급N}}, {{전N}}, {{후N}}, {{종류N}}: N번째 줄</li></ul></details></div>`;
     const msg = (text, bad) => { const m = target.querySelector('#swsMsg'); m.textContent = text; m.classList.toggle('st-error', !!bad); };
+    const order = target.querySelector('#swsOrder');
+    const ends = () => [...order.children].forEach((li, i, all) => { li.querySelector('[data-move=up]').disabled = !i; li.querySelector('[data-move=down]').disabled = i === all.length - 1; });
+    ends();
+    order.onclick = e => {
+      const b = e.target.closest('[data-move]'); if (!b) return;
+      const li = b.closest('li');
+      if (b.dataset.move === 'up') li.previousElementSibling?.before(li); else li.nextElementSibling?.after(li);
+      ends();
+      (b.disabled ? li.querySelector('[data-move]:not(:disabled)') : b).focus();      // 자리를 옮겨도 키보드로 이어서 누를 수 있게
+      msg(`${li.textContent.replace(/[↑↓]/g, '').trim()}: ${[...order.children].indexOf(li) + 1}번째. 저장하면 바뀝니다.`);
+    };
     target.querySelector('#swsSave').onclick = async () => {
       const signers = target.querySelector('#swsSign').value.split(',').map(x => x.trim()).filter(Boolean);
       try {
         await call('/settings', { settings: { requests: target.querySelector('#swsReq').value, approval: target.querySelector('#swsAppr').value,
-          expire: target.querySelector('#swsExp').value, title: target.querySelector('#swsTitle').value.trim(), signers } });
+          expire: target.querySelector('#swsExp').value, title: target.querySelector('#swsTitle').value.trim(), signers,
+          coverOrder: [...order.children].filter(li => li.querySelector('input').checked).map(li => li.dataset.key) } });
         msg('저장했습니다.');
+        ui.cand = null;
         if (me) me.settings = (await call('/me')).settings;
       } catch (e) { msg(e.message, true); }
     };

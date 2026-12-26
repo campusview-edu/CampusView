@@ -54,7 +54,7 @@
       ${shown.map(a => `<div class="al-item ${a.acked ? 'acked' : ''}"><div class="al-when">${h(a.when)}</div>
         <div><b>${h(a.title)}</b> <small>${h(a.dateText)} · ${h(a.rule)}</small>
           <div><small>${h(a.note)}${a.swaps ? ` 이 기간에 승인된 교체·보강이 ${a.swaps}건 있습니다.` : ''}</small></div></div>
-        <div class="al-btns"><button type="button" data-al-week="${h(a.start)}">그 주 시간표</button>${a.acked ? '' : `<button type="button" class="primary" data-al-ack="${h(a.key)}">확인</button>`}</div></div>`).join('')
+        <div class="al-btns"><button type="button" data-al-week="${h(a.start)}">그 주 시간표</button>${a.acked ? '' : `<button type="button" data-al-ack="${h(a.key)}">확인</button>`}</div></div>`).join('')
       || '<p class="tt-note">확인하지 않은 알림이 없습니다.</p>'}`;
   }
   async function ack(keys) {
@@ -87,7 +87,7 @@
     const draw = () => {
       target.innerHTML = `<div class="al-set">
         <p class="tt-note">학사일정(「학교 생활 안내」 › 학사일정)의 <b>분류나 제목</b>에 찾을 낱말이 들어 있으면, 정한 날짜에 받는 사람의 CampusView 홈 화면과 「시간표」 메뉴에 알림이 뜹니다.
-          한 일정에는 위에서부터 처음 맞는 규칙 하나만 씁니다. 시간표 담당은 학교 설정 › 시간표에서 정합니다(지금 ${info.managers.length ? h(info.managers.map(id => staffName[id] || id).join(', ')) : '없음, 관리자만'}).</p>
+          한 일정에는 위에서부터 처음 맞는 규칙 하나만 씁니다. 시간표 담당은 학교 설정 › 권한에서 정합니다(지금 ${info.managers.length ? h(info.managers.map(id => staffName[id] || id).join(', ')) : '없음, 관리자만'}).</p>
         <label class="chk"><input type="checkbox" id="alOn" ${info.settings.enabled ? 'checked' : ''}> 학사일정 알림 켜기</label>
         ${rules.map((r, i) => `<div class="al-rule ${r.on ? '' : 'off'}" data-i="${i}">
           <label>규칙 이름<input type="text" data-k="name" maxlength="30" value="${h(r.name)}"></label>
@@ -102,9 +102,9 @@
         <div class="tt-bar"><button type="button" id="alAdd">규칙 추가</button><button type="button" class="primary" id="alSave">알림 설정 저장</button>
           <button type="button" id="alReset">기본 규칙으로</button><span id="alMsg" class="tt-note"></span></div>
         <details><summary><b>앞으로의 학사일정과 맞는 규칙</b> <span class="tt-note">${info.upcoming.length}개</span></summary>
-          <table><thead><tr><th>날짜</th><th>일정</th><th>분류</th><th>규칙</th><th>첫 알림</th></tr></thead><tbody>
+          <div class="ui-scroll"><table><thead><tr><th>날짜</th><th>일정</th><th>분류</th><th>규칙</th><th>첫 알림</th></tr></thead><tbody>
           ${info.upcoming.map(u => `<tr><td>${h(u.dateText)}</td><td>${h(u.title)}</td><td>${h(u.category)}</td><td>${u.rule ? h(u.rule) : '<span class="tt-note">알리지 않음</span>'}</td><td>${h(u.firstAlert || '')}</td></tr>`).join('')
-            || '<tr><td colspan="5" class="tt-note">앞으로의 학사일정이 없습니다.</td></tr>'}</tbody></table></details>
+            || '<tr><td colspan="5" class="tt-note">앞으로의 학사일정이 없습니다.</td></tr>'}</tbody></table></div></details>
         ${info.neis ? '<div class="al-neis" id="alNeis"></div>' : ''}</div>`;
       if (info.neis) neisBox(target.querySelector('#alNeis'), info, () => settingsBox(target));
     };
@@ -152,7 +152,7 @@
         가져온 일정을 고치거나 지우면, 다시 가져와도 고친 그대로 둡니다.</p>
       <p>연결한 학교: ${school ? `<b>${h(school.name)}</b> <span class="tt-note">${h(school.officeName || '')} · ${h(school.office)}·${h(school.code)}</span>` : '<span class="tt-note">아직 없습니다.</span>'}
         · 인증키: ${n.hasKey ? (n.keyReadable === false ? '<span class="st-error">저장되어 있지만 열 수 없습니다. 다시 넣어 주세요.</span>' : '저장됨') : '없음'}
-        ${n.lastImport ? ` · 마지막 가져오기 ${h(n.lastImport.slice(0, 16).replace('T', ' '))} (${h((n.lastRange || []).join(' ~ '))})` : ''}</p>
+        ${n.lastImport ? ` · 마지막 가져오기 ${h(campusTime(n.lastImport))} (${h((n.lastRange || []).join(' ~ '))})` : ''}</p>
       <div class="tt-bar"><label>학교 이름으로 찾기<input type="text" id="nsName" maxlength="40" placeholder="예: 샘플고등학교" value="${h(school?.name || '')}"></label>
         <button type="button" id="nsFind">NEIS에서 찾기</button></div>
       <div id="nsFound"></div>

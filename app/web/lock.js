@@ -6,7 +6,7 @@
   const GUEST = 'campusview_guest', JUST = 'campusview-just-signed-in';
   let pickedId = null;
   async function post(path, data) {
-    const res = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    const res = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }).catch(() => { throw Error('서버에 연결할 수 없습니다. 잠시 뒤 다시 눌러 주세요.'); });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw Error(body.error || '확인하지 못했습니다.');
     return body;
@@ -65,6 +65,7 @@
     el('tabs').querySelector('[data-tab=view]').hidden = !s.viewLocked;
     el('guest').hidden = !!s.viewLocked;
   }).catch(() => {});
+  fetch('/api/trial/state', { credentials: 'same-origin' }).then(r => r.json()).then(t => { el('intro').hidden = !t.available; }).catch(() => {});
   fetch('/api/version', { credentials: 'same-origin' }).then(r => r.json()).then(v => {
     if (v.version && el('version')) el('version').textContent = 'CampusView ' + v.version;
     // 서버에 프로그램이 있고 Windows PC일 때만 보입니다(tray.js와 같은 기준).

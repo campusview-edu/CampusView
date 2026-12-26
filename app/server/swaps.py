@@ -30,6 +30,9 @@ from urllib.parse import parse_qs, urlsplit
 
 KEY = 'swaps'
 tt = None
+reminders = None
+bookings = None          # set by server.py
+hours = None             # set by server.py: the semester's first and last day
 staff = None
 
 STATUS = {'draft': '작성 중', 'asked': '수락 기다림', 'fix': '고칠 것 있음', 'agreed': '승인 기다림', 'approved': '승인됨',
@@ -37,6 +40,9 @@ STATUS = {'draft': '작성 중', 'asked': '수락 기다림', 'fix': '고칠 것
 OPEN = ('asked', 'fix', 'agreed')
 EDITABLE = ('draft', 'fix')
 TYPES = {'swap': '교체', 'cover': '보강'}
+# 보강 선생님을 늘어놓는 기준. 어느 것을 먼저 볼지는 학교가 정하고, 마지막은 언제나 이름순입니다.
+COVER_ORDER = {'subject': '같은 교과', 'count': '이번 학기 보강 적은 순', 'today': '그날 수업 적은 순', 'week': '주당 시수 적은 순',
+               'grade': '같은 학년 수업'}
 MAX_ITEMS = 40
 MAX_WEEKS = 26
 MAX_TEXT = 200
@@ -93,7 +99,7 @@ def initialize(db):
 # ------------------------------------------------------------------ settings (학교마다 다름)
 def default_settings():
     return {'requests': 'on', 'approval': 'manager', 'expire': 'lesson', 'title': '수업 교체 신청서',
-            'signers': ['담당', '부장', '교감', '교장']}
+            'signers': ['담당', '부장', '교감', '교장'], 'coverOrder': list(COVER_ORDER)}
 
 
 def settings(db):
@@ -104,6 +110,7 @@ def settings(db):
             saved = json.loads(row['value'])
             if isinstance(saved, dict):
                 out.update({k: v for k, v in saved.items() if k in out})
+                out['coverOrder'] = [k for k in out['coverOrder'] if k in COVER_ORDER]      # one from another version is left out
         except ValueError:
             pass
     return out
@@ -129,6 +136,11 @@ def clean_settings(data, current):
         if not isinstance(s, list) or len(s) > 6 or not all(isinstance(x, str) and 0 < len(x.strip()) <= 10 for x in s):
             raise ValueError('결재란은 6칸까지, 칸마다 10자 이내로 적으세요.')
         out['signers'] = [_CTRL.sub('', x).strip() for x in s]
+    if 'coverOrder' in data:
+        order = data['coverOrder']
+        if not isinstance(order, list) or not all(isinstance(x, str) and x in COVER_ORDER for x in order) or len(set(order)) != len(order):
+            raise ValueError('보강 선생님 추천 순서가 올바르지 않습니다.')
+        out['coverOrder'] = order
     return out
 
 
@@ -152,14 +164,18 @@ class Plan:
     order they were approved. A change whose cell no longer matches (a new base timetable, or an earlier change taken
     back) is stale and skipped."""
 
-    def __init__(self, by_day, approved=()):
+    def __init__(self, by_day, approved=(), weeks=None):
+        self.weeks = weeks          # Weeks: a date before or after the current timetable uses the one of that day
         self.by_day, self.days, self.approved, self.applied, self.stale = by_day, {}, {}, {}, {}
         for ch in approved:
             self.approved.setdefault(ch['date'], []).append(ch)
 
+    def week_of(self, iso):
+        return self.weeks.on(iso) if self.weeks else self.by_day
+
     def day(self, iso):
         if iso not in self.days:
-            self.days[iso] = [dict(x, changed=False) for x in self.by_day.get(date.fromisoformat(iso).weekday(), [])]
+            self.days[iso] = [dict(x, changed=False) for x in self.week_of(iso).get(date.fromisoformat(iso).weekday(), [])]
             for ch in self.approved.get(iso, []):
                 (self.applied if self.apply(ch) else self.stale).setdefault(iso, []).append(ch)
         return self.days[iso]
@@ -204,13 +220,38 @@ class Plan:
         return out
 
 
-def base(db):
-    row = tt.version(db, status='current')
+def _by_day(db, row):
     by_day = {}
     if row:
         for x in tt.slots_of(db, row['id']):
             by_day.setdefault(x['day'], []).append(x)
-    return row, by_day
+    return by_day
+
+
+class Weeks:
+    """The confirmed timetables by date: past ones, the current one and the planned one. Each is read when first asked for."""
+
+    def __init__(self, db):
+        self.db, self.line, self.read, self.now = db, tt.line(db), {}, tt.settings(db)
+
+    def row(self, iso):
+        return tt.on_day(self.line, iso)
+
+    def settings(self, iso):
+        return tt.with_hours(self.now, self.row(iso))
+
+    def on(self, iso):
+        row = self.row(iso)
+        key = row['id'] if row else None
+        if key not in self.read:
+            self.read[key] = _by_day(self.db, row)
+        return self.read[key]
+
+
+def base(db, iso=''):
+    """The timetable in use now or, with a date, the one of that day."""
+    row = Weeks(db).row(iso) if iso else tt.version(db, status='current')
+    return row, _by_day(db, row)
 
 
 def change_row(r):
@@ -226,11 +267,30 @@ def approved_changes(db, exclude=None):
     return [change_row(r) for r in rows if r['bundle_id'] != exclude]
 
 
+def cover_counts(db, start, end):
+    """{teacher key: {'name', 'count'}}: approved 보강 periods between two dates. When a covered lesson is covered again only
+    the teacher who ends up with it counts, and a lesson that comes back to its own teacher counts for nobody."""
+    held = {}
+    for ch in approved_changes(db):
+        if ch['kind'] != '보강' or not start <= ch['date'] <= end:
+            continue
+        cell, after = (ch['date'], ch['period'], ch['cls']), ch['afterId'] or ch['afterName']
+        first = held.pop((*cell, ch['beforeKey']), (ch['beforeKey'],))[0]
+        if after != first:
+            held[(*cell, after)] = (first, ch['afterName'])
+    out, seen = {}, set()
+    for (iso, period, _, key), (_, name) in held.items():
+        if (key, iso, period) not in seen:
+            seen.add((key, iso, period))
+            out.setdefault(key, {'name': name, 'count': 0})['count'] += 1
+    return out
+
+
 def build_plan(db, dates=(), exclude=None, by_day=None):
     """(plan, applied, stale) with the approved changes on the given dates already worked out."""
     if by_day is None:
         by_day = base(db)[1]
-    plan = Plan(by_day, approved_changes(db, exclude))
+    plan = Plan(by_day, approved_changes(db, exclude), Weeks(db))
     applied, stale = [], []
     for d in sorted(set(dates)):
         plan.day(d)
@@ -311,7 +371,7 @@ def apply_item(plan, item, s, row, earliest):
     """Put one item on the practice timetable, or raise ValueError saying why it does not fit."""
     chs = changes_of(item)
     for ch in chs:
-        check_date(s, row, ch['date'], ch['period'], ch['grade'], earliest)
+        check_date(plan.weeks.settings(ch['date']) if plan.weeks else s, row, ch['date'], ch['period'], ch['grade'], earliest)
     for ch in chs:
         if not plan.apply(ch):
             raise ValueError(f'{fmt(ch["date"])} {ch["period"]}교시 {ch["cls"]}은 이제 {ch["beforeName"]} 선생님 수업이 아닙니다.')
@@ -480,9 +540,10 @@ def recheck(db, b, s):
     return out
 
 
-def first_lesson(changes, tts, mode):
-    starts = []
+def first_lesson(db, changes, mode):
+    starts, weeks = [], Weeks(db)
     for ch in changes:
+        tts = weeks.settings(ch['date'])
         t = tts['times'][ch['period'] - 1] if mode == 'lesson' and ch['period'] <= len(tts['times']) and tts['times'][ch['period'] - 1] else '00:00'
         starts.append(f'{ch["date"]}T{t}')
     return min(starts) if starts else None
@@ -507,6 +568,9 @@ def approve(db, b, by, s):
                    [(b['id'], n, c['date'], c['period'], c['cls'], c['grade'], c['beforeId'], c['beforeName'], c['beforeSubject'],
                      c['afterId'], c['afterName'], c['afterSubject'], c['kind']) for n, c in enumerate(changes)])
     db.execute("UPDATE sw_bundles SET status='approved', decided_at=?, decided_by=?, updated_at=? WHERE id=?", (stamp(), by, stamp(), b['id']))
+    tell(db, b['id'], changes)
+    if bookings:
+        bookings.refresh(db, {c['date'] for c in changes})
     tt.log(db, by, '교체 승인' if not b['direct'] else '교체 바로 반영',
            f'#{b["id"]} {b["owner_name"]} · {len(items_of(b))}건 · {", ".join(fmt(d) for d in dates_of(items_of(b))[:5])}')
 
@@ -527,6 +591,52 @@ def settle(db, b, s, tts):
     if status == 'agreed' and s['approval'] == 'agreed':
         approve(db, bundle(db, b['id']), '(모두 수락해 바로 반영)', tts)
     return bundle(db, b['id'])
+
+
+# ------------------------------------------------------------------ telling the teachers
+def upcoming(db):
+    return sorted({r['date'] for r in db.execute("SELECT DISTINCT c.date FROM sw_changes c JOIN sw_bundles b ON b.id=c.bundle_id "
+                                                 "WHERE b.status='approved' AND c.date>=?", (today().isoformat(),))})
+
+
+def standing(db):
+    """The approved changes still to come that fit the timetable of their day."""
+    return build_plan(db, upcoming(db))[1]
+
+
+def tell_moved(db, before):
+    """After another timetable was confirmed: tell the teachers whose approved changes no longer fit, or fit again.
+    Returns how many no longer fit."""
+    after = standing(db)
+    lost, back = [c for c in before if c not in after], [c for c in after if c not in before]
+    for tag, changes, title, what in (('lost', lost, '승인된 교체가 새 시간표와 맞지 않아 빠졌습니다', '교체가 빠져 그날 시간표대로 수업합니다'),
+                                      ('back', back, '빠졌던 교체가 다시 들어갔습니다', '교체한 대로 수업합니다')):
+        lines = {}
+        for c in sorted(changes, key=lambda c: (c['date'], c['period'], c['cls'])):
+            for uid in {c['beforeId'], c['afterId']} - {''}:
+                lines.setdefault(uid, []).append(f'{fmt(c["date"])} {c["period"]}교시 {c["cls"]} {c["beforeSubject"]}: {what}')
+        for uid, mine in lines.items():
+            if reminders:
+                more = f'\n외 {len(mine) - 6}건은 시간표에서 확인해 주세요.' if len(mine) > 6 else ''
+                reminders.notify(db, uid, f'swap:{tag}', title, '\n'.join(mine[:6]) + more, max(c['date'] for c in changes))
+    return len(lost)
+
+
+def tell(db, bid, changes, undone=False):
+    """One notice per teacher whose lessons changed, for the dates still to come."""
+    if not reminders:
+        return
+    ahead = sorted((c for c in changes if c['date'] >= today().isoformat()), key=lambda c: (c['date'], c['period'], c['cls']))
+    lines = {}
+    for c in ahead:
+        at = f'{fmt(c["date"])} {c["period"]}교시 {c["cls"]}'
+        if c['beforeId']:
+            lines.setdefault(c['beforeId'], []).append(f'{at} {c["beforeSubject"]}: 원래대로 수업합니다' if undone else f'{at} {c["beforeSubject"]}: {c["afterName"]} 선생님이 대신합니다')
+        if c['afterId'] and c['afterId'] != c['beforeId']:
+            lines.setdefault(c['afterId'], []).append(f'{at} {c["afterSubject"]}: 이제 맡지 않습니다' if undone else f'{at} {c["afterSubject"]}: 새로 맡은 수업입니다')
+    for uid, mine in lines.items():
+        more = f'\n외 {len(mine) - 6}건은 시간표에서 확인해 주세요.' if len(mine) > 6 else ''
+        reminders.notify(db, uid, f'swap:{bid}', '수업 교체가 취소되었습니다' if undone else '시간표가 바뀌었습니다', '\n'.join(mine[:6]) + more, ahead[-1]['date'])
 
 
 # ------------------------------------------------------------------ who is asking
@@ -574,9 +684,17 @@ def get(handler, db, path):
         except ValueError as e:
             return handler.fail(400, str(e))
         dates = [(first + timedelta(days=k)).isoformat() for k in range(7)]
-        _, applied, stale = build_plan(db, dates)
-        return handler.reply(200, {'dates': dates, 'changes': [{**c, 'day': date.fromisoformat(c['date']).weekday()} for c in applied],
-                                   'stale': len(stale) if ctx['manage'] else 0})
+        plan, applied, stale = build_plan(db, dates)
+        old, own, room_of = {}, {}, tt.rooms_for(db, tt.settings(db))[1]
+        for iso in dates:                      # days of a past timetable; the screen has the current and the planned one
+            row = plan.weeks.row(iso)
+            if row and row['status'] != 'current' and row['hours']:
+                own[iso] = json.loads(row['hours'])            # periods and times of that day
+            if row and row['status'] == 'past':
+                old[iso] = [tt.short(x, room_of) for x in plan.week_of(iso).get(date.fromisoformat(iso).weekday(), [])]
+        off = {iso: title for iso, (_, title) in bookings.off_days(db, dates).items()} if bookings else {}
+        return handler.reply(200, {'dates': dates, 'off': off, 'changes': [{**c, 'day': date.fromisoformat(c['date']).weekday()} for c in applied],
+                                   'old': old, 'hours': own, 'stale': len(stale) if ctx['manage'] else 0})
     if ctx['tier'] == 'public':
         return handler.fail(401, '교직원 로그인이 필요합니다.')
     row, by_day = base(db)
@@ -617,16 +735,14 @@ def get(handler, db, path):
         if not ctx['manage']:
             return handler.fail(403, '관리자 또는 시간표 담당 선생님만 볼 수 있습니다.')
         rows = db.execute("SELECT * FROM sw_bundles WHERE status<>'draft' OR owner=? ORDER BY id DESC LIMIT 200", (ctx['uid'],)).fetchall()
-        upcoming = sorted({r['date'] for r in db.execute("SELECT DISTINCT c.date FROM sw_changes c JOIN sw_bundles b ON b.id=c.bundle_id "
-                                                           "WHERE b.status='approved' AND c.date>=?", (today().isoformat(),))})
-        _, _, stale = build_plan(db, upcoming, by_day=by_day)
+        _, _, stale = build_plan(db, upcoming(db), by_day=by_day)
         t = db.execute('SELECT name, tokens, uploaded_at, uploaded_by FROM sw_template WHERE id=1').fetchone()
         return handler.reply(200, {'settings': s, 'isAdmin': ctx['tier'] == 'admin', 'today': today().isoformat(),
                                    'bundles': [describe(db, b, ctx) for b in rows],
                                    'stale': [{**c, 'dateText': fmt(c['date'])} for c in stale],
                                    'template': {'name': t['name'], 'tokens': json.loads(t['tokens']), 'uploadedAt': t['uploaded_at'],
                                                 'uploadedBy': t['uploaded_by']} if t else None,
-                                   'tokens': TOKEN_HELP})
+                                   'tokens': TOKEN_HELP, 'coverChoices': COVER_ORDER})
     return handler.fail(404, '요청한 기능이 없습니다.')
 
 
@@ -674,16 +790,30 @@ def candidates(handler, db, ctx, q, s):
     for x in plan.day(iso):
         if x['teacher'] and key_of(x) not in teachers:
             teachers[key_of(x)] = {'key': key_of(x), 'name': x['teacher'], 'subject': x['subject']}
+    term = hours.settings(db)
+    counts = cover_counts(db, term['from'], term['to'])
+    weekly, in_grade = {}, set()
+    for x in (x for xs in plan.week_of(iso).values() for x in xs):
+        if x['teacher'] and x['kind'] in ('수업', '블록'):
+            weekly.setdefault(key_of(x), set()).add((x['day'], x['period']))
+            if x['grade'] == a['grade']:
+                in_grade.add(key_of(x))
     covers = []
     for t in teachers.values():
         if t['key'] == key or plan.busy(iso, period, t['key']):
             continue
         load = len({y['period'] for y in plan.day(iso) if y['teacher'] and key_of(y) == t['key']})
-        covers.append({**t, 'lessons': load, 'sameSubject': bool(t['subject']) and t['subject'] == a['subject']})
-    covers.sort(key=lambda t: (not t['sameSubject'], t['lessons'], t['name']))
+        covers.append({**t, 'lessons': load, 'sameSubject': bool(t['subject']) and t['subject'] == a['subject'],
+                       'sameGrade': t['key'] in in_grade, 'weekly': len(weekly.get(t['key'], ())), 'covered': counts.get(t['key'], {}).get('count', 0)})
+    rank = {'subject': lambda t: not t['sameSubject'], 'grade': lambda t: not t['sameGrade'], 'today': lambda t: t['lessons'],
+            'week': lambda t: t['weekly'], 'count': lambda t: t['covered']}
+    order = s['coverOrder']
+    # People who teach nothing (office staff) can be chosen, but come after every teacher.
+    covers.sort(key=lambda t: (not t['subject'] and not t['weekly'], [rank[k](t) for k in order], t['name'], t['key']))
     return handler.reply(200, {'lesson': {'date': iso, 'dateText': fmt(iso), 'period': period, 'cls': cls, 'subject': a['subject'],
                                           'teacher': key, 'teacherName': a['teacher']},
-                               'swaps': swaps[:60], 'covers': covers[:60]})
+                               'swaps': swaps[:60], 'covers': covers[:60], 'coverOrder': [COVER_ORDER[k] for k in order] + ['이름순'],
+                               'term': {'fromText': fmt(term['from']), 'toText': fmt(term['to']), 'inside': term['from'] <= iso <= term['to']}})
 
 
 # ------------------------------------------------------------------ writes
@@ -782,7 +912,7 @@ def mutate(handler, db, path, data):
                 db.rollback()
                 return handler.fail(409, '거절된 교체가 남아 있습니다. 그 교체를 빼거나 다른 시간으로 바꿔 다시 담아 주세요.')
             db.execute("UPDATE sw_bundles SET status='asked', sent_at=?, first_at=? WHERE id=?",
-                       (stamp(), first_lesson(changes, tts, s['expire']), b['id']))
+                       (stamp(), first_lesson(db, changes, s['expire']), b['id']))
             tt.log(db, ctx['label'], '교체 요청', f'#{b["id"]} {len(keep)}건 · {reason[:60]}')
             b = settle(db, b, s, tts)
             db.commit()
@@ -858,9 +988,15 @@ def mutate(handler, db, path, data):
                 return handler.fail(409, '지금 상태에서는 할 수 없습니다.')
             status = 'rejected' if path.endswith('reject') else 'revoked'
             db.execute('BEGIN IMMEDIATE')
+            if status == 'revoked':
+                tell(db, b['id'], [{'date': r['date'], 'period': r['period'], 'cls': r['cls'], 'beforeId': r['before_id'], 'beforeSubject': r['before_subject'],
+                                    'afterId': r['after_id'], 'afterName': r['after_name'], 'afterSubject': r['after_subject']}
+                                   for r in db.execute('SELECT * FROM sw_changes WHERE bundle_id=?', (b['id'],))], undone=True)
             db.execute('DELETE FROM sw_changes WHERE bundle_id=?', (b['id'],))
             db.execute('UPDATE sw_bundles SET status=?, note=?, decided_at=?, decided_by=?, updated_at=? WHERE id=?',
                        (status, _CTRL.sub('', note).strip(), stamp(), ctx['label'], stamp(), b['id']))
+            if bookings:
+                bookings.refresh(db)
             tt.log(db, ctx['label'], '교체 반려' if status == 'rejected' else '교체 승인 취소', f'#{b["id"]} {b["owner_name"]} {note[:80]}')
             db.commit()
             return handler.reply(200, {'bundle': describe(db, bundle(db, b['id']), ctx)})
@@ -926,7 +1062,7 @@ TOKEN_HELP = {
 
 
 def _day(stamp_text):
-    return (stamp_text or '')[:10]
+    return tt.staff.local_day(stamp_text)
 
 
 def form_values(db, info, s):

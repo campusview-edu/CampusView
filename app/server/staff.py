@@ -23,7 +23,8 @@ import json
 import re
 import secrets
 import time
-from datetime import date, datetime, timezone
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
 from http.cookies import SimpleCookie
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
@@ -82,6 +83,11 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
 
+def local_day(at):
+    """now() is UTC: cutting its first ten letters gives yesterday until nine in the morning in Korea."""
+    return datetime.fromisoformat(at).astimezone().date().isoformat() if at else ''
+
+
 def _hash(password, salt):
     return hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt), HASH_ROUNDS).hex()
 
@@ -91,7 +97,7 @@ def _token_hash(token):
 
 
 # ------------------------------------------------------------------ storage
-def initialize(db, key_path, seed_path=None):
+def initialize(db, key_path, seed_path=None, blank=False):
     """Create tables, open the encryption key and load the sample seed once. Returns (vault, problem)."""
     db.executescript('''
         CREATE TABLE IF NOT EXISTS staff(id TEXT PRIMARY KEY, payload TEXT NOT NULL, secret TEXT,
@@ -122,7 +128,10 @@ def initialize(db, key_path, seed_path=None):
         else:
             db.execute("INSERT INTO settings VALUES('staffVaultCheck',?)", (box.encrypt('campusview'),))
     if box and seed_path and Path(seed_path).exists() and not db.execute("SELECT 1 FROM settings WHERE key='staffSeeded'").fetchone():
-        load_seed(db, box, json.loads(Path(seed_path).read_text(encoding='utf-8')))
+        seed = json.loads(Path(seed_path).read_text(encoding='utf-8'))
+        if blank:                  # a real school that starts empty keeps only the general 온보딩 list
+            seed = {'onboarding': [x for x in seed.get('onboarding', []) if x.get('sample', True) is False]}
+        load_seed(db, box, seed)
     return box, problem
 
 
@@ -291,7 +300,8 @@ def current(handler, db):
     """The signed-in staff member's row, or None."""
     try:
         cookie = SimpleCookie(handler.headers.get('Cookie', ''))
-        token = cookie[COOKIE].value if COOKIE in cookie else ''
+        name = handler.cookie_name(COOKIE)
+        token = cookie[name].value if name in cookie else ''
     except Exception:
         token = ''
     if not token:
@@ -302,6 +312,13 @@ def current(handler, db):
     if not row or json.loads(row['payload']).get('active') is False:
         return None
     return row
+
+
+def issue_session(db, sid):
+    token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    db.execute('DELETE FROM staff_sessions WHERE expires <= ?', (time.time(),))
+    db.execute('INSERT INTO staff_sessions VALUES(?,?,?,?)', (_token_hash(token), sid, csrf, time.time() + SESSION_SECONDS))
+    return token, csrf
 
 
 def viewer_tier(handler, db):
@@ -316,7 +333,7 @@ def viewer_tier(handler, db):
 
 
 def cookie(handler, token, age=SESSION_SECONDS):
-    return f'{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}' + ('; Secure' if handler.server.tls else '')
+    return f'{handler.cookie_name(COOKIE)}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}' + ('; Secure' if handler.server.tls else '')
 
 
 def log_access(db, handler, who, action, detail=''):
@@ -400,6 +417,7 @@ def get(handler, db, path):
             info['vaultProblem'] = handler.store.staff_vault_problem
             seeded = db.execute("SELECT value FROM settings WHERE key='staffSeeded'").fetchone()
             sample = json.loads(seeded['value']) if seeded else {}
+            info['leaving'], info['onLeave'] = leaving(db), on_leave(db)
             info['sampleCount'] = len(sample.get('staff', [])) + len(sample.get('records', []))
         return handler.reply(200, info)
     if path == '/api/staff/names':
@@ -435,6 +453,12 @@ def get(handler, db, path):
             return handler.reply(200, {
                 'access': [dict(r) for r in db.execute('SELECT at, who, action, detail, ip FROM staff_access_log ORDER BY seq DESC LIMIT 300')],
                 'changes': [{**dict(r), 'changes': json.loads(r['changes'])} for r in db.execute('SELECT at, by, kind, item_id, action, changes FROM staff_change_log ORDER BY seq DESC LIMIT 300')]})
+        if path == '/api/staff/admin/handover':
+            sid = parse_qs(urlsplit(handler.path).query).get('staffId', [''])[0]
+            if not db.execute('SELECT 1 FROM staff WHERE id=?', (sid,)).fetchone():
+                return handler.fail(404, '교직원이 없습니다.')
+            return handler.reply(200, {'staffId': sid, 'day': leaving(db).get(sid), 'parts': held(db, sid), 'plan': hand_plans(db).get(sid, []),
+                                       'lessons': timetable.lessons_of(db, sid) if timetable else 0})
         if path == '/api/staff/admin/template.xlsx':
             return handler.devices.send_file(handler, template_xlsx(handler.devices), '교직원명렬_양식.xlsx',
                                              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
@@ -511,7 +535,13 @@ def template_xlsx(devices):
     ])
 
 
-def parse_import(db, rows):
+WHICH = '같은 이름이 있어 누구인지 정할 수 없습니다. [명렬 내려받기]에 있는 교직원코드를 적어 주세요. 새로 온 분이면 새 코드를 적으면 됩니다.'
+
+
+def parse_import(db, rows, separate=()):
+    """One entry per named row. Without a code a row is the person with the same name and department; failing that, the only
+    working person with that name (departments change every March), marked `moved` so the screen can ask. `separate` lists the
+    rows the administrator said are somebody new."""
     if not rows:
         raise ValueError('엑셀에 내용이 없습니다.')
     head = [ALIASES.get(c.strip(), c.strip()) for c in rows[0]]
@@ -520,20 +550,222 @@ def parse_import(db, rows):
     if 'name' not in keys:
         raise ValueError('첫 줄에 「이름」 열이 있어야 합니다.')
     existing = {r['id']: json.loads(r['payload']) for r in db.execute('SELECT id, payload FROM staff')}
-    out = []
-    for n, cells in enumerate(rows[1:], start=2):
-        item = {k: cells[i].strip() for i, k in enumerate(keys) if k and i < len(cells) and cells[i].strip()}
-        if not item.get('name'):
-            continue
-        sid = item.get('id')
+    out, used, going, away = [], {}, leaving(db), on_leave(db)
+    named = [(n, {k: cells[i].strip() for i, k in enumerate(keys) if k and i < len(cells) and cells[i].strip()})
+             for n, cells in enumerate(rows[1:], start=2)]
+    named = [(n, item) for n, item in named if item.get('name')]
+    spot = lambda name, dept: [i for i, p in existing.items() if p['name'] == name and p.get('dept', '') == dept]
+    codes = {item['id'] for _, item in named if item.get('id')} | {i for _, item in named if not item.get('id') for i in spot(item['name'], item.get('dept', ''))}
+    times = Counter(item['name'] for _, item in named if not item.get('id') and not spot(item['name'], item.get('dept', '')))
+    for n, item in named:
+        sid, moved = item.get('id'), None
         if not sid:
-            same = [i for i, p in existing.items() if p['name'] == item['name'] and p.get('dept', '') == item.get('dept', '')]
+            same = spot(item['name'], item.get('dept', ''))
             sid = same[0] if len(same) == 1 else None
+            if len(same) > 1:
+                out.append({'row': n, 'error': WHICH, 'name': item['name']})
+                continue
+            if not same and n not in separate:
+                same = [i for i, p in existing.items() if p['name'] == item['name'] and p.get('active') is not False and i not in codes]
+                if len(same) > 1 or same and times[item['name']] > 1:
+                    out.append({'row': n, 'error': WHICH, 'name': item['name']})
+                    continue
+                if same:
+                    sid, moved = same[0], existing[same[0]].get('dept', '')
         if sid and not STAFF_ID.fullmatch(sid):
             out.append({'row': n, 'error': '교직원코드는 영문·숫자·-·_ 20자 이내입니다.', 'name': item['name']})
             continue
-        out.append({'row': n, 'id': sid, 'update': bool(sid and sid in existing), 'item': item, 'name': item['name']})
+        if sid and sid in used:
+            out.append({'row': n, 'error': f'{used[sid]}행과 같은 사람입니다. 다른 분이면 교직원코드를 서로 다르게 적으세요.', 'name': item['name']})
+            continue
+        if sid:
+            used[sid] = n
+        entry = {'row': n, 'id': sid, 'update': bool(sid and sid in existing), 'item': item, 'name': item['name']}
+        if moved is not None:
+            entry['moved'] = {'from': moved, 'to': item.get('dept', '')}
+        if entry['update'] and existing[sid].get('active') is False:
+            entry['away' if sid in away else 'back'] = True        # on the list again, so working again; 휴직 stays until 복직
+        if entry['update'] and sid in going:
+            entry['leaving'] = going[sid]
+        if entry['update'] and 'homeroom' in keys and not item.get('homeroom') and existing[sid].get('homeroom'):
+            entry['homeroom'] = existing[sid]['homeroom']
+        out.append(entry)
     return out
+
+
+def absent(db, plan):
+    """Working people the file does not name: after a new year's list these are the ones who left.
+    A row that could not be read still names somebody, so nobody with that name is offered."""
+    seen, unsure = {e['id'] for e in plan if e.get('id')}, {e['name'] for e in plan if e.get('error')}
+    owes, plan = loans.outstanding(db) if loans else {}, leaving(db)
+    return [{'id': p['id'], 'name': p['name'], 'dept': p.get('dept', ''), 'leaving': plan.get(p['id'], ''), 'borrowed': owes.get(p['id'], [])}
+            for p in sorted(staff_public(db), key=lambda p: (p['name'], p.get('dept', ''))) if p.get('active') is not False and p['id'] not in seen and p['name'] not in unsure]
+
+
+# ------------------------------------------------------------------ people who leave on a later day
+# A new year's list goes up in February, but whoever leaves works until the last day: {교직원코드: first day without them}.
+LEAVING = 'staffLeaving'
+HAND = 'staffHandover'            # {code: [{'what', 'id', 'to'}]}: 담임·업무·교실 that change hands on the day the person leaves
+ON_LEAVE = 'staffOnLeave'       # codes of those who come back (휴직); the others who are not working have left
+TODAY = None                    # tests set a date
+
+
+def today():
+    return TODAY or date.today()
+
+
+def leaving(db):
+    """Administrators only: nobody else learns from the program who is about to leave."""
+    row = db.execute('SELECT value FROM settings WHERE key=?', (LEAVING,)).fetchone()
+    return json.loads(row['value']) if row else {}
+
+
+def _keep_leaving(db, plan):
+    db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)', (LEAVING, _dump(plan)))
+
+
+def on_leave(db):
+    """Administrators only, like leaving()."""
+    row = db.execute('SELECT value FROM settings WHERE key=?', (ON_LEAVE,)).fetchone()
+    return json.loads(row['value']) if row else []
+
+
+def _mark_leave(db, sid, yes):
+    now_on = on_leave(db)
+    if (sid in now_on) != yes:
+        db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)', (ON_LEAVE, _dump(sorted(set(now_on) ^ {sid}))))
+
+
+def _drop_day(db, sid):
+    plan = leaving(db)
+    if plan.pop(sid, None):
+        _keep_leaving(db, plan)
+
+
+def stay(db, sid):
+    _drop_day(db, sid)
+    _keep_hand(db, {k: v for k, v in hand_plans(db).items() if k != sid})
+    _mark_leave(db, sid, False)
+
+
+def hand_plans(db):
+    """Administrators only, like leaving()."""
+    row = db.execute('SELECT value FROM settings WHERE key=?', (HAND,)).fetchone()
+    return json.loads(row['value']) if row else {}
+
+
+def _keep_hand(db, plans):
+    if plans != hand_plans(db):
+        db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)', (HAND, _dump(plans)))
+
+
+def held(db, sid):
+    """What somebody looks after besides lessons: [{'what', 'id', 'title'}]."""
+    room = json.loads(db.execute('SELECT payload FROM staff WHERE id=?', (sid,)).fetchone()['payload']).get('homeroom')
+    out = [{'what': 'homeroom', 'id': '', 'title': f'{room} 담임'}] if room else []
+    out += [{'what': 'duty', 'id': d['id'], 'title': d['title']} for d in records(db, 'duty') if d.get('staffId') == sid]
+    return out + [{'what': 'room', 'id': r['id'], 'title': f'{r["name"]} 관리'} for r in records(db, 'room') if r.get('managerId') == sid]
+
+
+def clean_hand(db, sid, given):
+    has = {(x['what'], x['id']): x['title'] for x in held(db, sid)}
+    if not isinstance(given, list) or len(given) > len(has):
+        raise ValueError('넘길 일이 올바르지 않습니다. 화면을 다시 열어 주세요.')
+    people, going, day = {p['id']: p for p in staff_public(db)}, leaving(db), leaving(db).get(sid) or today().isoformat()
+    out = []
+    for x in given:
+        if not isinstance(x, dict) or not all(isinstance(x.get(k), str) for k in ('what', 'id', 'to')) or (x['what'], x['id']) not in has:
+            raise ValueError('그사이 담당이 바뀐 일이 있습니다. 화면을 다시 열어 주세요.')
+        to = people.get(x['to'])
+        if not to or to['id'] == sid or to.get('active') is False or going.get(to['id'], '9999') <= day:
+            raise ValueError(f'「{has.pop((x["what"], x["id"]))}」을(를) 이어받을 분은 그날 재직 중인 다른 선생님으로 고르세요.')
+        if x['what'] == 'homeroom' and to.get('homeroom'):
+            raise ValueError(f'{to["name"]} 선생님은 이미 {to["homeroom"]} 담임입니다.')
+        out.append({k: x[k] for k in ('what', 'id', 'to')})
+        del has[(x['what'], x['id'])]
+    return out
+
+
+def _hand_now(db, by, sid, parts):
+    """Carry it out. A part that has changed hands since, or whose receiver is gone, stays as it is."""
+    def person(code):
+        row = db.execute('SELECT payload FROM staff WHERE id=?', (code,)).fetchone()
+        return json.loads(row['payload']) if row else None
+
+    def write(code, old, **change):
+        new = {**old, **change}
+        db.execute('UPDATE staff SET payload=?, updated_at=?, updated_by=? WHERE id=?', (_dump(new), now(), by, code))
+        log_change(db, by, 'staff', code, '담당 넘기기', old, new)
+    has, got = {(x['what'], x['id']): x['title'] for x in held(db, sid)}, {}
+    for x in parts:
+        to, title = person(x['to']), has.get((x['what'], x['id']))
+        if not title or not to or to.get('active') is False or (x['what'] == 'homeroom' and to.get('homeroom')):
+            log_change(db, by, 'staff', sid, '넘기지 못함', {'담당': title or x['what']}, {'담당': title or x['what'], '이어받을 분': x['to']})
+            continue
+        if x['what'] == 'homeroom':
+            old = person(sid)
+            write(sid, old, homeroom='')
+            write(x['to'], to, homeroom=old['homeroom'])
+        else:
+            row, field = db.execute('SELECT payload FROM staff_records WHERE kind=? AND id=?', (x['what'], x['id'])).fetchone(), {'duty': 'staffId', 'room': 'managerId'}[x['what']]
+            old = json.loads(row['payload'])
+            new = {**old, field: x['to']}
+            db.execute('UPDATE staff_records SET payload=?, updated_at=?, updated_by=? WHERE kind=? AND id=?', (_dump(new), now(), by, x['what'], x['id']))
+            log_change(db, by, x['what'], x['id'], '담당 넘기기', old, new)
+        got.setdefault(x['to'], []).append(title)
+    for code, titles in got.items() if reminders else ():
+        reminders.notify(db, code, f'hand:{sid}', '새로 맡은 일이 있습니다', f'{person(sid)["name"]} 선생님이 맡던 일입니다: {", ".join(titles)}')
+    return sum(map(len, got.values()))
+
+
+def _settle(db, by):
+    """Plans of those who are not working any more, whichever way they left."""
+    plans = hand_plans(db)
+    for sid in list(plans):
+        row = db.execute('SELECT payload FROM staff WHERE id=?', (sid,)).fetchone()
+        if not row or json.loads(row['payload']).get('active') is False:
+            parts = plans.pop(sid)
+            if row:
+                _hand_now(db, by, sid, parts)
+    _keep_hand(db, plans)
+
+
+def first_day(value):
+    """The first day somebody is away, as the administrator typed it (nothing: today)."""
+    day = value or today().isoformat()
+    if not isinstance(day, str) or not DATE.fullmatch(day) or day > (today() + timedelta(days=366)).isoformat():
+        raise ValueError('쉬거나 떠나는 날은 1년 안의 날짜로 적으세요.')
+    try:
+        date.fromisoformat(day)
+    except ValueError:
+        raise ValueError('쉬거나 떠나는 날의 날짜가 올바르지 않습니다.') from None
+    return day
+
+
+def _set_active(db, by, sid, active):
+    old = json.loads(db.execute('SELECT payload FROM staff WHERE id=?', (sid,)).fetchone()['payload'])
+    new = {**old, 'active': active}
+    db.execute('UPDATE staff SET payload=?, updated_at=?, updated_by=? WHERE id=?', (_dump(new), now(), by, sid))
+    if not active:
+        db.execute('DELETE FROM staff_sessions WHERE staff_id=?', (sid,))
+    log_change(db, by, 'staff', sid, '수정', old, new)
+
+
+def turn(db):
+    """Asked before every answer, like timetable.turn: a server that was off that day catches up."""
+    day = today().isoformat()
+    if not any(d <= day for d in leaving(db).values()):
+        return
+    db.execute('BEGIN IMMEDIATE')
+    plan = leaving(db)                                    # another request may have been faster
+    for sid in [s for s, d in plan.items() if d <= day]:
+        del plan[sid]
+        row = db.execute('SELECT payload FROM staff WHERE id=?', (sid,)).fetchone()
+        if row and json.loads(row['payload']).get('active') is not False:
+            _set_active(db, '(자동)', sid, False)
+    _keep_leaving(db, plan)
+    _settle(db, '(자동)')                                  # after everybody has left: a receiver may leave the same day
+    db.commit()
 
 
 # ------------------------------------------------------------------ writes
@@ -572,65 +804,66 @@ def _login(handler, db, data):
         if isinstance(found, tuple):
             return handler.fail(*found)
         if isinstance(found, list):
+            _forgive(handler)       # 초기 비밀번호가 맞았음
             return handler.reply(200, {'choose': found})
         sid = found
     if not isinstance(sid, str) or not STAFF_ID.fullmatch(sid) or not isinstance(password, str) or len(password) > 128 \
             or new is not None and (not isinstance(new, str) or len(new) > 128):
         return handler.fail(400, '이름과 비밀번호를 확인하세요.')
-    db.execute('BEGIN IMMEDIATE')
+    # 비밀번호 계산은 일부러 느립니다. 저장 잠금을 쥔 채 하면 아침에 몰릴 때 뒷사람이 「저장 파일이 잠김」으로 끊기므로 먼저 끝냅니다.
     row = db.execute('SELECT * FROM staff WHERE id=?', (sid,)).fetchone()
     if not row or json.loads(row['payload']).get('active') is False:
         log_access(db, handler, sid, '로그인 실패', '없는 계정'); db.commit()
         return handler.fail(401, '이름 또는 비밀번호가 일치하지 않습니다.')
-    initial = db.execute("SELECT value FROM settings WHERE key='staffInitial'").fetchone()
-    initial = json.loads(initial['value']) if initial else None
-    initial_ok = bool(initial) and hmac.compare_digest(_hash(password, initial['salt']), initial['hash'])
+    own_ok = bool(row['pw_hash']) and hmac.compare_digest(_hash(password, row['pw_salt']), row['pw_hash'])
+    initial = initial_ok = None
+    if not own_ok:
+        initial = db.execute("SELECT value FROM settings WHERE key='staffInitial'").fetchone()
+        initial = json.loads(initial['value']) if initial else None
+        initial_ok = bool(initial) and hmac.compare_digest(_hash(password, initial['salt']), initial['hash'])
     if row['pw_hash']:
-        if not hmac.compare_digest(_hash(password, row['pw_salt']), row['pw_hash']):
+        if not own_ok:
             log_access(db, handler, sid, '로그인 실패', '등록된 계정에 초기 비밀번호 사용(차단)' if initial_ok else '비밀번호 불일치')
             db.commit()
             if initial_ok:
                 return handler.fail(401, '이미 등록을 마친 계정이라 초기 비밀번호를 쓸 수 없습니다. 본인 비밀번호를 잊었으면 관리자에게 초기화를 요청하세요.')
             return handler.fail(401, '이름 또는 비밀번호가 일치하지 않습니다.')
+        _forgive(handler)
+        salt = fresh = None
     else:
         if not initial:
-            db.commit()
             return handler.fail(409, '관리자가 아직 초기 비밀번호를 정하지 않았습니다.')
         if not initial_ok:
             log_access(db, handler, sid, '로그인 실패', '초기 비밀번호 불일치'); db.commit()
             return handler.fail(401, '이름 또는 비밀번호가 일치하지 않습니다.')
+        _forgive(handler)
         if new is None:
-            db.commit()
             return handler.reply(200, {'needNewPassword': True})
         if not PASSWORD_MIN <= len(new) <= 128:
-            db.commit()
             return handler.fail(400, f'새 비밀번호는 {PASSWORD_MIN}자 이상으로 정하세요.')
         if new == password:
-            db.commit()
             return handler.fail(400, '새 비밀번호는 초기 비밀번호와 달라야 합니다.')
         salt = secrets.token_hex(16)
-        db.execute('UPDATE staff SET pw_salt=?, pw_hash=?, registered_at=? WHERE id=? AND pw_hash IS NULL',
-                   (salt, _hash(new, salt), now(), sid))
+        fresh = _hash(new, salt)
+    db.execute('BEGIN IMMEDIATE')
+    still = db.execute('SELECT payload, pw_salt, pw_hash FROM staff WHERE id=?', (sid,)).fetchone()
+    if not still or (still['payload'], still['pw_salt'], still['pw_hash']) != (row['payload'], row['pw_salt'], row['pw_hash']):
+        db.rollback()       # 계산하는 사이에 등록·초기화·삭제됨
+        return handler.fail(409, '그사이 이 계정이 바뀌었습니다. 다시 로그인해 주세요.')
+    if fresh:
+        db.execute('UPDATE staff SET pw_salt=?, pw_hash=?, registered_at=? WHERE id=?', (salt, fresh, now(), sid))
         log_access(db, handler, sid, '등록', '초기 비밀번호를 본인 비밀번호로 변경(초기 비밀번호 폐기)')
-    token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-    db.execute('DELETE FROM staff_sessions WHERE expires <= ?', (time.time(),))
-    db.execute('INSERT INTO staff_sessions VALUES(?,?,?,?)', (_token_hash(token), sid, csrf, time.time() + SESSION_SECONDS))
+    token, csrf = issue_session(db, sid)
     log_access(db, handler, sid, '로그인', '')
     db.commit()
-    _forgive(handler)
     p = json.loads(row['payload'])
     return handler.reply(200, {'tier': 'staff', 'staff': {'id': sid, 'name': p['name'], 'dept': p.get('dept', '')}, 'csrfToken': csrf},
                          cookie(handler, token))
 
 
 def _forgive(handler):
-    """A successful sign-in does not count toward the failed-attempt limit, so a staff room PC shared
-    by many teachers during the first-week registration is not locked out."""
-    store = handler.store
-    with store.limit_lock:
-        tries = store.attempts.get(handler.client_address[0])
-        if tries:
-            tries.pop()
+    """A right password (the first step of registering included) does not count toward the failed-attempt limit."""
+    handler.store.forgive(handler.client_address[0])
 
 
 def _staff_csrf(handler, me):
@@ -710,6 +943,51 @@ def mutate(handler, db, path, data):
             log_change(db, by, 'staff', sid, '등록 초기화', {}, {})
             db.commit()
             return handler.reply(200, {'ok': True})
+        if path == '/api/staff/admin/stay':
+            sid = data.get('staffId')
+            if not isinstance(sid, str) or sid not in leaving(db):
+                return handler.fail(404, '떠날 예정으로 적힌 분이 아닙니다. 화면을 다시 열어 주세요.')
+            log_change(db, by, 'staff', sid, '휴직·퇴직·전출 예정 취소', {}, {})
+            stay(db, sid)
+            db.commit()
+            return handler.reply(200, {'leaving': leaving(db), 'onLeave': on_leave(db)})
+        if path == '/api/staff/admin/handover':
+            sid = data.get('staffId')
+            if not isinstance(sid, str) or not db.execute('SELECT 1 FROM staff WHERE id=?', (sid,)).fetchone():
+                return handler.fail(404, '교직원이 없습니다.')
+            parts, day, moved = clean_hand(db, sid, data.get('parts')), leaving(db).get(sid), 0
+            if day:
+                _keep_hand(db, {**{k: v for k, v in hand_plans(db).items() if k != sid}, **({sid: parts} if parts else {})})
+                log_change(db, by, 'staff', sid, f'{day}부터 담당 {len(parts)}개 넘기기 예약' if parts else '담당 넘기기 예약 취소', {}, {})
+            else:
+                moved = _hand_now(db, by, sid, parts)
+            db.commit()
+            return handler.reply(200, {'moved': moved, 'day': day, 'planned': len(parts) if day else 0, **public_data(db)})
+        if path == '/api/staff/admin/leave':
+            sid, back = data.get('staffId'), data.get('back') is True
+            row = db.execute('SELECT payload FROM staff WHERE id=?', (sid,)).fetchone() if isinstance(sid, str) else None
+            if not row or not isinstance(data.get('returns', False), bool):
+                return handler.fail(404, '교직원이 없습니다.')
+            if (json.loads(row['payload']).get('active') is False) != back:
+                return handler.fail(409, '이미 재직 중입니다.' if back else '이미 재직 중이 아닙니다. 화면을 다시 열어 주세요.')
+            if back:
+                _set_active(db, by, sid, True)
+                stay(db, sid)
+            else:
+                day, what = first_day(data.get('from')), '휴직' if data.get('returns') else '퇴직·전출'
+                _drop_day(db, sid)
+                _mark_leave(db, sid, bool(data.get('returns')))
+                if day > today().isoformat():
+                    _keep_leaving(db, {**leaving(db), sid: day})
+                    log_change(db, by, 'staff', sid, f'{day}부터 {what} 예정', {}, {})
+                else:
+                    _set_active(db, by, sid, False)
+                    _settle(db, by)
+            if timetable:
+                timetable.relink(db)
+            db.commit()
+            return handler.reply(200, {'leaving': leaving(db), 'onLeave': on_leave(db), 'lessons': timetable.lessons_of(db, sid) if timetable and not back else 0,
+                                       'emptyGrants': grants.empty(db) if grants else [], **public_data(db)})
         if path == '/api/staff/admin/clear-sample':
             row = db.execute("SELECT value FROM settings WHERE key='staffSeeded'").fetchone()
             sample = json.loads(row['value']) if row else {}
@@ -727,9 +1005,17 @@ def mutate(handler, db, path, data):
                 blob = base64.b64decode(data.get('file') or '', validate=True)
             except ValueError:
                 return handler.fail(400, '파일을 읽을 수 없습니다.')
-            plan = parse_import(db, handler.devices.read_xlsx(blob))
+            separate, left = data.get('separate') or [], data.get('left') or []
+            if not isinstance(separate, list) or not all(type(n) is int for n in separate) or not isinstance(left, list) or not all(isinstance(i, str) for i in left):
+                return handler.fail(400, '입력 형식이 올바르지 않습니다.')
+            day = first_day(data.get('leftOn'))
+            later = day > today().isoformat()
+            plan = parse_import(db, handler.devices.read_xlsx(blob), set(separate))
+            missing = absent(db, plan)
             if not data.get('apply'):
-                return handler.reply(200, {'preview': plan})
+                return handler.reply(200, {'preview': plan, 'missing': missing})
+            if set(left) - {p['id'] for p in missing}:
+                return handler.fail(409, '그사이 명렬이 바뀌었습니다. 파일을 다시 올려 주세요.')
             if not box:
                 return handler.fail(503, '암호화 키를 열 수 없어 개인정보를 저장할 수 없습니다.')
             applied = 0
@@ -742,14 +1028,34 @@ def mutate(handler, db, path, data):
                     current_item = {**json.loads(r['payload']), **(_secret(box, r['secret']) or {})}
                     current_item.pop('unavailable', None)
                 merged = {**current_item, **entry['item'], 'id': entry['id']}
+                if entry.get('back'):
+                    merged['active'] = True
+                if data.get('clearHomeroom') is True and entry.get('homeroom'):
+                    merged['homeroom'] = ''
                 _store_staff(handler, db, box, by, merged, entry['id'])
                 applied += 1
+            if later and left:
+                _keep_leaving(db, {**leaving(db), **{sid: day for sid in left}})
+                for sid in dict.fromkeys(left):
+                    _mark_leave(db, sid, False)
+                    log_change(db, by, 'staff', sid, f'{day}부터 퇴직·전출 예정', {}, {})
+            for sid in [] if later else dict.fromkeys(left):
+                _mark_leave(db, sid, False)
+                r = db.execute('SELECT payload, secret FROM staff WHERE id=?', (sid,)).fetchone()
+                gone = {**json.loads(r['payload']), **(_secret(box, r['secret']) or {}), 'id': sid, 'active': False}
+                _store_staff(handler, db, box, by, gone, sid)
+            _settle(db, by)
+            if timetable:
+                timetable.relink(db)
             db.commit()
-            return handler.reply(200, {'applied': applied, **public_data(db)})
+            return handler.reply(200, {'applied': applied, 'left': len(set(left)), 'leaving': leaving(db), 'onLeave': on_leave(db), 'emptyGrants': grants.empty(db) if grants else [], **public_data(db)})
     except ValueError as e:
         db.rollback()
         return handler.fail(400, str(e))
     return handler.fail(404, '요청한 기능이 없습니다.')
+
+
+grants = bookings = loans = proctor = duties = timetable = reminders = None        # set by server.py
 
 
 def forget_person(handler, db, by, sid):
@@ -771,13 +1077,33 @@ def release(db, sid, name=None):
     다음 사람에게 넘어가지 않게 합니다. 기록(교체 요청, 남이 받은 기한)은 지우지 않고 교직원코드가 될 수 없는 보존 키('#')로
     옮깁니다. 실 배치도의 자리 연결은 등록 전에 미리 해 둘 수 있어서 지울 때만 풉니다. 이수증은 training.retire가 맡습니다."""
     kept = f'{sid}#{secrets.token_hex(4)}'
+    stay(db, sid)
+    _keep_hand(db, {k: [x for x in v if x['to'] != sid] for k, v in hand_plans(db).items()})
     # 로그인·알림 프로그램·연결 번호·확인 표시
     for table, column in (('staff_sessions', 'staff_id'), ('staff_onboarding_done', 'staff_id'), ('rm_devices', 'staff_id'),
-                          ('rm_codes', 'staff_id'), ('cal_alert_acks', 'who'), ('rm_people', 'staff_id')):
+                          ('rm_codes', 'staff_id'), ('cal_alert_acks', 'who'), ('rm_people', 'staff_id'),
+                          ('rm_news', 'staff_id'), ('rm_bell', 'staff_id'), ('hm_prefs', 'who')):
         db.execute(f'DELETE FROM {table} WHERE {column}=?', (sid,))
     # 내가 만든 기한: 받는 사람이 없으면 지우고, 다른 선생님이 받은 것은 그분들에게 남깁니다.
     db.execute('DELETE FROM rm_items WHERE owner=? AND id NOT IN (SELECT item_id FROM rm_people)', (sid,))
     db.execute('UPDATE rm_items SET owner=? WHERE owner=?', (kept, sid))
+
+    # 교실 예약: 앞으로 쓸 것은 비우고, 지난 것은 이름만 남깁니다.
+    db.execute('DELETE FROM rb_bookings WHERE staff_id=? AND date>=?', (sid, date.today().isoformat()))
+    db.execute('UPDATE rb_bookings SET staff_id=? WHERE staff_id=?', (kept, sid))
+    # 기기 대여: 아직 가져가지 않은 것은 취소하고, 나가 있는 것은 담당자가 돌려받을 수 있게 이름만 남깁니다.
+    loans.release(db, sid, kept)
+    # 시험 감독: 지난 감독은 이름만 남기고, 앞으로의 감독은 빈자리가 됩니다.
+    proctor.release(db, sid, kept)
+    # 당번표: 지난 당번은 이름만 남기고, 앞으로의 당번은 빈자리가 됩니다.
+    duties.release(db, sid, kept)
+    # 고장 신고는 학교 기록이라 이름만 남깁니다.
+    db.execute('UPDATE fx_tickets SET by_id=? WHERE by_id=?', (kept, sid))
+    # 자료 취합: 이수증처럼 낸 답과 파일은 이름과 함께 남고(정한 날에 지워짐), 만든 취합은 관리자만 봅니다. 「개인」으로 고른 것은 풉니다.
+    for table, column in (('cl_items', 'owner'), ('cl_answers', 'staff_id'), ('cl_files', 'staff_id')):
+        db.execute(f'UPDATE {table} SET {column}=? WHERE {column}=?', (kept, sid))
+    _rewrite(db, 'cl_items', 'id', 'rules', lambda rules: [r for r in rules if (r['type'], r['who']) != ('person', sid)])
+    db.execute("UPDATE pc_devices SET staff_id='' WHERE staff_id=?", (sid,))      # PC는 학교 것이라 기록은 남고 이름만 떨어집니다
 
     # 시간표 담당, 학사일정 알림 수신자
     def managers(s):
@@ -792,12 +1118,17 @@ def release(db, sid, name=None):
                 if not rule['staff']:
                     rule['managers'] = True      # 받는 사람이 없는 규칙이 되지 않게 담당 선생님·관리자에게
         return s
-    for key, fix in (('timetable', managers), ('calendarAlerts', receivers)):
+    for key, fix in (('timetable', managers), ('calendarAlerts', receivers), ('grants', lambda s: grants.forget(s, sid))):
         row = db.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()
         if row:
             db.execute('UPDATE settings SET value=? WHERE key=?', (_dump(fix(json.loads(row['value']))), key))
 
     # 시간표 칸은 이름으로만 남깁니다. 승인된 교체도 같이 바꿔야 계속 맞습니다.
+    # 이름을 「비워 둠」으로 적어 두어, 이름이 같은 다른 선생님이 그 수업을 물려받지 않게 합니다(timetable.relink).
+    for v in db.execute("SELECT id, names FROM tt_versions WHERE status<>'draft'").fetchall():
+        left = {r['teacher']: '' for r in db.execute('SELECT DISTINCT teacher FROM tt_slots WHERE version_id=? AND teacher_id=?', (v['id'], sid))}
+        if left:
+            db.execute('UPDATE tt_versions SET names=? WHERE id=?', (_dump({**json.loads(v['names']), **left}), v['id']))
     for table, column in (('tt_slots', 'teacher_id'), ('sw_changes', 'before_id'), ('sw_changes', 'after_id')):
         db.execute(f"UPDATE {table} SET {column}='' WHERE {column}=?", (sid,))
     _rewrite(db, 'tt_versions', 'id', 'names', lambda names: {n: v for n, v in names.items() if v != sid})
@@ -877,7 +1208,10 @@ def _store_staff(handler, db, box, by, item, sid=None):
         release(db, sid)
         db.execute('INSERT INTO staff VALUES(?,?,?,?,?,?,?,?)', (sid, _dump(pub), enc, None, None, None, now(), by))
     if pub.get('active') is False:
+        _drop_day(db, sid)                        # gone already
         db.execute('DELETE FROM staff_sessions WHERE staff_id=?', (sid,))
+    elif old_pub and old_pub.get('active') is False:
+        _mark_leave(db, sid, False)               # working again
     log_change(db, by, 'staff', sid, '수정' if old else '등록', {**(old_pub or {}), **old_sec}, {**pub, **(sec or {})},
                [f for f, *_ in STAFF_SECRET])
     return sid
@@ -892,6 +1226,8 @@ def _save(handler, db, box, by, data):
         if sid is not None and (not isinstance(sid, str) or not STAFF_ID.fullmatch(sid)):
             return handler.fail(400, '교직원코드는 영문·숫자·-·_ 20자 이내입니다.')
         sid = _store_staff(handler, db, box, by, item, sid)
+        if timetable:
+            timetable.relink(db)
         db.commit()
         return handler.reply(200, {'id': sid, **public_data(db)})
     if kind not in KINDS:
@@ -917,6 +1253,8 @@ def _save(handler, db, box, by, data):
                (kind, rid, _dump(pub), box.encrypt(_dump(sec)) if sec else None, now(), by))
     log_change(db, by, kind, rid, '수정' if old else '등록', {**(json.loads(old['payload']) if old else {}), **old_sec},
                {**pub, **(sec or {})}, secret_fields)
+    if kind == 'event' and bookings:
+        bookings.refresh(db)        # a moved vacation may put lessons back under a booking
     db.commit()
     return handler.reply(200, {'id': rid, **public_data(db)})
 
@@ -940,5 +1278,7 @@ def _delete(handler, db, by, data):
     else:
         return handler.fail(400, '알 수 없는 종류입니다.')
     log_change(db, by, kind, rid, '삭제', json.loads(old['payload']), None)
+    if kind == 'event' and bookings:
+        bookings.refresh(db)
     db.commit()
     return handler.reply(200, public_data(db))

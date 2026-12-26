@@ -15,8 +15,7 @@
   const load = async () => take(await call('/api/reminders/me'));
   // 관리자로도 로그인한 브라우저에서는 공용 call()이 관리자 인증을 보내므로, 여기서는 늘 선생님 본인의 인증으로 보냅니다.
   async function post(action, body) {
-    let res;
-    try { res = await fetch('/api/reminders/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': info.csrfToken || '' }, body: JSON.stringify(body || {}) }); } catch { throw Error('서버에 연결할 수 없습니다.'); }
+    const res = await fetch('/api/reminders/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': info.csrfToken || '' }, body: JSON.stringify(body || {}) });
     const out = await res.json().catch(() => ({}));
     if (!res.ok) throw Error(out.error || '요청을 처리하지 못했습니다.');
     return out;
@@ -38,21 +37,32 @@
     const progress = i.total > 1 ? `${i.doneCount}/${i.total}명 완료` : '';
     return `<li class="ui-row ${a ? 'new' : ''} ${past ? 'past' : ''}" data-id="${h(i.id)}">
       <span class="ui-pill ${past ? '' : i.over ? 'bad' : a ? 'accent' : ''}">${past ? '끝남' : h(i.when)}</span>
-      <div><b>${h(i.title)}</b><small>${h([i.dateText, from, progress].filter(Boolean).join(' · '))}</small>
+      <div><b${small ? ` title="${h(i.title)}"` : ''}>${h(i.title)}</b><small>${h([i.dateText, from, progress].filter(Boolean).join(' · '))}</small>
         ${!small && i.note ? `<p>${h(i.note)}</p>` : ''}
         ${!small && wait.length && wait.length < i.total ? `<small>아직: ${h(wait.slice(0, 12).join(', '))}${wait.length > 12 ? ` 외 ${wait.length - 12}명` : ''}</small>` : ''}</div>
       <div class="ui-row-actions">${i.receiving && !i.closed ? `<button type="button" data-rm="${i.done ? 'undone' : 'done'}">${i.done ? '완료 취소' : '완료'}</button>` : ''}
         ${!small && i.own ? `<button type="button" data-rm="edit">고치기</button><button type="button" data-rm="delete" class="ui-danger">지우기</button>` : ''}</div></li>`;
   }
+  // 프로그램이 알려 주는 소식(시간표가 바뀜 등): 끝낼 일이 아니라 읽으면 그만입니다.
+  const news = () => info.alerts.filter(a => a.news && !a.acked);
+  // 홈에서는 제목과 첫 줄만 보이고 누르면 펼칩니다. 낼 자료와 당번 바꾸기 부탁은 그 칸에 바로 나오므로 되풀이하지 않습니다.
+  const homeNews = () => news().filter(a => { const box = el({ collect: 'hmCollect', dutyask: 'hmDuties' }[a.about]); return !box || box.matches('[hidden],.hm-off'); });
+  const opened = new Set();
+  const homeNewsRows = () => homeNews().length ? `<ul class="ui-rows">${homeNews().slice(0, 4).map(a => { const [first, ...more] = a.note.split('\n').filter(Boolean); return `<li class="ui-row new" data-id="${h(a.id)}"><span class="ui-pill">${h(a.dateText)}</span>
+      <div>${more.length ? `<details ${opened.has(a.id) ? 'open' : ''}><summary><b>${h(a.title)}</b><small>${h(first)}</small></summary><p>${h(more.join('\n'))}</p></details>` : `<b>${h(a.title)}</b><small>${h(first || '')}</small>`}</div>
+      <div class="ui-row-actions"><button type="button" data-rm="read">확인</button></div></li>`; }).join('')}</ul>` : '';
+  const newsRows = small => news().length ? `<ul class="ui-rows">${news().slice(0, small ? 3 : 50).map(a => `<li class="ui-row new" data-id="${h(a.id)}"><span class="ui-pill accent">${h(a.when)}</span>
+      <div><b>${h(a.title)}</b><small>${h(a.dateText)}</small><p style="white-space:pre-line">${h(a.note)}</p></div>
+      <div class="ui-row-actions"><button type="button" data-rm="read">확인</button></div></li>`).join('')}</ul>` : '';
   const rows = (list, empty, small) => list.length ? `<ul class="ui-rows">${list.map(i => row(i, small)).join('')}</ul>` : `<p class="ui-empty">${empty}</p>`;
 
   function paintHome() {
     const box = el('hmDeadlines'); if (!box) return;
-    const n = info.count, list = todo(), fresh = list.filter(alertOf), shown = [...fresh, ...list.filter(i => !alertOf(i))].slice(0, 5);
-    box.innerHTML = `<h2>다가오는 기한${n ? `<small>새 알림 ${n}건</small>` : ''}<span class="ui-fill"></span>
-        ${n > 1 ? '<button type="button" data-rm="ackall">모두 확인</button>' : ''}${info.signedIn ? '<button type="button" data-rm="new" class="primary">새 기한</button>' : ''}</h2>
+    const said = homeNews().length, n = said + info.alerts.filter(a => !a.news && !a.acked).length, list = todo(), fresh = list.filter(alertOf), shown = [...fresh, ...list.filter(i => !alertOf(i))].slice(0, 5);
+    box.innerHTML = `<h2>할 일${n ? `<small>새 알림 ${n}건</small>` : ''}<span class="ui-fill"></span>
+        ${n > 1 ? '<button type="button" data-rm="ackall">모두 확인</button>' : ''}${info.signedIn ? '<button type="button" data-rm="new">새 기한</button>' : ''}</h2>
       ${failed ? `<p class="ui-empty">${h(failed)}</p>` : !info.signedIn ? '<p class="ui-empty">교직원 로그인을 하면 받은 기한이 보이고, 새 기한도 만들 수 있습니다.</p><button type="button" data-hm-login>교직원 로그인</button>'
-        : rows(shown, '지금 해야 할 기한이 없습니다.', true) + (list.length > shown.length ? `<button type="button" class="ui-link" data-rm="all">모두 보기 (${list.length}개)</button>` : '')}`;
+        : homeNewsRows() + (said && !shown.length ? '' : rows(shown, '지금 해야 할 기한이 없습니다.', true)) + (list.length > shown.length ? `<button type="button" class="ui-link" data-rm="all">모두 보기 (${list.length}개)</button>` : '')}`;
   }
   function paint() {
     const tip = info.count ? `확인할 기한 알림 ${info.count}건` : '';
@@ -75,13 +85,13 @@
     const lists = { todo: [todo(), '지금 해야 할 기한이 없습니다.'], made: [made(), '내가 만들어 둔 기한이 없습니다.'], done: [finished(), '끝난 기한이 없습니다.'] };
     ui.body.innerHTML = `<div class="ui-tabs" role="tablist">${[['todo', '해야 할 기한'], ['made', '내가 만든 기한'], ['done', '끝난 기한'], ['pc', '내 PC에서 받기']]
         .map(([k, t]) => `<button type="button" role="tab" aria-selected="${k === tab}" data-tab="${k}">${t}${lists[k]?.[0].length ? ` <small>${lists[k][0].length}</small>` : ''}</button>`).join('')}</div>
-      ${tab === 'pc' ? pcBox() : `<section class="ui-section">${info.count && tab === 'todo' ? `<div class="ui-bar"><span>새로 다가온 기한이 ${info.count}건 있습니다.</span><button type="button" data-rm="ackall">모두 확인</button></div>` : ''}${rows(...lists[tab])}</section>`}`;
+      ${tab === 'pc' ? pcBox() : `<section class="ui-section">${info.count && tab === 'todo' ? `<div class="ui-bar"><span>새 알림이 ${info.count}건 있습니다.</span><button type="button" data-rm="ackall">모두 확인</button></div>` : ''}${tab === 'todo' ? newsRows() : ''}${rows(...lists[tab])}</section>`}`;
   }
   // 선생님 PC 연결: 프로그램 내려받기 → 연결 번호 → 연결된 PC
   function pcBox() {
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
     return `<section class="ui-section"><h2>1. 프로그램 내려받기</h2>
-        <p>기한이 다가오면 화면 오른쪽 아래에 알려 줍니다. CampusView를 열어 두지 않아도 됩니다.</p>
+        <p>기한이 다가오거나 내 시간표가 바뀌면 화면 오른쪽 아래에 알려 줍니다. CampusView를 열어 두지 않아도 됩니다.</p>
         <div class="ui-bar"><a class="ui-button" href="/CampusTray.exe" download>CampusTray.exe 내려받기</a></div>
         <p class="ui-note">처음 실행할 때 「Windows의 PC 보호」가 뜨면 [추가 정보] › [실행]을 누르세요. 학교에서 만든 서명 없는 프로그램이라 나오는 안내입니다.</p></section>
       <section class="ui-section"><h2>2. 연결 번호 넣기</h2>
@@ -91,7 +101,15 @@
           : '<p>번호를 받으면 프로그램에 붙여 넣을 글자가 나옵니다.</p><div class="ui-bar"><button type="button" class="primary" data-rm="code">연결 번호 받기</button></div>'}</section>
       <section class="ui-section"><h2>연결된 PC</h2>
         ${info.devices.length ? `<ul class="ui-rows">${info.devices.map(d => `<li class="ui-row wide"><div><b>${h(d.name)}</b><small>마지막 확인 ${h(new Date(d.seenAt).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' }))}</small></div>
-          <div class="ui-row-actions"><button type="button" class="ui-danger" data-device="${h(d.id)}">연결 끊기</button></div></li>`).join('')}</ul>` : '<p class="ui-empty">연결된 PC가 없습니다.</p>'}</section>`;
+          <div class="ui-row-actions"><button type="button" class="ui-danger" data-device="${h(d.id)}">연결 끊기</button></div></li>`).join('')}</ul>` : '<p class="ui-empty">연결된 PC가 없습니다.</p>'}</section>${bellBox()}`;
+  }
+  // 수업 전 알림: 서버가 그 몇 분 동안만 알림을 내므로 프로그램을 새로 받을 필요가 없습니다.
+  function bellBox() {
+    const b = info.bell; if (!b) return '';
+    return `<section class="ui-section"><h2>수업 전 알림</h2><p>내 수업이 시작하기 전에 연결된 PC에 알려 줍니다. 교체와 보강도 반영합니다.</p>
+        ${b.ready ? `<label class="ui-field">언제 알릴까요<select id="rmBell">${b.choices.map(n => `<option value="${n}" ${n === b.minutes ? 'selected' : ''}>${n ? `${n}분 전` : '알리지 않기'}</option>`).join('')}</select></label>
+        <p class="ui-note">방학·휴일과 시험 날에는 알리지 않습니다. 전체 화면으로 수업 자료를 띄운 동안에는 창이 뜨지 않습니다.</p>`
+      : '<p class="ui-empty">시간표와 교시 시작 시각이 있어야 쓸 수 있습니다. 관리자나 시간표 담당 선생님이 시간표 설정에서 시각을 적으면 켤 수 있습니다.</p>'}</section>`;
   }
 
   // ---------------------------------------------------------------- 만들기·고치기
@@ -110,13 +128,13 @@
       <fieldset><legend>언제 알릴까요</legend><div class="ui-checks">${LEADS.map(([k, t]) => `<label><input type="checkbox" name="lead" value="${k}" ${leads.has(k) ? 'checked' : ''}>${t}</label>`).join('')}</div></fieldset>
       <fieldset><legend>누구에게 알릴까요</legend>
         <div class="ui-bar"><input type="search" id="rmFind" placeholder="이름으로 찾기" aria-label="이름으로 찾기"><select id="rmDept" aria-label="부서"><option value="">모든 부서</option>${depts.map(x => `<option>${h(x)}</option>`).join('')}</select>
-          <button type="button" data-all="1">보이는 사람 모두</button><button type="button" data-all="">모두 빼기</button></div>
+          ${known.has(info.me) ? '<button type="button" data-only-me>나만</button>' : ''}<button type="button" data-all="1">보이는 사람 모두</button><button type="button" data-all="">모두 빼기</button></div>
         <div class="ui-people" id="rmPeople"></div><p class="ui-note" id="rmChosen" aria-live="polite"></p>
         ${gone.length ? `<p class="ui-note">교직원 명렬에서 빠진 선생님 ${gone.length}명은 저장하면 받는 사람에서도 빠집니다.</p>` : ''}</fieldset>
       <p class="ui-status" role="alert"></p>
       <div class="ui-bar end"><button type="button" data-cancel>취소</button><button type="submit" class="primary">${item ? '저장' : '만들기'}</button></div></form>`;
     const form = d.querySelector('form'), status = d.querySelector('.ui-status');
-    const shown = () => info.people.filter(p => (!el('rmDept').value || p.dept === el('rmDept').value) && (p.name + p.dept + p.subject).includes(el('rmFind').value.trim()));
+    const shown = () => info.people.filter(p => (!el('rmDept').value || p.dept === el('rmDept').value) && (p.name + p.dept + p.subject).includes(el('rmFind').value.trim())).sort((a, b) => (b.id === info.me) - (a.id === info.me));     // 본인을 맨 앞에
     const count = () => {
       const names = info.people.filter(p => chosen.has(p.id)).map(p => p.name);
       el('rmChosen').textContent = names.length ? `${names.length}명: ${names.slice(0, 15).join(', ')}${names.length > 15 ? ` 외 ${names.length - 15}명` : ''}` : '아직 고른 선생님이 없습니다.';
@@ -133,6 +151,7 @@
     d.onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.matches('.close,[data-cancel]')) d.close();
+      else if (b.matches('[data-only-me]')) { chosen.clear(); chosen.add(info.me); people(); }
       else if (b.dataset.all !== undefined) { if (b.dataset.all) shown().forEach(p => chosen.add(p.id)); else chosen.clear(); people(); }
     };
     form.onsubmit = async e => {
@@ -140,7 +159,7 @@
       try {
         await send('save', { ...(item ? { id: item.id } : {}), title: form.title.value, note: form.note.value, date: form.date.value, time: form.time.value,
           leads: [...form.querySelectorAll('[name=lead]:checked')].map(x => x.value).concat(other.filter(l => l[0] !== 'm' || form.time.value)), people: [...chosen] });
-        d.close(); toast(item ? '기한을 고쳤습니다.' : `${chosen.size}명에게 알리도록 기한을 만들었습니다.`);
+        d.close(); toast(item ? '기한을 고쳤습니다.' : chosen.size === 1 && chosen.has(info.me) ? '내 할 일에 넣었습니다.' : `${chosen.size}명에게 알리도록 기한을 만들었습니다.`);
       } catch (x) { status.textContent = x.message; status.classList.add('bad'); } finally { go.disabled = false; }
     };
     d.showModal(); form.title.focus();
@@ -157,13 +176,20 @@
     else if (what === 'all') open();
     else if (what === 'edit') openEdit(item);
     else if (what === 'done' || what === 'undone') act(() => send('done', { id, done: what === 'done' }));
+    else if (what === 'read') act(() => send('ack', { keys: [id] }));
     else if (what === 'ackall') act(() => send('ack', { keys: info.alerts.filter(a => !a.acked).map(a => a.key) }));
     else if (what === 'delete') { if (confirm(`「${item.title}」 기한을 지울까요?\n받은 선생님들의 목록에서도 사라지며 되돌릴 수 없습니다.`)) act(() => send('delete', { id })); }
     else if (what === 'code') act(async () => { code = (await post('code')).code; draw(); });
     else if (what === 'copy') { el('rmCode').select(); document.execCommand('copy'); toast('복사했습니다. 프로그램의 주소 칸에 붙여 넣으세요.'); }   // http 주소에서는 navigator.clipboard를 쓸 수 없습니다
   }
   ui.dialog.addEventListener('click', click);
+  ui.dialog.addEventListener('change', e => {
+    if (e.target.id !== 'rmBell') return;
+    const n = +e.target.value;
+    act(async () => { await send('bell', { minutes: n }); toast(n ? `수업 ${n}분 전에 알려 드립니다.` : '수업 전 알림을 껐습니다.'); });
+  });
   el('hmDeadlines')?.addEventListener('click', click);
+  el('hmDeadlines')?.addEventListener('toggle', e => { const id = e.target.closest('[data-id]')?.dataset.id; if (id) opened[e.target.open ? 'add' : 'delete'](id); }, true);
 
   async function open(which) {
     if (which) tab = which;
@@ -176,7 +202,7 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden && info.signedIn) refresh(); });
   paint();
 
-  window.CampusReminders = { open, refresh, count: () => info.count, forgetCode: () => { code = null; paint(); } };
+  window.CampusReminders = { repaint: paintHome, open, refresh, count: () => info.count, forgetCode: () => { code = null; paint(); } };
 })();
 
 // ================================================================ 연수 이수증 취합
@@ -193,11 +219,8 @@
 
   // 관리자로도 로그인한 브라우저가 있어, 선생님 요청과 관리자 요청의 인증을 따로 보냅니다.
   async function req(path, body, csrf) {
-    let res;
-    try {
-      res = await fetch('/api/training/' + path, body === undefined ? { credentials: 'same-origin', cache: 'no-store' }
-        : { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf || '' }, body: JSON.stringify(body) });
-    } catch { throw Error('서버에 연결할 수 없습니다.'); }
+    const res = await fetch('/api/training/' + path, body === undefined ? { credentials: 'same-origin', cache: 'no-store' }
+      : { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf || '' }, body: JSON.stringify(body) });
     const out = await res.json().catch(() => ({}));
     if (!res.ok) throw Error(out.error || '요청을 처리하지 못했습니다.');
     return out;
@@ -206,8 +229,8 @@
   const adminPost = (action, body) => req('admin/' + action, body, authState.csrfToken);
 
   const current = () => info?.collections.find(c => c.id === sel);
-  const day = s => String(s || '').slice(0, 10);
-  const when = s => (s ? String(s).replace('T', ' ').slice(0, 16) : '');
+  const day = s => campusTime(s, 10);
+  const when = s => campusTime(s);
   const size = n => (n / 1048576).toFixed(1) + 'MB';
   const link = f => `<a class="ui-button" href="/api/training/file?id=${h(f.fileId)}" download>내려받기</a>`;
 
@@ -254,7 +277,7 @@
       ${c.closed ? '' : `<section class="ui-section"><h2>이수증 올리기</h2><form class="ui-form" id="trUpload">
         <fieldset><legend>이수한 연수 <small>한 이수증에 여러 연수가 있으면 모두 체크</small></legend><div class="ui-checks" id="trCourses">${c.courses.map(check).join('')}</div></fieldset>
         ${info.blocked ? '' : '<div class="ui-bar"><input id="trCourseName" maxlength="80" placeholder="목록에 없는 연수 이름" aria-label="목록에 없는 연수 이름"><button type="button" data-tr="course">목록에 직접 추가</button></div>'}
-        <label class="ui-field">이수증 파일 <small>PDF, ${Math.floor(info.maxBytes / 1048576)}MB까지. 체크한 연수에 전에 올린 파일이 있으면 새 파일로 바뀝니다.</small><input type="file" name="pdf" accept="application/pdf,.pdf" required></label>
+        <label class="ui-field">이수증 파일 <small>PDF, ${Math.floor(info.maxBytes / 1048576)}MB까지. 체크한 연수에 전에 올린 파일이 있으면 새 파일로 바뀝니다.</small><div class="ui-drop" data-kind="PDF"><input type="file" name="pdf" accept="application/pdf,.pdf" required></div></label>
         <div class="ui-bar end"><button type="submit" class="primary">올리기</button></div></form></section>`}
       <section class="ui-section"><h2>내가 올린 파일</h2>${c.myFiles.length ? `<ul class="ui-rows">${c.myFiles.map(f => `<li class="ui-row wide"><div><b>${h(f.path.split('/').pop())}</b><small>${h(f.courses.map(x => x.name).join(', '))} · ${size(f.size)} · ${h(when(f.uploadedAt))}</small></div>
         <div class="ui-row-actions">${link(f)}${c.closed ? '' : `<button type="button" class="ui-danger" data-delete="${h(f.fileId)}">지우기</button>`}</div></li>`).join('')}</ul>` : '<p class="ui-empty">아직 올린 파일이 없습니다.</p>'}</section>`;
@@ -305,7 +328,7 @@
       <label class="ui-field">제목<input name="title" maxlength="80" required value="${h(c?.title || '')}" ${c?.closed ? 'disabled' : ''}></label>
       <label class="ui-field">안내 문구<textarea name="note" rows="3" maxlength="500">${h(c?.note || '')}</textarea></label>
       <div class="ui-fields"><label class="ui-field">대상<input name="target" maxlength="200" value="${h(c?.target || '')}" placeholder="예: 전 교직원"></label>
-        <label class="ui-field">필수 시간 <small>안내용 · 합산하지 않음</small><input type="number" name="hours" min="0" max="1000" required value="${c ? c.hours : 0}"></label>
+        <label class="ui-field">필수 시간 <small>안내용 · 합산하지 않음</small><input type="number" inputmode="numeric" name="hours" min="0" max="1000" required value="${c ? c.hours : 0}"></label>
         <label class="ui-field">인정 기간 시작<input type="date" name="start" required value="${h(c?.start || '')}" ${c?.closed ? 'disabled' : ''}></label>
         <label class="ui-field">인정 기간 끝<input type="date" name="end" required value="${h(c?.end || '')}" ${c?.closed ? 'disabled' : ''}></label></div>
       ${c?.courses.length ? `<p class="ui-note">지금 목록: ${h(c.courses.map(x => x.name).join(', '))}<br>이미 넣은 연수는 지우거나 이름을 바꿀 수 없습니다.</p>` : ''}

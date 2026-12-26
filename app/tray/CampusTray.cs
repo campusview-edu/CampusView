@@ -315,7 +315,7 @@ namespace CampusTray
     public class Item
     {
         public string Key, Id, Title, Note, Date, Time, DateText, When, Owner;
-        public bool Own, Receiving, Done, Closed, Over, Acked;
+        public bool Own, Receiving, Done, Closed, Over, Acked, News;
         public int Total, DoneCount;
         public List<string> Leads = new List<string>();
         public List<Person> People = new List<Person>();
@@ -345,7 +345,7 @@ namespace CampusTray
             {
                 Key = Str(d, "key"), Id = Str(d, "id"), Title = Str(d, "title"), Note = Str(d, "note"), Date = Str(d, "date"), Time = Str(d, "time"),
                 DateText = Str(d, "dateText"), When = Str(d, "when"), Owner = Str(d, "owner"), Own = Yes(d, "own"), Receiving = Yes(d, "receiving"),
-                Done = Yes(d, "done"), Closed = Yes(d, "closed"), Over = Yes(d, "over"), Acked = Yes(d, "acked"), Total = Num(d, "total"), DoneCount = Num(d, "doneCount")
+                Done = Yes(d, "done"), Closed = Yes(d, "closed"), Over = Yes(d, "over"), News = Yes(d, "news"), Acked = Yes(d, "acked"), Total = Num(d, "total"), DoneCount = Num(d, "doneCount")
             };
             object leads;
             if (d.TryGetValue("leads", out leads) && leads is IEnumerable) i.Leads = ((IEnumerable)leads).OfType<string>().ToList();
@@ -478,6 +478,8 @@ namespace CampusTray
         ConnectForm connect;
         SubmitForm submit;
         CollectForm collect;
+        PcForm pc;
+        DateTime pcSent = DateTime.MinValue;
         bool busy, offlineTold, online = true;
 
         public Tray(EventWaitHandle show, EventWaitHandle quit)
@@ -490,6 +492,7 @@ namespace CampusTray
             menu.Items.Add("새 기한 만들기", null, delegate { if (NeedConnection()) OpenEdit(null); });
             menu.Items.Add("연수 이수증 제출", null, delegate { OpenSubmit(); });
             menu.Items.Add("이수증 취합하기", null, delegate { OpenCollect(); });
+            menu.Items.Add("이 PC 등록", null, delegate { OpenPc(); });
             menu.Items.Add("CampusView 열기", null, delegate { if (NeedConnection()) Process.Start(Config.Server + "/"); });
             menu.Items.Add(new ToolStripSeparator());
             startup.Click += delegate { SetStartup(!Startup.On); };
@@ -572,6 +575,7 @@ namespace CampusTray
                 if (token != Config.Token) return;                              // connected to another account meanwhile
                 online = true; offlineTold = false;
                 Apply(View.From(d, View));
+                RefreshPc();
             }
             catch (ApiError e)
             {
@@ -589,6 +593,14 @@ namespace CampusTray
                 if (!online && !offlineTold && list != null) { offlineTold = true; list.Status(e.Message); }
             }
             finally { busy = false; }
+        }
+
+        /// The ledger's facts about this PC, once a day; a failure waits for the next day, the alerts matter more.
+        async void RefreshPc()
+        {
+            if (DateTime.Now - pcSent < TimeSpan.FromHours(24)) return;
+            pcSent = DateTime.Now;
+            try { await PcInfo.Refresh(); } catch (Exception) { }
         }
 
         /// New data from the server, whoever asked for it.
@@ -692,7 +704,8 @@ namespace CampusTray
                     View = new View();
                     online = true;
                     Repaint();
-                    icon.ShowBalloonTip(6000, Config.Name + " 선생님, 연결되었습니다", "기한이 다가오면 화면 오른쪽 아래에 알려 드립니다.", ToolTipIcon.Info);
+                    icon.ShowBalloonTip(6000, Config.Name + " 선생님, 연결되었습니다", "기한이 다가오거나 시간표가 바뀌면 화면 오른쪽 아래에 알려 드립니다. 학교 PC라면 메뉴의 [이 PC 등록]도 해 주세요.", ToolTipIcon.Info);
+                    pcSent = DateTime.MinValue;
                     busy = false;
                     OpenList();
                 };
@@ -737,8 +750,22 @@ namespace CampusTray
             collect.Activate();
         }
 
+        void OpenPc()
+        {
+            if (!NeedConnection()) return;
+            if (pc == null)
+            {
+                pc = new PcForm();
+                pc.FormClosed += delegate { pc = null; };
+                pc.Show();
+            }
+            pc.Activate();
+        }
+
+        /// The windows that show one account's data.
         void CloseTraining()
         {
+            if (pc != null) pc.Close();
             if (submit != null) submit.Close();
             if (collect != null) collect.Close();
         }
@@ -775,7 +802,7 @@ namespace CampusTray
             var body = Ui.Stack(16);
             body.BackColor = Ui.Back;
             body.MinimumSize = new Size(372, 0);
-            body.Controls.Add(Ui.Text("다가온 기한 " + due.Count + "개", 10F, true, Ui.Accent));
+            body.Controls.Add(Ui.Text(due.Any(a => a.News) ? "새 알림 " + due.Count + "개" : "다가온 기한 " + due.Count + "개", 10F, true, Ui.Accent));
             foreach (var a in due.Take(Most)) body.Controls.Add(Card(a));
             if (due.Count > Most) body.Controls.Add(Note("외 " + (due.Count - Most) + "개는 목록에서 볼 수 있습니다."));
             var foot = Ui.Row(Ui.Button("모두 확인", true, delegate { Ack(due); }), Ui.Button("10분 뒤 다시", false, delegate { Later(); }), Ui.Button("목록", false, delegate { Open(); }));
@@ -806,14 +833,15 @@ namespace CampusTray
             var when = Ui.Text(a.When + "  ·  " + a.DateText, 9.5F, true, a.Over ? Ui.Danger : Ui.Accent);
             when.Margin = new Padding(0, 4, 0, 0);
             left.Controls.Add(when);
-            string from = a.Own ? "내가 만든 기한" : a.Owner + " 선생님이 보냄";
-            string note = a.Note.Length > 80 ? a.Note.Substring(0, 80) + "…" : a.Note;
-            var more = Ui.Text(note == "" ? from : from + "\n" + note, 9F, false, Ui.Muted);
+            string from = a.News ? "" : a.Own ? "내가 만든 기한" : a.Owner + " 선생님이 보냄";
+            int most = a.News ? 400 : 80;                     // news is read here; a deadline's note is in the list
+            string note = a.Note.Length > most ? a.Note.Substring(0, most) + "…" : a.Note;
+            var more = Ui.Text(from == "" || note == "" ? from + note : from + "\n" + note, 9F, false, Ui.Muted);
             more.MaximumSize = new Size(230, 0);
             more.Margin = new Padding(0, 4, 0, 0);
             left.Controls.Add(more);
             t.Controls.Add(left, 0, 0);
-            var done = Ui.Button("완료", false, delegate { Done(a); });
+            var done = a.News ? Ui.Button("확인", false, delegate { Ack(new List<Item> { a }); }) : Ui.Button("완료", false, delegate { Done(a); });
             done.Margin = new Padding(8, 0, 0, 0);
             t.Controls.Add(done, 1, 0);
             return t;

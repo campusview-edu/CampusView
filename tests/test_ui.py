@@ -25,6 +25,33 @@ class UiRules(unittest.TestCase):
         css = (WEB / 'ui.css').read_text(encoding='utf-8')
         self.assertEqual(set(re.findall(r'var\((--[\w-]+)', css)) - set(re.findall(r'(--[\w-]+)\s*:', css)), set())
 
+    def test_settings_hide_only_their_own_sections(self):
+        """조회 비밀번호·새 버전 상자는 설정 칸 안에 옮겨 넣은 <section>이라, 안쪽까지 숨기면 칸이 비어 보인다."""
+        home = (WEB / 'home.js').read_text(encoding='utf-8')
+        self.assertIn("querySelectorAll('.hm-set-body>section')", home)
+        self.assertNotIn("querySelectorAll('.hm-set-body section')", home)
+
+    def test_phone_tables_name_every_value(self):
+        """휴대폰에서는 표 머리가 사라지므로, 값만 보고 알 수 없는 칸에는 이름(data-l)이 있어야 한다."""
+        for name, labels in (('devices-map.js', ('수량', '위치', '사용자', '상태')), ('devices-printer.js', ('모델', '위치', 'IP', '상태'))):
+            text = (WEB / name).read_text(encoding='utf-8')
+            for label in labels:
+                self.assertIn(f'<td data-l="{label}">', text, name)
+
+    def test_phone_menu_opens_whole_and_folds_after_a_choice(self):
+        ui, css = ((WEB / n).read_text(encoding='utf-8') for n in ('ui.js', 'ui.css'))
+        self.assertIn("if (e.target.closest('.nav')) { spread(false); reveal(); }", ui)
+        self.assertIn('#navAll,#mapToolsAll{display:none}', css)
+        # 「자리 찾기」는 접히는 곳이 아니라 지도 바로 위에 있어, 바로 가기로 가면 지도와 함께 보인다
+        self.assertIn("document.querySelector('.map-state').insertAdjacentHTML('beforeend', '<label class=\"map-seat\">", (WEB / 'devices-map.js').read_text(encoding='utf-8'))
+        for name in ('home.js', 'staff.js'):
+            self.assertIn('seatFind', (WEB / name).read_text(encoding='utf-8'))
+
+    def test_labels_have_no_pictographs(self):
+        for path in [*WEB.glob('*.js'), *WEB.glob('*.html')]:
+            text = path.read_text(encoding='utf-8')
+            self.assertEqual(re.findall(r'[\U0001F000-\U0001FAFF▣▦▧◈◉⇧⇩⌕⎙✥]|＋ [가-힣]', text), [], path.name)
+
     def test_new_files_are_served_and_smoke_tested(self):
         server = (REPO / 'app/server/server.py').read_text(encoding='utf-8')
         build = (REPO / 'build/build.ps1').read_text(encoding='ascii')
@@ -111,6 +138,38 @@ class FloorLimits(unittest.TestCase):
         self.assertEqual(o['n']['choices'], 30 + 2 + 2)
         self.assertEqual(o['bad'], o['n']['limits'])
 
+    def test_the_login_card_fits_a_phone(self):
+        lock = (WEB / 'lock.html').read_text(encoding='utf8')
+        rule = re.search(r'main\{[^}]*\}', lock)[0]
+        self.assertIn('box-sizing:border-box', rule)        # 92vw has to hold the padding too
+        self.assertIn('92vw', rule)
+
+
+class Details(unittest.TestCase):
+    """The small things every screen shares: saving shown on the button, checks on leaving a field, keypad, font."""
+    def text(self, name):
+        return (WEB / name).read_text(encoding='utf-8')
+
+    def test_number_fields_open_a_number_keypad(self):
+        for file in sorted([*WEB.glob('*.js'), WEB / 'index.html']):
+            for tag in re.findall(r'<input\b[^>]*type="number"[^>]*', file.read_text(encoding='utf-8')):
+                if 'min="-' not in tag:                # a telephone keypad has no minus sign
+                    self.assertIn('inputmode="', tag, f'{file.name}: {tag}')
+
+    def test_form_js_comes_before_whatever_saves(self):
+        for name in ('index.html', 'lock.html', 'welcome.html'):
+            first = re.search(r'<script src="/?([a-z0-9-]+\.js)', self.text(name))
+            self.assertEqual(first[1], 'form.js', name)
+
+    def test_the_page_shows_itself_even_without_scripts(self):
+        self.assertIn('<body class="booting">', self.text('index.html'))
+        self.assertRegex(self.text('style.css'), r'body\.booting>\*\{visibility:hidden;animation:boot-show 0s [\d.]+s forwards\}')
+
+    def test_the_font_ships_with_its_licence(self):
+        self.assertIn('SIL Open Font License', (WEB / 'fonts/SUIT-LICENSE.txt').read_text(encoding='utf-8'))
+        self.assertEqual((WEB / 'fonts/SUIT-Variable.woff2').read_bytes()[:4], b'wOF2')
+        for name in ('ui.css', 'lock.html'):
+            self.assertIn("url('/fonts/SUIT-Variable.woff2?v=2')", self.text(name))
 
 if __name__ == '__main__':
     unittest.main()

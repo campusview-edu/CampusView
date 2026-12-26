@@ -2,6 +2,7 @@
 import re
 import sys
 import unittest
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -52,6 +53,12 @@ class Api(Base):
         self.assertEqual(admin.post('/api/devices/furniture', {'room': 'bad room', 'items': []})[0], 400)
         status, out = admin.post('/api/devices/furniture', {'room': ROOM, 'items': []})
         self.assertNotIn(ROOM, out['rooms'])
+
+    def test_the_font_is_kept_by_the_browser(self):
+        with urllib.request.urlopen(f'http://127.0.0.1:{self.port}/fonts/SUIT-Variable.woff2?v=2') as r:
+            self.assertEqual(r.headers['Content-Type'], 'font/woff2')
+            self.assertIn('immutable', r.headers['Cache-Control'])
+        self.assertEqual(self.client().get('/fonts/SUIT-LICENSE.txt')[0], 404)
 
     def test_props_are_served_only_from_known_folders(self):
         c = self.client()

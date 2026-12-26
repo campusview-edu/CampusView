@@ -401,7 +401,7 @@ namespace CampusTray
             var row = Line(file, choose, send);
             row.Margin = new Padding(0, 12, 0, 0);
             Add(row);
-            Add(Ui.Text("PDF만, 20MB까지. 체크한 연수에 전에 올린 파일이 있으면 새 파일로 바뀝니다.", 9F, false, Ui.Muted));
+            Add(Ui.Text("PDF만, 20MB까지. 이 창에 파일을 끌어다 놓아도 됩니다. 체크한 연수에 전에 올린 파일이 있으면 새 파일로 바뀝니다.", 9F, false, Ui.Muted));
             var head = Ui.Text("내가 올린 파일", 9.5F, true, Ui.Ink);
             head.Margin = new Padding(0, 12, 0, 0);
             Add(head);
@@ -413,6 +413,16 @@ namespace CampusTray
             PerformAutoScale();
             PerformLayout();
             Picked();
+            AllowDrop = true;                                    // a PDF dragged from a folder, the same as [PDF 선택]
+            DragEnter += delegate(object s, DragEventArgs e) { e.Effect = choose.Enabled && Dropped(e) != null ? DragDropEffects.Copy : DragDropEffects.None; };
+            DragDrop += delegate(object s, DragEventArgs e) { string f = Dropped(e); if (choose.Enabled && f != null) { file.Text = f; Say("", false); } };
+        }
+
+        /// The one PDF being dragged, or null.
+        static string Dropped(DragEventArgs e)
+        {
+            var f = e.Data.GetData(DataFormats.FileDrop) as string[];
+            return f != null && f.Length == 1 && f[0].EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? f[0] : null;
         }
 
         protected override void Picked()

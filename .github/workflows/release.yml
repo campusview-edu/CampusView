@@ -22,7 +22,7 @@ jobs:
 
       - name: Automatic tests
         shell: pwsh
-        run: python -X utf8 -m unittest discover -s tests -v
+        run: python -X utf8 tests/run_all.py
 
       - name: Install Inno Setup
         shell: pwsh
@@ -36,6 +36,18 @@ jobs:
         run: |
           $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { "0.0.0-$($env:GITHUB_SHA.Substring(0,7))" }
           ./build/build.ps1 -School sample -Version $version -Test
+          "CAMPUSVIEW_VERSION=$version" >> $env:GITHUB_ENV
+
+      # 공개된 최신 버전 위에 방금 만든 설치 파일을 덮어 설치해 자료가 남는지 봅니다.
+      - name: Upgrade check (latest release to this build)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo $env:GITHUB_REPOSITORY --pattern '*-sample.exe' --dir old
+          if ($LASTEXITCODE -ne 0) { throw 'latest release not found' }
+          $old = (Get-ChildItem old/*.exe)[0].FullName
+          python -X utf8 build/check_install.py --old $old --new "out/CampusView-Setup-$env:CAMPUSVIEW_VERSION-sample.exe" --version $env:CAMPUSVIEW_VERSION
 
       - uses: actions/upload-artifact@v4
         with:

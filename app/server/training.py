@@ -303,7 +303,7 @@ def workbook(db, devices, collections):
     used, sheets = set(), []
     for c in collections:
         rows = [header] + [[p['id'], p['name'], p['dept'], p['position'], 'O' if p['submitted'] else '',
-                            ', '.join(p['courses']), p['uploadedAt'][:10]] for p in roster(db, c['id'])]
+                            ', '.join(p['courses']), staff.local_day(p['uploadedAt'])] for p in roster(db, c['id'])]
         sheets.append({'name': _sheet_name(c['title'], used), 'rows': rows, 'widths': [12, 12, 14, 10, 6, 40, 12]})
     return devices.write_xlsx(sheets)
 

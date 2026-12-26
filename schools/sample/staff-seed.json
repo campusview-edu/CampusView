@@ -9,7 +9,7 @@
    "homeroom": "",
    "extension": "201",
    "shoe": "A-01",
-   "workplace": "2층 교무실",
+   "workplace": "교무실",
    "active": true,
    "mobile": "010-0000-0001",
    "birthDate": "1975-03-14",
@@ -38,7 +38,7 @@
    "homeroom": "1-1",
    "extension": "202",
    "shoe": "A-02",
-   "workplace": "2층 교무실",
+   "workplace": "교무실",
    "active": true,
    "mobile": "010-0000-0002",
    "birthDate": "1988-07-02",
@@ -413,7 +413,7 @@
    "homeroom": "",
    "extension": "203",
    "shoe": "A-08",
-   "workplace": "2층 교무실",
+   "workplace": "교무실",
    "active": true,
    "mobile": "010-0000-0017",
    "birthDate": "1989-05-14",
@@ -734,10 +734,73 @@
    "managerId": "T004"
   },
   {
+   "name": "1-3 교실",
+   "kind": "일반교실",
+   "building": "본관",
+   "floor": "2층",
+   "use": "1학년 3반",
+   "capacity": 28,
+   "managerId": "T012"
+  },
+  {
+   "name": "2-1 교실",
+   "kind": "일반교실",
+   "building": "본관",
+   "floor": "2층",
+   "use": "2학년 1반",
+   "capacity": 28,
+   "managerId": "T006"
+  },
+  {
+   "name": "2-2 교실",
+   "kind": "일반교실",
+   "building": "본관",
+   "floor": "2층",
+   "use": "2학년 2반",
+   "capacity": 28,
+   "managerId": "T009"
+  },
+  {
+   "name": "2-3 교실",
+   "kind": "일반교실",
+   "building": "본관",
+   "floor": "2층",
+   "use": "2학년 3반",
+   "capacity": 28,
+   "managerId": "T013"
+  },
+  {
+   "name": "3-1 교실",
+   "kind": "일반교실",
+   "building": "본관",
+   "floor": "3층",
+   "use": "3학년 1반",
+   "capacity": 28,
+   "managerId": "T015"
+  },
+  {
+   "name": "3-2 교실",
+   "kind": "일반교실",
+   "building": "본관",
+   "floor": "3층",
+   "use": "3학년 2반",
+   "capacity": 28,
+   "managerId": "T020"
+  },
+  {
+   "name": "3-3 교실",
+   "kind": "일반교실",
+   "building": "본관",
+   "floor": "3층",
+   "use": "3학년 3반",
+   "capacity": 28,
+   "managerId": "T021"
+  },
+  {
    "name": "과학실",
    "kind": "특별실",
-   "building": "별관",
-   "floor": "1층",
+   "building": "본관",
+   "floor": "3층",
    "use": "과학 실험",
    "capacity": 30,
    "managerId": "T006"
@@ -745,7 +808,7 @@
   {
    "name": "컴퓨터실",
    "kind": "특별실",
-   "building": "별관",
+   "building": "본관",
    "floor": "3층",
    "use": "정보 수업",
    "capacity": 32,
@@ -754,17 +817,17 @@
   {
    "name": "음악실",
    "kind": "특별실",
-   "building": "별관",
-   "floor": "2층",
+   "building": "본관",
+   "floor": "3층",
    "use": "음악 수업",
    "capacity": 30,
    "managerId": "T012"
   },
   {
-   "name": "2층 교무실",
+   "name": "교무실",
    "kind": "교무·행정",
    "building": "본관",
-   "floor": "2층",
+   "floor": "1층",
    "use": "교무기획부"
   },
   {

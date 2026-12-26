@@ -278,9 +278,40 @@ class FirstViewAndLabels(unittest.TestCase):
 class Page(unittest.TestCase):
     def test_edit_panel_sits_right_above_the_3d_canvas_and_versions_were_raised(self):
         index = (WEB / 'index.html').read_text(encoding='utf-8')
-        self.assertLess(index.index('id="solidPanel"'), index.index('id="bar3d"'))
-        for needle in ('style.css?v=17', 'app.js?v=40', 'devices-map.js?v=8', 'map3d.js?v=10'):
+        self.assertLess(index.index('id="solidPanel"'), index.index('id="stage3d"'))
+        for needle in ('style.css?v=29', 'app.js?v=52', 'devices-map.js?v=22', 'map3d.js?v=21', 'place.js?v=4'):
             self.assertIn(needle, index)
+
+    def test_recall_lives_in_the_add_window_and_stays_usable_there(self):
+        """「CCTV 등록」 창이 열려 있으면 editBusy()가 참이므로, 창 안의 번호로 놓기는 editBusy()로 막으면 안 된다."""
+        index = (WEB / 'index.html').read_text(encoding='utf-8')
+        window = index[index.index('<dialog id="editor">'):]
+        self.assertLess(window.index('id="cameraRecall"'), window.index('</dialog>'))
+        self.assertEqual(window.count('form="cameraRecallForm"'), 4)
+        app = (WEB / 'app.js').read_text(encoding='utf-8')
+        body = app[app.index('function recallCamera()'):app.index("$('recallNumber').oninput")]
+        self.assertNotIn('editBusy()', body)
+        line = next(x for x in app.splitlines() if "'recallNumber','recallBuilding'" in x)
+        self.assertNotIn('editBusy()', line)
+
+    def test_editors_dock_beside_the_map(self):
+        """입력 칸이 지도를 밀어 내리지 않게 네 편집 칸 모두 지도 바로 앞의 .edit-dock이어야 한다."""
+        index = (WEB / 'index.html').read_text(encoding='utf-8')
+        for name in ('sitePanel', 'layoutPanel', 'interiorPanel', 'solidPanel'):
+            self.assertIn(f'<section id="{name}" class="edit-dock" hidden', index)
+        css = (WEB / 'ui.css').read_text(encoding='utf-8')
+        self.assertIn('.viewer>.edit-dock:not([hidden])~.canvas-wrap{grid-column:2', css)
+
+    def test_everything_above_the_map_shares_one_bar(self):
+        """보는 방식·층·보기 단추는 한 줄, 편집 단추는 관리자 전용 상자, 「끌어서 배치」도 그 안에."""
+        index = (WEB / 'index.html').read_text(encoding='utf-8')
+        bar = index[index.index('class="viewer-bar"'):index.index('id="sitePanel"')]
+        for needle in ('id="floorLayers"', 'id="reset"', 'id="bar3d"', 'id="explode3d"', 'class="edit-tools" data-admin-only'):
+            self.assertIn(needle, bar)
+        tools = bar[bar.index('class="edit-tools"'):]
+        for needle in ('id="add"', 'id="editSite"', 'id="editInterior"', 'id="editLayout"', 'id="undo"'):
+            self.assertIn(needle, tools)
+        self.assertIn("querySelector('.edit-tools').prepend(start)", (WEB / 'place.js').read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':

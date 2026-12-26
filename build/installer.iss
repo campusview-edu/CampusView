@@ -56,6 +56,7 @@ Source: "*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubd
 Name: "{group}\현황판 시작 (이 PC에서만)"; Filename: "{app}\01-Start-Local.cmd"; WorkingDir: "{app}"
 Name: "{group}\현황판 시작 (학교망 공유)"; Filename: "{app}\02-Start-LAN.cmd"; WorkingDir: "{app}"
 Name: "{group}\자료 백업"; Filename: "{app}\03-Backup.cmd"; WorkingDir: "{app}"
+Name: "{group}\백업 되돌리기"; Filename: "{app}\05-Restore.cmd"; WorkingDir: "{app}"
 Name: "{group}\사용설명서"; Filename: "{app}\MANUAL-KO.html"
 Name: "{group}\설치·운영 안내"; Filename: "{app}\INSTALL-KO.txt"
 Name: "{group}\현황판 열기 (브라우저)"; Filename: "{app}\Open-CampusView.url"

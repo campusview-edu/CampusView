@@ -13,7 +13,7 @@
   const save = settings => ui.act(async () => { await call('/api/hours/settings', { settings }); r = await call('/api/hours/report'); draw(); toast('저장하고 다시 셌습니다.'); });
   const dateText = iso => { const d = new Date(iso + 'T00:00'); return `${d.getMonth() + 1}월 ${d.getDate()}일(${'일월화수목금토'[d.getDay()]})`; };
   const signed = n => (n > 0 ? '+' + n : String(n));
-  const diff = n => (n < 0 ? `<span class="ui-pill bad">${-n}시간 부족</span>` : `<span class="ui-pill good">${n ? `${n}시간 남음` : '맞음'}</span>`);
+  const diff = n => (n < 0 ? `<span class="ui-pill bad">${-n}시간 부족</span>` : (n ? `${n}시간 남음` : '맞음'));
   const table = (head, body) => `<div class="ui-scroll"><table class="ui-table"><thead><tr>${head.map(([t, num]) => `<th${num ? ' class="num"' : ''}>${t}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
   const num = v => `<td class="num">${v}</td>`;
 
@@ -25,7 +25,7 @@
     }
     if (!r.ready) { ui.body.innerHTML = '<section class="ui-section"><p class="ui-empty">확정된 시간표가 없어 시수를 셀 수 없습니다. 시간표 담당 선생님이 시간표를 확정하면 여기에 나옵니다.</p></section>'; return; }
     if (tab === 'set' && !r.canManage) tab = 'rows';
-    ui.body.innerHTML = `${r.warnings.map(w => `<p class="notice">${h(w)}</p>`).join('')}
+    ui.body.innerHTML = `${r.warnings.length ? `<div class="notice">${r.warnings.map(w => `<p>${h(w)}</p>`).join('')}</div>` : ''}
       <div class="ui-tabs" role="tablist">${TABS.filter(([k]) => k !== 'set' || r.canManage).map(([k, t]) => `<button type="button" role="tab" aria-selected="${k === tab}" data-tab="${k}">${t}${k === 'check' && r.check.length ? ` <small>${r.check.length}</small>` : ''}</button>`).join('')}</div>
       ${({ rows: rowsTab, days: daysTab, teachers: teachersTab, check: checkTab, set: setTab })[tab]()}`;
   }
@@ -44,8 +44,8 @@
       ${table([['학년'], ['등교일', 1], ['수업한 날', 1], ['수업 없는 날', 1], ...week.map(d => [d, 1]), ...(need ? [[`기준 ${need}일`, 1]] : [])],
         r.days.map(d => `<tr><td>${d.grade}학년</td>${num(d.schoolDays)}${num(d.lessonDays)}${num(d.noLesson)}${week.map((_, i) => num(`${d.byWeekday[i]} (${d.aheadByWeekday[i]})`)).join('')}${need ? `<td class="num ${d.diff < 0 ? 'bad' : ''}">${signed(d.diff)}일</td>` : ''}</tr>`).join(''))}</section>`;
   }
-  const teachersTab = () => `<section class="ui-section"><h2>교사별 학기 시수</h2><p>승인된 교체와 보강까지 넣어 센 시수입니다.</p>
-      ${table([['교사'], ['한 시수', 1], ['남은 시수', 1], ['학기 합계', 1]], r.teachers.map(t => `<tr><td>${h(t.name)}</td>${num(t.done)}${num(t.left)}${num(t.total)}</tr>`).join(''))}</section>`;
+  const teachersTab = () => `<section class="ui-section"><h2>교사별 학기 시수</h2><p>승인된 교체와 보강까지 넣어 센 시수입니다. 「그중 보강」은 이번 학기에 승인된 보강 횟수(한 교시 = 1회)이며 학기 합계에 이미 들어 있습니다. 수당은 계산하지 않습니다.</p>
+      ${table([['교사'], ['한 시수', 1], ['남은 시수', 1], ['학기 합계', 1], ['그중 보강', 1]], r.teachers.map(t => `<tr><td>${h(t.name)}</td>${num(t.done)}${num(t.left)}${num(t.total)}${num(`${t.covers}회`)}</tr>`).join(''))}</section>`;
 
   // 학사일정만으로는 알 수 없는 날(시험 첫날 오후 수업, 행사 날 단축 수업 등)을 사람이 정합니다
   function checkTab() {
@@ -65,10 +65,10 @@
     r.rows.forEach(x => { const k = `${x.cls.split('-')[0]}|${x.subject}`; if (!seen.has(k) || seen.get(k) < x.weekly) seen.set(k, x.weekly); });
     const cats = (key, title, note) => `<fieldset><legend>${title} <small>${note}</small></legend><div class="ui-checks">${CATEGORIES.map(c => `<label><input type="checkbox" name="${key}" value="${c}" ${s[key].includes(c) ? 'checked' : ''}>${c}</label>`).join('')}</div></fieldset>`;
     return `<form class="ui-section ui-form" id="hrSet"><div class="ui-fields"><label class="ui-field">학기 시작<input type="date" name="from" required value="${s.from}"></label><label class="ui-field">학기 끝<input type="date" name="to" required value="${s.to}"></label>
-        <label class="ui-field">기준 주수 <small>과목 기준 = 주당 시수 × 주수</small><input type="number" name="weeks" min="1" max="30" required value="${s.weeks}"></label><label class="ui-field">기준 수업일수 <small>0이면 비교하지 않음</small><input type="number" name="schoolDays" min="0" max="220" required value="${s.schoolDays}"></label></div>
+        <label class="ui-field">기준 주수 <small>과목 기준 = 주당 시수 × 주수</small><input type="number" inputmode="numeric" name="weeks" min="1" max="30" required value="${s.weeks}"></label><label class="ui-field">기준 수업일수 <small>0이면 비교하지 않음</small><input type="number" inputmode="numeric" name="schoolDays" min="0" max="220" required value="${s.schoolDays}"></label></div>
       ${cats('offCategories', '쉬는 날', '수업일수에서 뺍니다')}${cats('noLessonCategories', '수업 없는 날', '수업일수에는 넣고 시수에서 뺍니다')}
       <fieldset><legend>과목별 기준 시수 <small>비워 두면 주당 시수 × 주수로 셉니다</small></legend>${table([['학년'], ['과목'], ['주당', 1], ['기준 시수']],
-        [...seen].map(([k, w]) => { const [g, sub] = k.split(/\|(.*)/s); return `<tr><td>${g}학년</td><td>${h(sub)}</td>${num(w)}<td><input type="number" min="0" max="400" data-target="${h(k)}" value="${s.targets[k] ?? ''}" placeholder="${w * s.weeks}" aria-label="${g}학년 ${h(sub)} 기준 시수"></td></tr>`; }).join(''))}</fieldset>
+        [...seen].map(([k, w]) => { const [g, sub] = k.split(/\|(.*)/s); return `<tr><td>${g}학년</td><td>${h(sub)}</td>${num(w)}<td><input type="number" inputmode="numeric" min="0" max="400" data-target="${h(k)}" value="${s.targets[k] ?? ''}" placeholder="${w * s.weeks}" aria-label="${g}학년 ${h(sub)} 기준 시수"></td></tr>`; }).join(''))}</fieldset>
       <div class="ui-bar end"><button class="primary">저장하고 다시 세기</button></div></form>`;
   }
 

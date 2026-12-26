@@ -167,13 +167,13 @@ def calendar(db, s, grades, days_per_week):
 
 # ------------------------------------------------------------------ counting
 def versions(db):
-    """Confirmed timetables by 기준일: [(base date, slots by weekday)], oldest first."""
+    """Confirmed timetables by 기준일, the planned one included: [(base date, slots by weekday)], oldest first."""
     out = []
-    for r in db.execute("SELECT * FROM tt_versions WHERE status IN ('current','past') ORDER BY COALESCE(base_date,''), id").fetchall():
+    for start, r in tt.line(db):
         by_day = {}
         for x in tt.slots_of(db, r['id']):
             by_day.setdefault(x['day'], []).append(x)
-        out.append((r['base_date'] or '', by_day))
+        out.append((start, by_day))
     return out
 
 
@@ -226,6 +226,10 @@ def report(db, s=None):
     for x in slots:
         for c in classes_of(x):
             weekly.setdefault((c, x['subject']), set()).add((x['day'], x['period']))
+    # The lessons above already hold the approved covers; this only says how many of them are covers.
+    covers = swaps.cover_counts(db, s['from'], s['to'])
+    for key, c in covers.items():
+        teachers.setdefault(key, {'key': key, 'name': c['name'], 'done': 0, 'left': 0})
     rows = []
     for c, subject in sorted(set(done) | set(left) | set(weekly), key=lambda k: (class_key(k[0]), k[1])):
         n_week, n_done, n_left = len(weekly.get((c, subject), ())), done.get((c, subject), 0), left.get((c, subject), 0)
@@ -248,7 +252,7 @@ def report(db, s=None):
     if laid[0][0] > s['from']:
         warnings.append(f'{laid[0][0]} 전에 쓰던 시간표가 남아 있지 않아, 그 전 날짜도 {laid[0][0]} 시간표로 셌습니다.')
     return {'ready': True, 'settings': s, 'today': t, 'classes': classes, 'grades': grades, 'rows': rows, 'days': days,
-            'teachers': sorted(({**v, 'total': v['done'] + v['left']} for v in teachers.values()), key=lambda v: v['name']),
+            'teachers': sorted(({**v, 'total': v['done'] + v['left'], 'covers': covers.get(v['key'], {}).get('count', 0)} for v in teachers.values()), key=lambda v: v['name']),
             'check': check, 'warnings': warnings, 'short': sum(1 for r in rows if r['diff'] < 0), 'weekdays': tts['days']}
 
 
@@ -267,11 +271,11 @@ def export_xlsx(r):
     days = [[(title, 7)], [(h, 1) for h in ['학년', '수업일수', '수업하는 날', '수업 없는 날'] + [f'{n}요일' for n in names]]]
     for d in r['days']:
         days.append([(str(v), 2) for v in [f'{d["grade"]}학년', d['schoolDays'], d['lessonDays'], d['noLesson'], *d['byWeekday']]])
-    people = [[(title, 7)], [(h, 1) for h in ('교사', '한 수업', '남은 수업', '합계')]]
-    people += [[(str(v), 2) for v in (p['name'], p['done'], p['left'], p['total'])] for p in r['teachers']]
+    people = [[(title, 7)], [(h, 1) for h in ('교사', '한 수업', '남은 수업', '합계', '그중 보강')]]
+    people += [[(str(v), 2) for v in (p['name'], p['done'], p['left'], p['total'], p['covers'])] for p in r['teachers']]
     return tt.write_xlsx([sheet('학급별 시수', body, [8, 16, 8, 10, 10, 8, 8, 8, 22], (2, 2)),
                           sheet('수업일', days, [8, 10, 12, 13] + [8] * len(names), (0, 0)),
-                          sheet('교사별 시수', people, [12, 10, 10, 8], (0, 0))])
+                          sheet('교사별 시수', people, [12, 10, 10, 8, 10], (0, 0))])
 
 
 # ------------------------------------------------------------------ requests

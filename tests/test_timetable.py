@@ -9,8 +9,10 @@ import io
 import json
 import re
 import shutil
+import sqlite3
 import unittest
 import zipfile
+from datetime import date
 
 from test_staff import REPO, Base, INITIAL, load, stage
 
@@ -44,6 +46,16 @@ class TimetableBase(Base):
         cls.tmp = Path(tempfile.mkdtemp(prefix='campusview-tt-test-'))
         stage_with_timetable(cls.tmp)
         cls.start()
+
+    @classmethod
+    def start(cls):
+        """These tests look at the contents as a visitor, so the sample school is opened to everyone (the default is staff only)."""
+        super().start()
+        cls.server_mod.timetable.TODAY = date(2027, 3, 9)
+        with cls.httpd.store.connect() as db:
+            wanted = {**cls.server_mod.timetable.settings(db), 'visibility': 'all'}
+            db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)', (cls.server_mod.timetable.KEY, json.dumps(wanted, ensure_ascii=False)))
+            db.commit()
 
     def manage(self, c=None):
         c = c or self.admin()
@@ -252,6 +264,35 @@ class SampleTimetable(TimetableBase):
         self.assertGreater(tt._row_height([('', 1), ('가\n나\n다\n라', 2)], [10, 16]), 4 * 14)
 
 
+class LateRoster(TimetableBase):
+    def test_a_teacher_who_joins_the_roster_later_finds_their_lessons(self):
+        a = self.admin()
+        rows = [['교사', '요일', '교시', '반', '과목'], ['김가람', '월', '1', '1-1', '국어'], ['고은결', '월', '1', '1-2', '한문'], ['도하나', '월', '2', '1-2', '일본어']]
+        draft = self.upload(a, workbook(('목록', rows, [])))[1]['draft']
+        self.assertEqual(draft['unknownTeachers'], ['고은결', '도하나'])
+
+        def linked():
+            with self.httpd.store.connect() as db:
+                return {r['teacher']: r['teacher_id'] for r in db.execute('SELECT teacher, teacher_id FROM tt_slots WHERE version_id=?', (draft['version']['id'],))}
+
+        def join(name, subject):
+            status, out = a.post('/api/staff/admin/save', {'kind': 'staff', 'item': {'name': name, 'subject': subject}})
+            self.assertEqual(status, 200, out)
+            return out['id']
+        first = join('고은결', '한문')                      # between the upload and the confirmation
+        status, out = a.post('/api/timetable/confirm', {'versionId': draft['version']['id'], 'baseDate': '2027-03-02', 'label': '새 학기'})
+        self.assertEqual(status, 200, out)
+        self.assertEqual(linked(), {'김가람': 'T001', '고은결': first, '도하나': ''})
+        with self.httpd.store.connect() as db:
+            self.assertTrue(db.execute("SELECT 1 FROM rm_news WHERE tag='timetable' AND staff_id=?", (first,)).fetchone())
+        second = join('도하나', '일본어')                   # after the confirmation
+        self.assertEqual(linked(), {'김가람': 'T001', '고은결': first, '도하나': second})
+        # someone who left does not hand their lessons to the next person of that name
+        self.assertEqual(a.post('/api/staff/admin/delete', {'kind': 'staff', 'id': second})[0], 200)
+        join('도하나', '체육')
+        self.assertEqual(linked()['도하나'], '')
+
+
 class ImportFlow(TimetableBase):
     def export(self):
         status, body = self.client().get('/api/timetable/export.xlsx')
@@ -289,6 +330,11 @@ class ImportFlow(TimetableBase):
         vid = draft['version']['id']
         status, out = a.post('/api/timetable/confirm', {'versionId': vid, 'baseDate': '2027-03-09', 'label': '3월 2주 시간표'})
         self.assertEqual(status, 200, out)
+        db = sqlite3.connect(self.db_path)
+        told = db.execute("SELECT staff_id, title, note FROM rm_news WHERE tag='timetable'").fetchall()
+        db.close()
+        self.assertEqual([(who, title) for who, title, _ in told], [('T001', '내 시간표가 바뀌었습니다')], 'only the teacher whose lessons changed')
+        self.assertIn('3월 9일부터', told[0][2])
         data = self.client().get('/api/timetable/data')[1]
         self.assertEqual(data['version']['id'], vid)
         self.assertEqual(len(data['changed']['class']), 2)
@@ -392,6 +438,7 @@ class Permissions(TimetableBase):
         a.post('/api/timetable/settings', {'settings': {'managers': [], 'length': 50}})
 
     def test_visibility_staff_only(self):
+        self.assertEqual(self.server_mod.timetable.default_settings()['visibility'], 'staff', 'a new school shows timetables to staff only')
         a = self.admin()
         self.assertEqual(a.post('/api/timetable/settings', {'settings': {'visibility': 'staff'}})[0], 200)
         try:

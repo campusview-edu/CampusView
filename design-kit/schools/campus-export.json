@@ -1,0 +1,22 @@
+{
+  "schema": "campusview-v3",
+  "cameras": [],
+  "structure": {
+    "site": { "x": 0, "y": 0, "w": 130, "d": 120 },
+    "buildings": [
+      { "id": "main", "name": "본관", "x": 20, "y": 20, "w": 56, "d": 14, "fs": [1, 2, 3, 4, 5, 6, 7, 8], "bf": 1, "fill": "#e3e8cd" },
+      { "id": "wing", "name": "본관 날개동", "x": 20, "y": 34, "w": 14, "d": 26, "fs": [1, 2, 3], "bf": 0, "fill": "#e3e8cd" },
+      { "id": "hall", "name": "강당동", "x": 88, "y": 20, "w": 30, "d": 24, "fs": [1, 2], "bf": 2, "fill": "#e7e5c5" }
+    ],
+    "connections": [{ "id": "bridge", "name": "공중 통로", "from": "main", "to": "hall", "x": 76, "y": 24, "w": 12, "d": 3, "fs": [2] }],
+    "facilities": [{ "id": "field", "type": "field", "name": "운동장", "x": 42, "y": 62, "w": 60, "d": 40 }]
+  },
+  "interiors": {
+    "main:1": [{ "id": "c", "name": "복도", "type": "corridor", "x": 0, "y": 67, "w": 100, "d": 33 }, { "id": "r1", "name": "행정실", "type": "office", "x": 0, "y": 0, "w": 30, "d": 67 }, { "id": "r2", "name": "교무실", "type": "office", "x": 30, "y": 0, "w": 40, "d": 67 }, { "id": "s", "name": "중앙 계단", "type": "stairs", "x": 70, "y": 0, "w": 10, "d": 67 }, { "id": "r3", "name": "도서관", "type": "classroom", "x": 80, "y": 0, "w": 20, "d": 67 }],
+    "main:8": [{ "id": "c", "name": "복도", "type": "corridor", "x": 0, "y": 67, "w": 100, "d": 33 }, { "id": "r1", "name": "과학실", "type": "classroom", "x": 0, "y": 0, "w": 50, "d": 67 }, { "id": "r2", "name": "과학실", "type": "classroom", "x": 50, "y": 0, "w": 50, "d": 67 }],
+    "main:-1": [{ "id": "r1", "name": "기계실", "type": "classroom", "x": 0, "y": 0, "w": 50, "d": 100 }, { "id": "r2", "name": "문서고", "type": "classroom", "x": 50, "y": 0, "w": 50, "d": 100 }],
+    "wing:2": [{ "id": "r1", "name": "학생 자치 활동 및 동아리 지원 다목적 학습 공간", "type": "classroom", "x": 0, "y": 0, "w": 100, "d": 100 }],
+    "hall:1": [{ "id": "r1", "name": "강당", "type": "classroom", "x": 0, "y": 0, "w": 100, "d": 100 }],
+    "hall:-2": [{ "id": "r1", "name": "지하주차장", "type": "classroom", "x": 0, "y": 0, "w": 100, "d": 100 }]
+  }
+}

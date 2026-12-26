@@ -9,7 +9,7 @@ import json
 import tempfile
 import unittest
 import zipfile
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from xml.dom import minidom
 
@@ -82,6 +82,14 @@ class Requests(SwapBase):
         self.assertTrue(partners, out)
         return partners[0]
 
+    def test_the_week_names_its_days_off(self):
+        friday = (date.fromisoformat(MON) + timedelta(days=4)).isoformat()
+        boss = self.admin()
+        save = lambda **item: self.assertEqual(boss.post('/api/staff/admin/save', {'kind': 'event', 'item': item})[0], 200)
+        save(title='가상 기념일', start=friday, category='공휴일')
+        save(title='1학년 가상 휴업', start=MON, category='휴업일', note="대상: 1학년")
+        self.assertEqual(self.week()['off'], {friday: '가상 기념일'})        # only some grades: still a school day
+
     def test_clash_is_refused_on_the_practice_timetable(self):
         c = self.teacher('T004')
         # 김가람 teaches 1-3 in period 1 on Monday, so swapping 1-1 period 1 with 김가람's period 3 would clash.
@@ -117,6 +125,9 @@ class Requests(SwapBase):
         # Teachers cannot approve; the administrator approves several at once with one result each.
         self.assertEqual(c.post('/api/swaps/approve', {'bundleIds': [bid]})[0], 403)
         a = self.admin()
+        news = lambda who: [n for n in who.get('/api/reminders/me')[1]['alerts'] if n.get('news')]
+        for who in (c, partner, stranger):                      # left over from the other tests of this class
+            who.post('/api/reminders/ack', {'keys': [n['key'] for n in news(who)]})
         status, out = a.post('/api/swaps/approve', {'bundleIds': [bid, 999]})
         self.assertEqual(status, 200, out)
         self.assertEqual([r['ok'] for r in out['results']], [True, False])
@@ -124,6 +135,20 @@ class Requests(SwapBase):
         self.assertEqual(len(changes), 2)
         self.assertTrue(any(ch['date'] == MON and ch['period'] == 1 and ch['afterId'] == p['teacherId'] for ch in changes))
         self.assertEqual(self.week(NEXT_MON)['changes'], [], 'a one-off swap does not repeat')
+        # Both teachers are told, on the web and in the tray; nobody else is. Reading it once is enough.
+        [mine] = news(c)
+        self.assertEqual(mine['title'], '시간표가 바뀌었습니다')
+        self.assertIn('1교시 1-1', mine['note'])
+        self.assertIn('선생님이 대신합니다', mine['note'])
+        self.assertIn('새로 맡은 수업입니다', mine['note'])
+        self.assertEqual(len(news(partner)), 1)
+        self.assertEqual(news(stranger), [])
+        me = c.get('/api/reminders/me')[1]
+        self.assertEqual(me['count'], len([x for x in me['alerts'] if not x['acked']]))
+        stranger.post('/api/reminders/ack', {'keys': [mine['key']]})
+        self.assertEqual(len(news(c)), 1, 'only the receiver can dismiss it')
+        self.assertEqual(c.post('/api/reminders/ack', {'keys': [mine['key']]})[0], 200)
+        self.assertEqual(news(c), [])
 
         status, form = c.get(f'/api/swaps/form.xlsx?id={bid}')
         self.assertEqual(status, 200)
@@ -142,6 +167,12 @@ class Requests(SwapBase):
         status, out = a.post('/api/swaps/revoke', {'bundleId': bid, 'note': '시험'})
         self.assertEqual(status, 200, out)
         self.assertEqual(self.week()['changes'], [])
+        self.assertEqual([n['title'] for n in news(c)], ['수업 교체가 취소되었습니다'])
+        self.assertIn('원래대로 수업합니다', news(c)[0]['note'])
+        [one] = news(partner)
+        self.assertEqual(one['title'], '수업 교체가 취소되었습니다', 'the unread notice of the approval is replaced')
+        self.assertEqual(partner.post('/api/reminders/done', {'id': one['id'], 'done': True})[0], 200, 'an older tray sends done')
+        self.assertEqual(news(partner), [])
 
     def test_decline_sends_back_for_fixing(self):
         c = self.teacher('T004')
