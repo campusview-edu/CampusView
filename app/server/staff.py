@@ -417,7 +417,7 @@ def get(handler, db, path):
             info['vaultProblem'] = handler.store.staff_vault_problem
             seeded = db.execute("SELECT value FROM settings WHERE key='staffSeeded'").fetchone()
             sample = json.loads(seeded['value']) if seeded else {}
-            info['leaving'] = leaving(db)
+            info['leaving'], info['onLeave'] = leaving(db), on_leave(db)
             info['sampleCount'] = len(sample.get('staff', [])) + len(sample.get('records', []))
         return handler.reply(200, info)
     if path == '/api/staff/names':
@@ -544,7 +544,7 @@ def parse_import(db, rows, separate=()):
     if 'name' not in keys:
         raise ValueError('첫 줄에 「이름」 열이 있어야 합니다.')
     existing = {r['id']: json.loads(r['payload']) for r in db.execute('SELECT id, payload FROM staff')}
-    out, used, going = [], {}, leaving(db)
+    out, used, going, away = [], {}, leaving(db), on_leave(db)
     named = [(n, {k: cells[i].strip() for i, k in enumerate(keys) if k and i < len(cells) and cells[i].strip()})
              for n, cells in enumerate(rows[1:], start=2)]
     named = [(n, item) for n, item in named if item.get('name')]
@@ -578,7 +578,7 @@ def parse_import(db, rows, separate=()):
         if moved is not None:
             entry['moved'] = {'from': moved, 'to': item.get('dept', '')}
         if entry['update'] and existing[sid].get('active') is False:
-            entry['back'] = True        # on the list again, so working again
+            entry['away' if sid in away else 'back'] = True        # on the list again, so working again; 휴직 stays until 복직
         if entry['update'] and sid in going:
             entry['leaving'] = going[sid]
         if entry['update'] and 'homeroom' in keys and not item.get('homeroom') and existing[sid].get('homeroom'):
@@ -599,6 +599,7 @@ def absent(db, plan):
 # ------------------------------------------------------------------ people who leave on a later day
 # A new year's list goes up in February, but whoever leaves works until the last day: {교직원코드: first day without them}.
 LEAVING = 'staffLeaving'
+ON_LEAVE = 'staffOnLeave'       # codes of those who come back (휴직); the others who are not working have left
 TODAY = None                    # tests set a date
 
 
@@ -616,10 +617,48 @@ def _keep_leaving(db, plan):
     db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)', (LEAVING, _dump(plan)))
 
 
-def stay(db, sid):
+def on_leave(db):
+    """Administrators only, like leaving()."""
+    row = db.execute('SELECT value FROM settings WHERE key=?', (ON_LEAVE,)).fetchone()
+    return json.loads(row['value']) if row else []
+
+
+def _mark_leave(db, sid, yes):
+    now_on = on_leave(db)
+    if (sid in now_on) != yes:
+        db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)', (ON_LEAVE, _dump(sorted(set(now_on) ^ {sid}))))
+
+
+def _drop_day(db, sid):
     plan = leaving(db)
     if plan.pop(sid, None):
         _keep_leaving(db, plan)
+
+
+def stay(db, sid):
+    _drop_day(db, sid)
+    _mark_leave(db, sid, False)
+
+
+def first_day(value):
+    """The first day somebody is away, as the administrator typed it (nothing: today)."""
+    day = value or today().isoformat()
+    if not isinstance(day, str) or not DATE.fullmatch(day) or day > (today() + timedelta(days=366)).isoformat():
+        raise ValueError('쉬거나 떠나는 날은 1년 안의 날짜로 적으세요.')
+    try:
+        date.fromisoformat(day)
+    except ValueError:
+        raise ValueError('쉬거나 떠나는 날의 날짜가 올바르지 않습니다.') from None
+    return day
+
+
+def _set_active(db, by, sid, active):
+    old = json.loads(db.execute('SELECT payload FROM staff WHERE id=?', (sid,)).fetchone()['payload'])
+    new = {**old, 'active': active}
+    db.execute('UPDATE staff SET payload=?, updated_at=?, updated_by=? WHERE id=?', (_dump(new), now(), by, sid))
+    if not active:
+        db.execute('DELETE FROM staff_sessions WHERE staff_id=?', (sid,))
+    log_change(db, by, 'staff', sid, '수정', old, new)
 
 
 def turn(db):
@@ -632,12 +671,8 @@ def turn(db):
     for sid in [s for s, d in plan.items() if d <= day]:
         del plan[sid]
         row = db.execute('SELECT payload FROM staff WHERE id=?', (sid,)).fetchone()
-        old = json.loads(row['payload']) if row else {}
-        if row and old.get('active') is not False:
-            new = {**old, 'active': False}
-            db.execute('UPDATE staff SET payload=?, updated_at=?, updated_by=? WHERE id=?', (_dump(new), now(), '(자동)', sid))
-            db.execute('DELETE FROM staff_sessions WHERE staff_id=?', (sid,))
-            log_change(db, '(자동)', 'staff', sid, '수정', old, new)
+        if row and json.loads(row['payload']).get('active') is not False:
+            _set_active(db, '(자동)', sid, False)
     _keep_leaving(db, plan)
     db.commit()
 
@@ -821,10 +856,34 @@ def mutate(handler, db, path, data):
             sid = data.get('staffId')
             if not isinstance(sid, str) or sid not in leaving(db):
                 return handler.fail(404, '떠날 예정으로 적힌 분이 아닙니다. 화면을 다시 열어 주세요.')
-            log_change(db, by, 'staff', sid, '퇴직·전출 예정 취소', {}, {})
+            log_change(db, by, 'staff', sid, '휴직·퇴직·전출 예정 취소', {}, {})
             stay(db, sid)
             db.commit()
-            return handler.reply(200, {'leaving': leaving(db)})
+            return handler.reply(200, {'leaving': leaving(db), 'onLeave': on_leave(db)})
+        if path == '/api/staff/admin/leave':
+            sid, back = data.get('staffId'), data.get('back') is True
+            row = db.execute('SELECT payload FROM staff WHERE id=?', (sid,)).fetchone() if isinstance(sid, str) else None
+            if not row or not isinstance(data.get('returns', False), bool):
+                return handler.fail(404, '교직원이 없습니다.')
+            if (json.loads(row['payload']).get('active') is False) != back:
+                return handler.fail(409, '이미 재직 중입니다.' if back else '이미 재직 중이 아닙니다. 화면을 다시 열어 주세요.')
+            if back:
+                _set_active(db, by, sid, True)
+                stay(db, sid)
+            else:
+                day, what = first_day(data.get('from')), '휴직' if data.get('returns') else '퇴직·전출'
+                _drop_day(db, sid)
+                _mark_leave(db, sid, bool(data.get('returns')))
+                if day > today().isoformat():
+                    _keep_leaving(db, {**leaving(db), sid: day})
+                    log_change(db, by, 'staff', sid, f'{day}부터 {what} 예정', {}, {})
+                else:
+                    _set_active(db, by, sid, False)
+            if timetable:
+                timetable.relink(db)
+            db.commit()
+            return handler.reply(200, {'leaving': leaving(db), 'onLeave': on_leave(db), 'lessons': timetable.lessons_of(db, sid) if timetable and not back else 0,
+                                       'emptyGrants': grants.empty(db) if grants else [], **public_data(db)})
         if path == '/api/staff/admin/clear-sample':
             row = db.execute("SELECT value FROM settings WHERE key='staffSeeded'").fetchone()
             sample = json.loads(row['value']) if row else {}
@@ -845,13 +904,7 @@ def mutate(handler, db, path, data):
             separate, left = data.get('separate') or [], data.get('left') or []
             if not isinstance(separate, list) or not all(type(n) is int for n in separate) or not isinstance(left, list) or not all(isinstance(i, str) for i in left):
                 return handler.fail(400, '입력 형식이 올바르지 않습니다.')
-            day = data.get('leftOn') or today().isoformat()
-            if not isinstance(day, str) or not DATE.fullmatch(day) or day > (today() + timedelta(days=366)).isoformat():
-                return handler.fail(400, '떠나는 날은 1년 안의 날짜로 적으세요.')
-            try:
-                date.fromisoformat(day)
-            except ValueError:
-                return handler.fail(400, '떠나는 날의 날짜가 올바르지 않습니다.')
+            day = first_day(data.get('leftOn'))
             later = day > today().isoformat()
             plan = parse_import(db, handler.devices.read_xlsx(blob), set(separate))
             missing = absent(db, plan)
@@ -880,15 +933,17 @@ def mutate(handler, db, path, data):
             if later and left:
                 _keep_leaving(db, {**leaving(db), **{sid: day for sid in left}})
                 for sid in dict.fromkeys(left):
+                    _mark_leave(db, sid, False)
                     log_change(db, by, 'staff', sid, f'{day}부터 퇴직·전출 예정', {}, {})
             for sid in [] if later else dict.fromkeys(left):
+                _mark_leave(db, sid, False)
                 r = db.execute('SELECT payload, secret FROM staff WHERE id=?', (sid,)).fetchone()
                 gone = {**json.loads(r['payload']), **(_secret(box, r['secret']) or {}), 'id': sid, 'active': False}
                 _store_staff(handler, db, box, by, gone, sid)
             if timetable:
                 timetable.relink(db)
             db.commit()
-            return handler.reply(200, {'applied': applied, 'left': len(set(left)), 'leaving': leaving(db), 'emptyGrants': grants.empty(db) if grants else [], **public_data(db)})
+            return handler.reply(200, {'applied': applied, 'left': len(set(left)), 'leaving': leaving(db), 'onLeave': on_leave(db), 'emptyGrants': grants.empty(db) if grants else [], **public_data(db)})
     except ValueError as e:
         db.rollback()
         return handler.fail(400, str(e))
@@ -1047,8 +1102,10 @@ def _store_staff(handler, db, box, by, item, sid=None):
         release(db, sid)
         db.execute('INSERT INTO staff VALUES(?,?,?,?,?,?,?,?)', (sid, _dump(pub), enc, None, None, None, now(), by))
     if pub.get('active') is False:
-        stay(db, sid)                             # gone already
+        _drop_day(db, sid)                        # gone already
         db.execute('DELETE FROM staff_sessions WHERE staff_id=?', (sid,))
+    elif old_pub and old_pub.get('active') is False:
+        _mark_leave(db, sid, False)               # working again
     log_change(db, by, 'staff', sid, '수정' if old else '등록', {**(old_pub or {}), **old_sec}, {**pub, **(sec or {})},
                [f for f, *_ in STAFF_SECRET])
     return sid

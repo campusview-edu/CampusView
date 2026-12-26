@@ -36,6 +36,7 @@ import json
 import re
 import zipfile
 import xml.etree.ElementTree as ET
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlsplit, parse_qs
@@ -815,6 +816,42 @@ def _subject_match(a, b):
     return bool(a and b and (a.startswith(b) or b.startswith(a)))
 
 
+def handed(s):
+    """Key in `names` of a lesson given to somebody with 「수업 넘기기」: the person was picked, not only the name."""
+    return f'{s["teacher"]}|{s.get("cls", "")}|{s["subject"]}|{s.get("block", "")}'          # maker.py asks before there are classes
+
+
+def lessons_of(db, sid):
+    """How many lessons the timetable in use has for somebody (the screen offers 「수업 넘기기」)."""
+    row = version(db, status='current')
+    return sum(x['teacherId'] == sid for x in slots_of(db, row['id'])) if row else 0
+
+
+def hand_over(db, row, who, parts):
+    """The lessons of a timetable with some of who's given to others: (slots, names, how many). parts: (class, subject, block) -> staff id."""
+    people = {p['id']: p['name'] for p in _staff_list(db)}
+    if not parts or any(not isinstance(v, str) or v not in people for v in parts.values()):
+        raise ValueError('수업을 받을 선생님을 교직원 명렬에서 고르세요.')
+    if who in parts.values():
+        raise ValueError('넘기는 선생님과 받는 선생님이 같습니다.')
+    given, count = {people[v] for v in parts.values()}, Counter(people.values())
+    names, out, seen, moved = json.loads(row['names']), [], set(), 0
+    for x in slots_of(db, row['id']):
+        to = parts.get((x['cls'], x['subject'], x['block'])) if (x['teacherId'] or x['teacher']) == who else None
+        if to:
+            x, moved = {**x, 'teacher': people[to], 'teacherId': to}, moved + 1
+            names[handed(x)] = to
+        elif x['teacherId'] and (x['teacher'] in given or count[x['teacher']] > 1):
+            names.setdefault(handed(x), x['teacherId'])          # a namesake keeps the lessons already linked
+        key = tuple(x[k] for k in ('day', 'period', 'cls', 'teacher', 'teacherId', 'subject', 'block'))
+        if key not in seen:                                      # both were in the same lesson before
+            seen.add(key)
+            out.append(x)
+    if not moved:
+        raise ValueError('넘길 수업이 없습니다. 화면을 다시 열어 주세요.')
+    return out, names, moved
+
+
 def match_teachers(db, slots, names):
     """Fill teacherId. names: {teacher name: staff id or ''} chosen in the preview for unresolved names.
     Returns (unknown names, {ambiguous name: [candidate staff]})."""
@@ -826,8 +863,9 @@ def match_teachers(db, slots, names):
         s['teacherId'] = ''
         if not s['teacher']:
             continue
-        if s['teacher'] in names:
-            s['teacherId'] = names[s['teacher']]
+        chosen = next((names[k] for k in (handed(s), s['teacher']) if k in names), None)
+        if chosen is not None:
+            s['teacherId'] = chosen
             continue
         cands = by_name.get(s['teacher'], [])
         if len(cands) == 1:
@@ -1247,6 +1285,26 @@ def mutate(handler, db, path, data):
             log(db, by, '가져오기', f'{name} ({source}, {len(found["slots"])}칸, {"·".join(found["layouts"])})')
             db.commit()
             return handler.reply(200, {'draft': preview(db, version(db, vid)), 'sheets': found['sheets'], 'periods': found['periods']})
+        if path == '/api/timetable/handover':
+            who, given = data.get('from'), data.get('parts')
+            if not isinstance(who, str) or not who or not isinstance(given, list) or len(given) > 300 or \
+                    any(not isinstance(g, dict) or any(not isinstance(g.get(k), str) for k in ('cls', 'subject', 'block', 'to')) for g in given):
+                return handler.fail(400, '수업 넘기기 형식이 올바르지 않습니다.')
+            db.execute('BEGIN IMMEDIATE')
+            row = version(db, data.get('versionId')) if type(data.get('versionId')) is int else None
+            if not row or row['status'] not in ('current', 'planned'):
+                raise LookupError('이 시간표는 이미 바뀌었습니다. 화면을 다시 열어 주세요.')
+            if version(db, status='draft') and data.get('replace') is not True:
+                db.rollback()
+                return handler.fail(409, '확정하지 않은 초안이 있습니다. 그 초안을 버리고 새로 만들지 확인해 주세요.')
+            slots, names, moved = hand_over(db, row, who, {(g['cls'], g['subject'], g['block']): g['to'] for g in given})
+            drop_drafts(db)
+            vid = _store_version(db, slots, 'draft', row['label'], '수업 넘기기', row['file_name'], ['수업 넘기기'],
+                                 ['NEIS 시간표에서도 선생님을 바꿔 주세요. 그대로 두면 다음에 NEIS 파일을 올릴 때 예전 이름으로 돌아갑니다.'], by, row['hours'])
+            _apply_names(db, vid, names)
+            log(db, by, '수업 넘기기', f'{row["label"]} · {moved}칸')
+            db.commit()
+            return handler.reply(200, {'moved': moved})
         if path == '/api/timetable/names':
             row = _draft(db, data)
             names = data.get('names')

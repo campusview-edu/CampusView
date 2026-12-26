@@ -89,7 +89,7 @@ def year(db):
     """{step of 새 학년 준비: what it still needs, or what is already waiting for its day}."""
     out, going, plan, lost = {}, staff.leaving(db), timetable.version(db, status='planned'), grants.empty(db)
     if going:
-        out['staff'] = f'{timetable._md(min(going.values()))}부터 {len(going)}명이 퇴직·전출로 빠지기로 되어 있습니다.' if len(set(going.values())) == 1 else f'{len(going)}명이 적어 둔 날에 퇴직·전출로 빠집니다.'
+        out['staff'] = f'{timetable._md(min(going.values()))}부터 {len(going)}명이 휴직·퇴직·전출로 빠지기로 되어 있습니다.' if len(set(going.values())) == 1 else f'{len(going)}명이 적어 둔 날에 휴직·퇴직·전출로 빠집니다.'
     if plan:
         out['timetable'] = f'{plan["label"]}: {timetable._md(plan["base_date"])}부터 쓰기로 예약했습니다.'
     if lost:

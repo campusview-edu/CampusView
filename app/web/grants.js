@@ -23,7 +23,7 @@
     const waits = c.id === 'cctv' && info.cctv !== 'picked';
     return `<div class="gr-cap"><h4>${h(c.name)}</h4><p class="hm-lead">${h(c.note)}</p>
       ${waits ? `<div class="ui-bar"><span>${CCTV[info.cctv]}</span><button type="button" data-gr-cctv="picked">고른 사람만 보게 바꾸기</button></div>` : `
-      <ul class="gr-who">${c.rules.map((r, i) => `<li>${h(r.label)}${r.count ? r.type === 'person' ? '' : ` <small>${r.count}명</small>` : ` <small class="st-lock">${r.type === 'person' ? '퇴직·전출' : '해당하는 분 없음'}</small>`}<button type="button" data-gr-del="${c.id}:${i}" aria-label="${h(r.label)} 권한 빼기">✕</button></li>`).join('') || '<li class="none">관리자만 할 수 있습니다</li>'}</ul>
+      <ul class="gr-who">${c.rules.map((r, i) => `<li>${h(r.label)}${r.count ? r.type === 'person' ? '' : ` <small>${r.count}명</small>` : ` <small class="st-lock">${r.type === 'person' ? '지금 재직 중이 아님' : '해당하는 분 없음'}</small>`}<button type="button" data-gr-del="${c.id}:${i}" aria-label="${h(r.label)} 권한 빼기">✕</button></li>`).join('') || '<li class="none">관리자만 할 수 있습니다</li>'}</ul>
       ${chooser(c)}
       ${c.rules.length ? `<details><summary>지금 권한이 있는 선생님 ${c.people.length}명</summary><p>${h(c.people.join(', ')) || '해당하는 선생님이 없습니다.'}</p></details>` : ''}
       ${c.id === 'cctv' ? '<button type="button" data-gr-cctv="staff">교직원 모두 보게 되돌리기</button>' : ''}`}</div>`;

@@ -292,7 +292,7 @@
     else if (kind === 'board') tab = 'board';
     else if (!target && myTeacher()) tab = 'mine';
     else if (!target && isAdmin() && tab === 'mine') tab = 'board';       // 관리자는 자기 시간표가 없으니 전체판부터
-    render();
+    return render();
   }
 
   function render() {
@@ -300,7 +300,7 @@
     if (tab === 'manage' && !data.canManage) tab = 'mine';
     if (tab === 'swap' && !canSwap()) tab = 'mine';
     renderTabs(); say('');
-    if (tab === 'manage') { renderManage().catch(e => say(e.message, true)); return; }
+    if (tab === 'manage') return renderManage().catch(e => say(e.message, true));
     if (tab === 'swap') { window.CampusSwaps.render(el('ttBody'), { say, data, reload: async () => { await load(true); renderTabs(); } }).catch(e => say(e.message, true)); return; }
     if (data.hidden) { el('ttBody').innerHTML = '<p>이 학교는 시간표를 교직원만 볼 수 있게 정했습니다. 「교직원 로그인」 후 다시 열어 주세요.</p>'; return; }
     if (!data.version) {
@@ -416,6 +416,7 @@
         CampusView에서 내려받은 엑셀은 「전체판」 시트만 다시 읽으니, 고칠 때는 전체판에서 고쳐 주세요.</p></div>
       ${manage.planned ? plannedView(manage.planned) : ''}
       <div id="ttDraft">${d ? draftView(d) : ''}</div>
+      ${cur ? `<details class="tt-box" id="ttHand"><summary><b>수업 넘기기</b> <span class="tt-note">휴직·복직이나 기간제 선생님 교대처럼 한 분의 수업을 다른 분이 이어받을 때</span></summary><div id="ttHandBox"></div></details>` : ''}
       <details class="tt-box"><summary><b>시간표 설정</b> <span class="tt-note">요일·교시 수·시작 시각·과목별 교실${manage.isAdmin ? '·볼 수 있는 사람·담당 선생님' : ''}</span></summary><div id="ttSetBox"></div></details>
       <details class="tt-box" id="alManage"><summary><b>학사일정 알림</b> <span class="tt-note">시험·수능·방학처럼 시간표를 준비할 일정을 며칠 전에 누구에게 알릴지</span></summary><div id="alManageBox"></div></details>
       <details class="tt-box"><summary><b>지난 시간표</b> <span class="tt-note">최근 ${manage.versions.length}개</span></summary>
@@ -435,7 +436,7 @@
       await renderManage();
       say(`${out.draft.lessonCount}개 수업을 읽었습니다(${out.draft.version.layouts.join('·')}). 아래에서 확인한 뒤 확정하세요.`);
     });
-    bindDraft(); [manage.planned, d?.version].forEach(v => v && bindOwnHours(v));
+    handBox(); bindDraft(); [manage.planned, d?.version].forEach(v => v && bindOwnHours(v));
     el('ttUnplan')?.addEventListener('click', () => act(async () => {
       const p = manage.planned;
       if (!confirm(`${dayText(p.baseDate)}부터 쓰기로 한 「${p.label}」 예약을 취소할까요?\n\n지금 시간표를 계속 쓰고, 이 시간표는 초안으로 돌아갑니다. 수업이 바뀔 예정이던 선생님에게 취소 알림이 갑니다.`)) return;
@@ -480,6 +481,37 @@
        <button type="button" data-dl="/api/timetable/export.xlsx?version=${v.id}">초안 엑셀</button>
        <button type="button" id="ttDiscard">초안 버리기</button></div>
       <p class="tt-note">기준일은 이 시간표를 쓰기 시작하는 날입니다. 오늘이거나 지난 날이면 바로 바뀌고, 앞날을 고르면 <b>그날까지 지금 시간표를 쓰다가 저절로 바뀝니다.</b> 지금 시간표는 「지난 시간표」로 남습니다.</p></div>`;
+  }
+  // 한 분의 수업을 다른 분에게: 초안이 만들어지고, 확인과 기준일은 파일을 올렸을 때와 같습니다.
+  function handBox(who = '', from = 'current') {
+    const box = el('ttHandBox'); if (!box) return;
+    const src = from === 'planned' ? data.next : data.base.version ? { version: data.base.version, slots: data.baseSlots || data.slots, teachers: data.base.teachers } : null; if (!src) return;
+    const key = x => x.tid || x.t, mine = src.slots.filter(x => key(x) === who), sets = {};
+    mine.forEach(x => { (sets[JSON.stringify([x.c, x.s, x.b])] ||= []).push(x); });
+    const rows = Object.entries(sets).map(([k, v]) => [JSON.parse(k), v.length]).sort(([a], [b]) => byCls(a[0], b[0]));
+    const people = first => `<option value="">${first}</option>` + [...manage.staff].filter(p => p.id !== who).sort((a, b) => a.name.localeCompare(b.name, 'ko')).map(p => `<option value="${h(p.id)}">${h(p.name)} (${h([p.subject, p.dept].filter(Boolean).join(', '))})</option>`).join('');
+    box.innerHTML = `<p class="tt-note">고른 수업의 선생님만 바꾼 초안을 만듭니다. 위에서 확인하고 이어받는 날을 기준일로 정해 확정하세요. 돌아오시면 같은 방법으로 되돌립니다. NEIS에서도 선생님을 바꿔야 다음에 올릴 때 이름이 맞습니다.</p>
+      <div class="tt-bar">${data.next ? `<label>바꿀 시간표 <select id="thSrc"><option value="current">지금 시간표</option><option value="planned" ${from === 'planned' ? 'selected' : ''}>${dayText(data.next.version.baseDate)}부터 쓸 시간표</option></select></label>` : ''}
+       <label>넘기는 분 <select id="thFrom"><option value="">고르기</option>${src.teachers.map(t => `<option value="${h(t.key)}" ${t.key === who ? 'selected' : ''}>${h(t.name)} (${h([t.subjects.join('·'), t.dept].filter(Boolean).join(', '))})</option>`).join('')}</select></label>
+       ${rows.length ? `<label>모두 이어받는 분 <select id="thAll">${people('고르기')}</select></label>` : ''}</div>
+      ${rows.length ? `<details><summary>여러 분이 나눠 받기</summary><p class="tt-note">고르지 않은 수업은 그대로 둡니다.</p>${rows.map(([[c, s, b], n], i) => `<label class="tt-bar">${h([c, (b ? b + '_' : '') + s].filter(Boolean).join(' '))} ${n}시간 <select data-th="${i}">${people('그대로')}</select></label>`).join('')}</details>
+       ${data.next && from === 'current' ? `<p class="tt-note">${dayText(data.next.version.baseDate)}부터 쓸 시간표는 따로 바꿔야 합니다. 예약은 하나만 둘 수 있으니, 지금 시간표를 바꾼 것은 기준일을 오늘로 정해 주세요.</p>` : ''}
+       <div class="tt-bar"><button type="button" class="primary" id="thMake">초안 만들기</button></div>` : who ? '<p class="tt-note">이 시간표에는 이 선생님의 수업이 없습니다.</p>' : ''}`;
+    const all = [...box.querySelectorAll('[data-th]')];
+    box.querySelector('#thSrc')?.addEventListener('change', e => handBox(who, e.target.value));
+    box.querySelector('#thFrom').onchange = e => handBox(e.target.value, from);
+    box.querySelector('#thAll')?.addEventListener('change', e => all.forEach(x => { x.value = e.target.value; }));
+    box.querySelector('#thMake')?.addEventListener('click', () => act(async () => {
+      const parts = all.map((x, i) => ({ cls: rows[i][0][0], subject: rows[i][0][1], block: rows[i][0][2], to: x.value })).filter(p => p.to);
+      if (!parts.length) { say('이어받을 선생님을 고르세요.', true); return; }
+      if (manage.draft && !confirm('확정하지 않은 초안이 있습니다. 그 초안을 버리고 새로 만들까요?')) return;
+      const out = await api('/handover', { versionId: src.version.id, from: who, parts, ...(manage.draft ? { replace: true } : {}) });
+      await renderManage(); el('ttDraft').scrollIntoView({ block: 'start' }); say(`${out.moved}시간을 넘긴 초안을 만들었습니다. 아래에서 확인하고 이어받는 날을 정해 확정하세요.`);
+    }));
+  }
+  async function handover(who) {
+    await open('manage'); handBox(who);
+    const box = el('ttHand'); if (box) { box.open = true; box.scrollIntoView({ block: 'start' }); }
   }
   function bindDraft() {
     const d = manage.draft; if (!d) return;
@@ -683,5 +715,5 @@
       gone: o.gone.filter(g => g.key === key && g.d === d) };
   }
 
-  window.CampusTimetable = { isPublic: () => !!data?.version && S()?.visibility === 'all', today, roomDay, open, openWeek, reload: () => load(true), searchItems, call, data: () => data, weekSlots, mondayOf, addDays, refreshTabs: () => { if (data && el('ttDialog').open) renderTabs(); } };
+  window.CampusTimetable = { isPublic: () => !!data?.version && S()?.visibility === 'all', today, roomDay, open, openWeek, handover, reload: () => load(true), searchItems, call, data: () => data, weekSlots, mondayOf, addDays, refreshTabs: () => { if (data && el('ttDialog').open) renderTabs(); } };
 })();
