@@ -147,8 +147,8 @@ def limit(total, attend):
 
 def taught(db):
     """{(class, subject): teachers' codes} of ordinary lessons, and the names of all such subjects (창체 and 동아리 give no credit)."""
-    who, subjects, by_grade = {}, set(), {}
-    for c in tt.known_classes(db):
+    who, subjects, by_grade, classes = {}, set(), {}, tt.known_classes(db)
+    for c in classes:
         by_grade.setdefault(int(c.split('-')[0]), set()).add(c)
     for _, row in tt.line(db):
         for x in tt.slots_of(db, row['id']):
@@ -156,7 +156,7 @@ def taught(db):
                 continue
             subjects.add(x['subject'])
             if row['status'] == 'current' and x['teacherId']:
-                for c in [x['cls']] if x['cls'] else by_grade.get(x['grade'], ()):
+                for c in [x['cls']] if x['cls'] else by_grade.get(x['grade'], ()) if x['grade'] else classes:         # as hours.py counts them
                     who.setdefault((c, x['subject']), set()).add(x['teacherId'])
     return who, subjects
 

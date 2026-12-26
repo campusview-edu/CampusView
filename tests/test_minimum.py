@@ -63,6 +63,16 @@ class Minimum(TimetableBase):
         self.assertEqual({x['cls'].split('-')[0] for x in out['rows']}, {'1', '2', '3'})
         self.assertTrue(all(x['teachers'] for x in out['rows'] if x['subject'] == '국어'))
 
+    def test_a_lesson_for_every_grade_still_has_its_teacher(self):
+        with self.httpd.store.connect() as db:
+            m = self.server_mod
+            row = m.timetable.version(db, status='current')
+            one = db.execute("SELECT rowid AS r, cls, grade FROM tt_slots WHERE version_id=? AND teacher_id='T006' AND kind='수업' LIMIT 1", (row['id'],)).fetchone()
+            db.execute("UPDATE tt_slots SET cls='', grade=0, subject='공동수업(가상)' WHERE rowid=?", (one['r'],))
+            who = m.minimum.taught(db)[0]
+            self.assertEqual({c for (c, s), people in who.items() if s == '공동수업(가상)' and people == {'T006'}}, set(m.timetable.known_classes(db)))
+            db.rollback()
+
     def test_subject_kinds(self):
         g = self.server_mod.minimum.guess
         for grade, name, kind in ((1, '공통국어1', 'common'), (1, '국어', 'common'), (1, '통합 과학2', 'common'), (1, '한국사1', 'common'), (1, '체육1', 'choice'),
