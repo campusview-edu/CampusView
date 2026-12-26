@@ -411,6 +411,8 @@ def agent_get(handler, db, path):
     d = _agent(handler, db)
     if not d:
         return handler.fail(401, AGENT_OUT)
+    if path == '/api/agent/timetable':          # 오르빗: only the lessons of this teacher
+        return handler.reply(200, bell.my_weeks(db, d['staff_id'], local_now().date()))
     if path != '/api/agent/me':
         return handler.fail(404, '요청한 기능이 없습니다.')
     if d['seen_at'][:15] != stamp()[:15]:       # at most one write every ten minutes per computer
