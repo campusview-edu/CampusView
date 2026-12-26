@@ -152,7 +152,7 @@ class Tray(Base):
         index = (WEB / 'index.html').read_text(encoding='utf-8')
         self.assertIn('tray.js', index)
         js = (WEB / 'tray.js').read_text(encoding='utf-8')
-        for word in ('받기', '나중에', '다시 묻지 않기', 'Windows NT', "open('pc')"):
+        for word in ('받기', '나중에', '다시 묻지 않기', 'Windows NT', "open('pc')", '업무데스크 오르빗', 'value="orbit"', 'github.com/sced9120/work-dashboard/releases/latest'):
             self.assertIn(word, js)
         self.assertIn("campus-staff-login", (WEB / 'staff.js').read_text(encoding='utf-8'))
         self.assertIn('알림 프로그램 받기', (WEB / 'home.js').read_text(encoding='utf-8'))
