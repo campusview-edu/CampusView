@@ -320,7 +320,7 @@
     // 로그인 전 안내는 「할 일」 칸이 이미 하고, 관리자 로그인에는 자기 수업이 없습니다.
     box.hidden = !!out && (adminOnly() || on('reminders'));
     const inside = !t ? note('불러오는 중…')
-      : t.state === 'none' ? note('아직 확정된 시간표가 없습니다.')
+      : t.state === 'none' ? note(t.from ? `${t.from}부터 쓰는 시간표가 있습니다. 「시간표」에서 미리 볼 수 있습니다.` : '아직 확정된 시간표가 없습니다.')
       : out ? note('교직원 로그인을 하면 오늘 수업이 보입니다.') + '<button type="button" data-hm-login>교직원 로그인</button>'
       : t.state === 'nolessons' ? note('확정된 시간표에 선생님 수업이 없습니다.')
       : t.state === 'error' ? note('시간표를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.')

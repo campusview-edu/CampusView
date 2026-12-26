@@ -635,7 +635,7 @@
   async function today(force) {
     await load(force);
     if (data.hidden) return { state: 'hidden' };
-    if (!data.base.version) return { state: 'none' };
+    if (!data.base.version) return { state: 'none', from: data.next ? dayText(data.next.version.baseDate) : '' };
     const mine = myTeacher();
     if (!mine?.t) return { state: mine ? 'nolessons' : 'signin' };
     const now = iso(new Date()), d = (new Date().getDay() + 6) % 7, days = S().days, weeks = {};
