@@ -975,10 +975,8 @@ def _to_draft(handler, db, by, manage):
     restore(Problem(db, plan), result)                      # refuses a result that no longer matches the plan
     slots = slots_from(plan, result)
     db.execute('BEGIN IMMEDIATE')
-    for old in db.execute("SELECT id FROM tt_versions WHERE status='draft'").fetchall():
-        db.execute('DELETE FROM tt_slots WHERE version_id=?', (old['id'],))
-        db.execute('DELETE FROM tt_versions WHERE id=?', (old['id'],))
-    vid = tt._store_version(db, slots, 'draft', '자동으로 만든 시간표', SOURCE, '', ['자동 만들기'], [], by)
+    hours = tt.drop_drafts(db)
+    vid = tt._store_version(db, slots, 'draft', '자동으로 만든 시간표', SOURCE, '', ['자동 만들기'], [], by, hours)
     tt._apply_names(db, vid, {})
     tt.log(db, by, '시간표 만들기', f'초안으로 보냄({len(slots)}칸)')
     db.commit()

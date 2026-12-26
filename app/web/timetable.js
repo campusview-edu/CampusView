@@ -113,7 +113,7 @@
     if (!force && data && Date.now() - loadedAt < 15000) return data;
     data = await api('/data'); loadedAt = Date.now();
     data.baseSlots = data.slots;
-    data.base = { version: data.version, teachers: data.teachers, classes: data.classes, changed: data.changed };
+    data.base = { version: data.version, settings: data.settings, teachers: data.teachers, classes: data.classes, changed: data.changed };
     if (!data.next) ahead = false; else if (!data.version) { ahead = true; week = ''; }
     if (ahead) await applyWeek();
     if (week) await applyWeek().catch(() => { week = ''; weekInfo = null; });
@@ -149,6 +149,8 @@
     const later = x => turnsIn(start) && addDays(start, x.d) >= data.next.version.baseDate, past = x => !!old[addDays(start, x.d)];
     return [...data.baseSlots.filter(x => !later(x) && !past(x)), ...(turnsIn(start) ? data.next.slots.filter(later) : []), ...Object.values(old).flat()];
   };
+  // 그날의 교시 수와 시각: 예약한 시간표나 지난 시간표를 쓰는 날은 학교 설정과 다를 수 있습니다.
+  const settingsOn = (date, info) => ({ ...data.base.settings, ...(info?.hours?.[date] || {}) });
   async function applyWeek() {
     Object.assign(data, data.base);
     if (ahead) { Object.assign(data, data.next); weekInfo = null; return; }
@@ -161,6 +163,7 @@
       data.teachers = [...all.values()].sort((a, b) => a.name.localeCompare(b.name, 'ko')); data.classes = [...new Set([...data.base.classes, ...(turnsIn(week) ? data.next.classes : []), ...old.map(x => x.c).filter(Boolean)])].sort(byCls);
       data.changed = null;
     }
+    data.settings = { ...data.settings, days: Math.max(...range(7).map(d => settingsOn(addDays(week, d), info).days)) };
     data.slots = o.slots; weekInfo = { ...info, gone: o.gone };
   }
   const goneAt = (key, d, p) => (weekInfo?.gone || []).filter(g => g.key === key && g.d === d && g.p === p);
@@ -186,8 +189,8 @@
   }
   const dayHead = d => week ? `${DAY[d]} <small class="tt-note">${mdOf(addDays(week, d))}</small>` : DAY[d];
   // 학년·요일별 교시 수. grade 0은 학교 전체에서 가장 많은 교시 수입니다.
-  function periodsOf(grade, day) {
-    const s = S();
+  const onDay = d => (week && weekInfo ? settingsOn(addDays(week, d), weekInfo) : S());
+  function periodsOf(grade, day, s = onDay(day)) {
     if (day >= s.days) return 0;
     if (grade) return s.periods[grade] ? s.periods[grade][day] : s.defaultPeriods;
     const all = Object.values(s.periods);
@@ -201,9 +204,9 @@
 
   // 교사·학급·교실 한 장짜리 표. cell(d, p) -> {html, cls}
   function grid(cell, grade) {
-    const s = S();
+    const s = S(), at = p => [...new Set(range(s.days).map(d => onDay(d).times[p - 1]).filter(Boolean))].join(' → ');       // 주 가운데 시각이 바뀌면 둘 다
     return `<table class="tt-grid"><thead><tr><th></th>${range(s.days).map(d => `<th>${dayHead(d)}</th>`).join('')}</tr></thead><tbody>
-      ${range(maxPeriods()).map(i => i + 1).map(p => `<tr><th>${p}교시${s.times[p - 1] ? `<br><small class="tt-note">${h(s.times[p - 1])}</small>` : ''}</th>
+      ${range(maxPeriods()).map(i => i + 1).map(p => `<tr><th>${p}교시${at(p) ? `<br><small class="tt-note">${h(at(p))}</small>` : ''}</th>
         ${range(s.days).map(d => { const c = cell(d, p); const off = p > periodsOf(grade || 0, d); return `<td class="${c.cls || ''}${!c.html && off ? ' off' : ''}">${c.html || ''}</td>`; }).join('')}</tr>`).join('')}
     </tbody></table>`;
   }
@@ -432,7 +435,7 @@
       await renderManage();
       say(`${out.draft.lessonCount}개 수업을 읽었습니다(${out.draft.version.layouts.join('·')}). 아래에서 확인한 뒤 확정하세요.`);
     });
-    bindDraft();
+    bindDraft(); [manage.planned, d?.version].forEach(v => v && bindOwnHours(v));
     el('ttUnplan')?.addEventListener('click', () => act(async () => {
       const p = manage.planned;
       if (!confirm(`${dayText(p.baseDate)}부터 쓰기로 한 「${p.label}」 예약을 취소할까요?\n\n지금 시간표를 계속 쓰고, 이 시간표는 초안으로 돌아갑니다. 수업이 바뀔 예정이던 선생님에게 취소 알림이 갑니다.`)) return;
@@ -442,10 +445,9 @@
   const lostText = out => (out.lostSwaps ? ` 승인된 교체 ${out.lostSwaps}칸이 이 시간표와 맞지 않아 빠졌고, 해당 선생님에게 알렸습니다. 「교체」 탭에서 확인해 주세요.` : '');
   const plannedView = p => `<div class="tt-box ok"><h4>${h(dayText(p.baseDate))}에 바뀔 시간표: ${h(p.label)}</h4>
       <p>그날 저절로 지금 시간표가 됩니다. 선생님들은 「보는 주」에서 새 시간표를 골라 미리 볼 수 있습니다.</p>
-      <p class="tt-note">교시 수와 시작 시각은 예약되지 않습니다. 새 시간표와 함께 달라지면 그날 「시간표 설정」에서 바꿔 주세요.</p>
-      <div class="tt-bar"><button type="button" data-dl="/api/timetable/export.xlsx?version=${p.id}">엑셀</button><button type="button" id="ttUnplan">예약 취소</button></div></div>`;
+      <div class="tt-bar"><button type="button" data-dl="/api/timetable/export.xlsx?version=${p.id}">엑셀</button><button type="button" id="ttUnplan">예약 취소</button></div></div>${ownHours(p)}`;
   function draftView(d) {
-    const v = d.version, s = manage.settings, list = (a, f) => a.map(f).join('');
+    const v = d.version, s = d.settings, list = (a, f) => a.map(f).join('');
     const amb = Object.entries(d.ambiguous || {});
     const now = g => range(6).map(i => (i < s.days ? (s.periods[g] ? s.periods[g][i] : s.defaultPeriods) : 0));
     const suggest = Object.entries(d.suggestedPeriods || {}).filter(([g, read]) => read.some((n, i) => n > now(g)[i]));
@@ -455,9 +457,9 @@
       ${v.notes.length ? `<ul class="tt-note">${list(v.notes, n => `<li>${h(n)}</li>`)}</ul>` : ''}</div>
      ${d.clashCount ? `<div class="tt-box bad"><h4>겹치는 수업 ${d.clashCount}곳</h4><ul>${list(d.clashes, c => `<li>${h(c.text)}</li>`)}</ul>
        <p class="tt-note">${d.noStaff ? '명렬을 올린 뒤에도 남는 것만 ' : ''}NEIS에서 고치거나, 「초안 엑셀」을 내려받아 전체판 시트에서 고친 뒤 다시 올려 주세요.</p></div>` : ''}
-     ${d.outsideCount ? `<div class="tt-box bad"><h4>학교 설정의 교시 수를 넘는 수업 ${d.outsideCount}개</h4><ul>${list(d.outside, o => `<li>${DAY[o.day] || ''} ${o.period}교시 ${h(o.cls)} ${h(o.subject)}</li>`)}</ul>
+     ${d.outsideCount ? `<div class="tt-box bad"><h4>정해 둔 교시 수를 넘는 수업 ${d.outsideCount}개</h4><ul>${list(d.outside, o => `<li>${DAY[o.day] || ''} ${o.period}교시 ${h(o.cls)} ${h(o.subject)}</li>`)}</ul>
        ${suggest.length ? `<p>파일에서 읽은 교시 수: ${h(suggest.map(([g, read]) => `${g}학년 ${read.slice(0, s.days).map((n, i) => DAY[i] + n).join(' ')}`).join(' / '))}</p>
-        <button type="button" id="ttUsePeriods">읽은 교시 수를 학교 설정에 넣기</button>` : ''}</div>` : ''}
+        <button type="button" id="ttUsePeriods">읽은 교시 수를 이 시간표에 쓰기</button>` : ''}</div>` : ''}
      ${amb.length ? `<div class="tt-box warn"><h4>같은 이름의 선생님</h4><p class="tt-note">과목으로 구별하지 못한 이름입니다. 누구인지 골라 주세요.</p>
        ${amb.map(([name, cands]) => `<label class="tt-bar">${h(name)} <select data-name="${h(name)}"><option value="">고르기</option>${cands.map(c => `<option value="${h(c.id)}">${h(c.name)} (${h([c.subject, c.dept].filter(Boolean).join(', '))})</option>`).join('')}</select></label>`).join('')}
        <button type="button" id="ttSaveNames">이렇게 연결하기</button></div>` : ''}
@@ -468,6 +470,7 @@
        ${d.diff.teachers.length ? `<p>시간표가 바뀌는 선생님: ${h(d.diff.teachers.map(t => `${t.name}(${t.count})`).join(', '))}</p>` : '<p>달라진 칸이 없습니다.</p>'}
        ${d.diff.changes.length ? `<details><summary>달라진 칸 보기</summary><table class="tt-grid" style="table-layout:auto"><thead><tr><th>학급</th><th>요일·교시</th><th>전</th><th>후</th></tr></thead><tbody>
         ${d.diff.changes.slice(0, 300).map(c => `<tr><td>${h(c.cls)}</td><td>${DAY[c.day] || ''} ${c.period}</td><td>${h(c.before)}</td><td class="chg">${h(c.after)}</td></tr>`).join('')}</tbody></table></details>` : ''}</div>` : ''}
+     ${ownHours(v)}
      <div class="tt-box"><h4>확정</h4><div class="tt-bar">
        <label>시간표 이름 <input id="ttLabel" maxlength="60" value="${h(v.label)}"></label>
        <label>기준일 <input type="date" id="ttBase"></label>
@@ -501,20 +504,49 @@
       await api('/names', { versionId: vid, names }); await renderManage(); say('선생님을 연결했습니다.');
     }));
     el('ttUsePeriods')?.addEventListener('click', () => act(async () => {
-      const s = manage.settings, periods = { ...s.periods };
+      const s = d.settings, periods = { ...s.periods };
       for (const [g, read] of Object.entries(d.suggestedPeriods)) {
         const was = periods[g] || range(6).map(i => (i < s.days ? s.defaultPeriods : 0));
         periods[g] = range(6).map(i => (i < s.days ? Math.max(read[i] || 0, was[i] || 0) : 0));
       }
-      await api('/settings', { settings: { periods } }); await load(true); await renderManage(); say('읽은 교시 수를 학교 설정에 넣었습니다.');
+      const { days, defaultPeriods, times, length } = s;
+      await api('/hours', { versionId: vid, hours: { days, defaultPeriods, times, length, periods } }); await load(true); await renderManage(); say('읽은 교시 수를 이 시간표에 넣었습니다. 이 시간표를 쓰기 시작하는 날 학교 설정도 바뀝니다.');
     }));
   }
 
   // ---------------------------------------------------------------- 시간표 설정(관리 탭과 학교 설정 › 시간표에서 함께 씁니다)
+  // 교시 수와 시각 칸. 학교 설정과, 예약하는 시간표가 따로 갖는 교시 설정이 함께 씁니다.
+  const gradesOf = (s, classes) => [...new Set([...classes.map(c => c.split('-')[0]), ...Object.keys(s.periods)])].sort((a, b) => a - b);
+  const hoursFields = (s, grades) => `
+       <label>수업 요일<select data-hf="days"><option value="5" ${s.days === 5 ? 'selected' : ''}>월~금</option><option value="6" ${s.days === 6 ? 'selected' : ''}>월~토</option></select></label>
+       <label>기본 교시 수<input type="number" inputmode="numeric" data-hf="defaultPeriods" min="1" max="12" value="${s.defaultPeriods}"></label>
+       <label>수업 시간(분)<input type="number" inputmode="numeric" data-hf="length" min="20" max="120" value="${s.length}"></label>
+       <h4>학년·요일별 교시 수</h4><p class="tt-note">학년마다 요일별로 몇 교시까지 있는지 적습니다. 따로 적지 않은 학년은 기본 교시 수를 씁니다.</p>
+       <table><thead><tr><th>학년</th>${range(6).map(d => `<th>${DAY[d]}</th>`).join('')}</tr></thead><tbody>
+        ${grades.map(g => `<tr><th>${h(g)}학년</th>${range(6).map(d => `<td><input type="number" inputmode="numeric" min="0" max="12" data-g="${h(g)}" data-d="${d}" value="${s.periods[g] ? s.periods[g][d] : d < s.days ? s.defaultPeriods : 0}" aria-label="${h(g)}학년 ${DAY[d]}요일 교시 수"></td>`).join('')}</tr>`).join('')
+          || '<tr><td colspan="7" class="tt-note">학교 정보에 학년이 없습니다.</td></tr>'}
+       </tbody></table>
+       <h4>교시 시작 시각</h4><div>${range(12).map(i => `<label>${i + 1}교시<input type="time" data-t="${i}" value="${h(s.times[i] || '')}"></label>`).join('')}</div>`;
+  function readHours(box, grades) {
+    const num = k => +box.querySelector(`[data-hf="${k}"]`).value, times = range(12).map(i => box.querySelector(`[data-t="${i}"]`).value);
+    while (times.length && !times[times.length - 1]) times.pop();
+    return { days: num('days'), defaultPeriods: num('defaultPeriods'), length: num('length'), times,
+      periods: Object.fromEntries(grades.map(g => [g, range(6).map(d => +box.querySelector(`[data-g="${g}"][data-d="${d}"]`).value || 0)])) };
+  }
+  // 초안이나 예약한 시간표에만 붙는 교시 수와 시각. 그 시간표를 쓰기 시작하는 날 학교 설정이 됩니다.
+  const ownHours = v => `<details class="tt-box" data-own="${v.id}"><summary><b>이 시간표의 교시 수·시작 시각</b> <span class="tt-note">${v.hours ? '이 시간표부터 새로 정한 값을 씁니다' : '지금 학교 설정과 같습니다. 새 학기에 함께 달라지면 여기에 적어 두세요'}</span></summary><div class="tt-set"></div></details>`;
+  function bindOwnHours(v) {
+    const node = el('ttBody').querySelector(`[data-own="${v.id}"]`), box = node?.querySelector('.tt-set'); if (!box) return;
+    const s = { ...manage.settings, ...(v.hours || {}) }, grades = gradesOf(s, manage.schoolClasses);
+    box.innerHTML = `<p class="tt-note">이 시간표를 쓰기 시작하는 날 학교 설정이 이 값으로 바뀝니다. 그 전에는 지금 설정을 씁니다.</p>${hoursFields(s, grades)}
+      <div class="tt-bar"><button type="button" class="primary" data-own-save>이 시간표에 저장</button>${v.hours ? '<button type="button" data-own-clear>지금 학교 설정과 같게</button>' : ''}</div>`;
+    const send = (hours, done) => act(async () => { await api('/hours', { versionId: v.id, hours }); await load(true); await renderManage(); say(done); });
+    box.querySelector('[data-own-save]').onclick = () => send(readHours(box, grades), '이 시간표의 교시 수와 시작 시각을 저장했습니다.');
+    box.querySelector('[data-own-clear]')?.addEventListener('click', () => send(null, '지금 학교 설정과 같게 했습니다.'));
+  }
   function settingsForm(box, info, after) {
     const s = info.settings, admin = info.isAdmin;
-    const grades = [...new Set([...info.schoolClasses.map(c => c.split('-')[0]), ...Object.keys(s.periods)])].sort((a, b) => a - b);
-    const days = range(6);
+    const grades = gradesOf(s, info.schoolClasses);
     const rules = s.subjectRooms.map(r => ({ ...r }));
     const collect = () => rules.forEach((r, i) => {
       const subj = box.querySelector(`[data-rs="${i}"]`), room = box.querySelector(`[data-rr="${i}"]`);
@@ -523,15 +555,7 @@
     });
     const draw = () => {
       box.innerHTML = `<div class="tt-set">
-       <label>수업 요일<select id="tsDays"><option value="5" ${s.days === 5 ? 'selected' : ''}>월~금</option><option value="6" ${s.days === 6 ? 'selected' : ''}>월~토</option></select></label>
-       <label>기본 교시 수<input type="number" inputmode="numeric" id="tsDefault" min="1" max="12" value="${s.defaultPeriods}"></label>
-       <label>수업 시간(분)<input type="number" inputmode="numeric" id="tsLength" min="20" max="120" value="${s.length}"></label>
-       <h4>학년·요일별 교시 수</h4><p class="tt-note">학년마다 요일별로 몇 교시까지 있는지 적습니다. 따로 적지 않은 학년은 기본 교시 수를 씁니다.</p>
-       <table><thead><tr><th>학년</th>${days.map(d => `<th>${DAY[d]}</th>`).join('')}</tr></thead><tbody>
-        ${grades.map(g => `<tr><th>${h(g)}학년</th>${days.map(d => `<td><input type="number" inputmode="numeric" min="0" max="12" data-g="${h(g)}" data-d="${d}" value="${s.periods[g] ? s.periods[g][d] : d < s.days ? s.defaultPeriods : 0}"></td>`).join('')}</tr>`).join('')
-          || '<tr><td colspan="7" class="tt-note">학교 정보에 학년이 없습니다.</td></tr>'}
-       </tbody></table>
-       <h4>교시 시작 시각</h4><div>${range(12).map(i => `<label>${i + 1}교시<input type="time" data-t="${i}" value="${h(s.times[i] || '')}"></label>`).join('')}</div>
+       ${hoursFields(s, grades)}
        <h4>과목별 교실</h4><p class="tt-note">과학은 과학실처럼 특별실을 쓰는 과목을 적습니다. 규칙이 없는 수업은 그 반 교실로 봅니다.</p>
        <div>${rules.map((r, i) => `<div class="tt-bar"><input data-rs="${i}" maxlength="40" value="${h(r.subject)}" placeholder="과목">
          <select data-rr="${i}">${info.rooms.map(x => `<option value="${h(x.id)}" ${x.id === r.roomId ? 'selected' : ''}>${h(x.name)}</option>`).join('')}</select><button type="button" data-rdel="${i}">빼기</button></div>`).join('')}</div>
@@ -548,12 +572,8 @@
     async function save() {
       collect();
       const msg = box.querySelector('#tsMsg');
-      const times = range(12).map(i => box.querySelector(`[data-t="${i}"]`).value);
-      while (times.length && !times[times.length - 1]) times.pop();
       const next = {
-        days: +box.querySelector('#tsDays').value, defaultPeriods: +box.querySelector('#tsDefault').value, length: +box.querySelector('#tsLength').value,
-        periods: Object.fromEntries(grades.map(g => [g, days.map(d => +box.querySelector(`[data-g="${g}"][data-d="${d}"]`).value || 0)])),
-        times, subjectRooms: rules.filter(r => r.subject)
+        ...readHours(box, grades), subjectRooms: rules.filter(r => r.subject)
       };
       if (admin) { next.visibility = box.querySelector('#tsVis').value; }
       msg.classList.remove('st-error'); msg.textContent = '저장하는 중…';
@@ -591,12 +611,12 @@
     if (!data || data.hidden || !data.base.version) return;
     const mine = (data.baseSlots || data.slots).filter(x => (kind === 'teacher' ? x.tid === id : x.r === id));
     if (!mine.length) { node.innerHTML = '<div class="tt-mini-note">확정된 시간표에 수업이 없습니다.</div>'; return; }
-    const days = range(S().days);
+    const s = data.base.settings, days = range(s.days), most = Math.max(1, ...days.map(d => periodsOf(0, d, s)), ...mine.map(x => x.p));
     node.innerHTML = `<div style="font-size:13px"><b>시간표</b> <span class="tt-mini-note">주 ${hoursOf(mine)}시간</span>
       <button type="button" data-tt-open="${h(kind)}:${h(id)}" style="padding:2px 8px;font-size:12px">크게 보기</button></div>
-      <table><thead><tr><th></th>${days.map(d => `<th>${DAY[d]}</th>`).join('')}</tr></thead><tbody>${range(maxPeriods()).map(i => i + 1).map(p => `<tr><th>${p}</th>${days.map(d => {
+      <table><thead><tr><th></th>${days.map(d => `<th>${DAY[d]}</th>`).join('')}</tr></thead><tbody>${range(most).map(i => i + 1).map(p => `<tr><th>${p}</th>${days.map(d => {
         const here = mine.filter(x => x.d === d && x.p === p);
-        return `<td class="${here.length ? 'has' : p > periodsOf(0, d) ? 'off' : ''}" title="${h(here.map(x => `${x.c} ${label(x)}`).join(', '))}">${h([...new Set(here.map(x => x.c))].sort(byCls).join('·'))}</td>`;
+        return `<td class="${here.length ? 'has' : p > periodsOf(0, d, s) ? 'off' : ''}" title="${h(here.map(x => `${x.c} ${label(x)}`).join(', '))}">${h([...new Set(here.map(x => x.c))].sort(byCls).join('·'))}</td>`;
       }).join('')}</tr>`).join('')}</tbody></table>`;
   }
   const scan = () => document.querySelectorAll('.tt-mini[data-tt]:not([data-filled])').forEach(fillMini);
@@ -620,9 +640,10 @@
     if (data.hidden) return { state: 'hidden' };
     if (!data.base.version) return { state: 'none' };
     const [y, m, day] = iso.split('-').map(Number), d = (new Date(y, m - 1, day).getDay() + 6) % 7;
-    if (d >= S().days) return { state: 'off' };
-    const slots = (await weekSlots(mondayOf(iso))).filter(x => x.d === d && (id && x.r === id || !x.r && cls && x.c === cls && x.k === '수업'));
-    const clock = new Date().toTimeString().slice(0, 5), at = p => S().times[p - 1] || '', n = Math.max(periodsOf(0, d), ...slots.map(x => x.p));
+    const info = await weekChanges(mondayOf(iso)), s = settingsOn(iso, info);
+    if (d >= s.days) return { state: 'off' };
+    const slots = overlay(slotsIn(mondayOf(iso), info.old), info.changes).slots.filter(x => x.d === d && (id && x.r === id || !x.r && cls && x.c === cls && x.k === '수업'));
+    const clock = new Date().toTimeString().slice(0, 5), at = p => s.times[p - 1] || '', n = Math.max(periodsOf(0, d, s), ...slots.map(x => x.p));
     const from = range(n).map(i => i + 1).filter(p => /^\d\d:\d\d/.test(at(p)) && at(p).slice(0, 5) <= clock).pop();
     return { state: 'ok', rows: range(n).map(i => i + 1).map(p => ({ p, time: at(p), now: p === from, list: slots.filter(x => x.p === p).map(x => ({ c: x.c, s: x.s || x.b, t: x.t, swp: !!x.swp })) })) };
   }
@@ -638,24 +659,24 @@
     if (!data.base.version) return { state: 'none', from: data.next ? dayText(data.next.version.baseDate) : '' };
     const mine = myTeacher();
     if (!mine?.t) return { state: mine ? 'nolessons' : 'signin' };
-    const now = iso(new Date()), d = (new Date().getDay() + 6) % 7, days = S().days, weeks = {};
+    const now = iso(new Date()), d = (new Date().getDay() + 6) % 7, weeks = {};
     const week = m => weeks[m] ||= weekChanges(m).catch(() => ({ changes: [] })), day = await dayOf(mine.t.key, now, week);
     // 내 수업이 있는 다음 날: 주말과 학사일정의 방학·공휴일·휴업일은 건너뜁니다. 3주 안에 없으면 비워 둡니다.
     let next = null, then = now;
     for (let k = 0; k < 21 && !next; k++) {
-      then = addDays(then, 1); if ((new Date(then + 'T00:00').getDay() + 6) % 7 >= days) continue;
-      const x = await dayOf(mine.t.key, then, week); if (!x.off && x.rows.length) next = { date: then, times: S().times, ...x };
+      then = addDays(then, 1); if (new Date(then + 'T00:00').getDay() === 0) continue;
+      const x = await dayOf(mine.t.key, then, week); if (!x.off && x.rows.length) next = { date: then, ...x };
     }
-    return { state: 'ok', name: mine.t.name, live: mine.live, schoolDay: d < days && !day.off, times: S().times, ...day, next };
+    return { state: 'ok', name: mine.t.name, live: mine.live, schoolDay: d < day.days && !day.off, ...day, next };
   }
   async function dayOf(key, date, week) {
-    const d = (new Date(date + 'T00:00').getDay() + 6) % 7, info = await week(mondayOf(date));
+    const d = (new Date(date + 'T00:00').getDay() + 6) % 7, info = await week(mondayOf(date)), s = settingsOn(date, info);
     const o = overlay(slotsIn(mondayOf(date), info.old), info.changes), rows = {};
     o.slots.filter(x => (x.tid || x.t) === key && x.d === d).forEach(x => {
-      const r = rows[x.p] ||= { p: x.p, time: S().times[x.p - 1] || '', classes: new Set(), subjects: new Set(), room: roomName(x.r), swapped: false };
+      const r = rows[x.p] ||= { p: x.p, time: s.times[x.p - 1] || '', classes: new Set(), subjects: new Set(), room: roomName(x.r), swapped: false };
       if (x.c) r.classes.add(x.c); r.subjects.add(x.s); r.swapped ||= !!x.swp;
     });
-    return { total: d < S().days ? periodsOf(0, d) : 0, off: info.off?.[date] || '',
+    return { times: s.times, days: s.days, total: d < s.days ? periodsOf(0, d, s) : 0, off: info.off?.[date] || '',
       rows: Object.values(rows).sort((a, b) => a.p - b.p).map(r => ({ ...r, classes: [...r.classes].sort(byCls).join('·'), subjects: [...r.subjects].join('/') })),
       gone: o.gone.filter(g => g.key === key && g.d === d) };
   }

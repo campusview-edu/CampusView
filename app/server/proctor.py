@@ -296,12 +296,13 @@ class Board:
         """A grade without any exam on a day has its ordinary lessons then: whoever teaches it cannot supervise.
 
         Days on which no subject was written, or every grade has an exam, are left alone. The swaps of the day count."""
-        s, timetable = tt.settings(db), None
+        timetable = None
         for d in self.plan['days']:
             sits = {g for p in d['periods'] for g in p['subjects']}
             if not sits:
                 continue
             timetable = timetable or swaps.build_plan(db)[0]
+            s = timetable.weeks.settings(d['date'])
             for x in timetable.day(d['date']):
                 if not x['teacherId'] or not x['grade'] or str(x['grade']) in sits:
                     continue

@@ -272,6 +272,61 @@ class Planned(TimetableBase):
             self.assertEqual(proctor.people_of(db, NEXT_MON)['T001']['lessons'], {(1, '한문')})
             self.assertNotEqual(proctor.people_of(db)['T001']['lessons'], {(1, '한문')})
 
+    def hours(self, vid, hours):
+        return self.a.post('/api/timetable/hours', {'versionId': vid, 'hours': hours})
+
+    def test_periods_and_times_change_with_the_timetable(self):
+        was = self.manage()['settings']
+        vid = self.draft(('김가람', '월', '9', '1-1', '국어'))
+        d = self.manage()['draft']
+        self.assertEqual((d['canConfirm'], d['outsideCount']), (False, 1))
+        self.assertEqual(self.confirm(vid)[0], 409)
+        new = {'days': 5, 'defaultPeriods': 9, 'periods': {}, 'times': ['09:10', '10:10'], 'length': 45}
+        self.ok(self.hours(vid, new))
+        self.assertTrue(self.manage()['draft']['canConfirm'])
+        self.ok(self.confirm(vid))
+        m, data = self.manage(), self.data()
+        self.assertEqual((m['settings'], m['planned']['hours']), (was, new))         # nothing changes before the day
+        self.assertEqual((data['settings']['times'], data['next']['settings']['times']), (was['times'], new['times']))
+        week = self.ok(self.client().get(f'/api/swaps/week?start={MON}'))
+        self.assertEqual(sorted(week['hours']), ['2027-03-17', '2027-03-18', '2027-03-19', '2027-03-20', '2027-03-21'])
+        with self.httpd.store.connect() as db:
+            m = self.server_mod
+            self.assertEqual(m.bookings.periods_on(db, NEXT_MON), 9)
+            self.assertEqual(m.timetable.settings_on(db, '2027-03-16')['times'], was['times'])
+            self.assertEqual(m.swaps.first_lesson(db, [{'date': NEXT_MON, 'period': 1}], 'lesson'), NEXT_MON + 'T09:10')
+            self.assertEqual(m.swaps.first_lesson(db, [{'date': MON, 'period': 1}], 'lesson'), f'{MON}T{was["times"][0]}')
+        self.assertEqual(self.hours(vid, {**new, 'defaultPeriods': 7})[0], 409)         # would leave the 9th lesson outside
+        self.assertEqual(self.manage()['planned']['hours'], new)
+
+        self.at(date(2027, 3, 17))
+        s = self.manage()['settings']
+        self.assertEqual({k: s[k] for k in new}, new)
+        self.assertEqual({k: s[k] for k in s if k not in new}, {k: was[k] for k in was if k not in new})
+        week = self.ok(self.client().get(f'/api/swaps/week?start={MON}'))
+        self.assertEqual({d: h['times'] for d, h in week['hours'].items()}, {MON: was['times'], '2027-03-16': was['times']})
+        self.ok(self.a.post('/api/timetable/settings', {'settings': {k: was[k] for k in new}}))
+
+    def test_hours_of_a_draft(self):
+        self.assertEqual(self.hours(1, None)[0], 404)                                  # the current one uses the school's settings
+        vid = self.draft()
+        self.assertEqual(self.client().post('/api/timetable/hours', {'versionId': vid, 'hours': None})[0], 401)
+        self.assertEqual(self.hours(vid, {'visibility': 'staff'})[0], 400)
+        self.assertEqual(self.hours(vid, {'times': ['25:00']})[0], 400)
+        s = self.manage()['settings']
+        same = {k: s[k] for k in ('days', 'defaultPeriods', 'periods', 'times', 'length')}
+        self.ok(self.hours(vid, same))
+        self.assertIsNone(self.manage()['draft']['version']['hours'])
+        self.ok(self.hours(vid, {**same, 'length': 40}))
+        again = self.draft()                                                            # a corrected file keeps what was written
+        self.assertEqual(self.manage()['draft']['version']['hours']['length'], 40)
+        self.ok(self.hours(again, None))
+        self.assertIsNone(self.manage()['draft']['version']['hours'])
+        self.ok(self.hours(again, {**same, 'length': 40}))
+        self.ok(self.confirm(again, day='2027-03-09'))
+        self.assertEqual(self.manage()['settings']['length'], 40)
+        self.ok(self.a.post('/api/timetable/settings', {'settings': same}))
+
 
 if __name__ == '__main__':
     unittest.main()

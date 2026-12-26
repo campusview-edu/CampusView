@@ -232,14 +232,13 @@ class Weeks:
     """The confirmed timetables by date: past ones, the current one and the planned one. Each is read when first asked for."""
 
     def __init__(self, db):
-        self.db, self.line, self.read = db, tt.line(db), {}
+        self.db, self.line, self.read, self.now = db, tt.line(db), {}, tt.settings(db)
 
     def row(self, iso):
-        found = [r for start, r in self.line if start <= iso]
-        if found:
-            return found[-1]
-        first = self.line[0][1] if self.line else None         # days before the oldest one we know
-        return first if first and first['status'] != 'planned' else None
+        return tt.on_day(self.line, iso)
+
+    def settings(self, iso):
+        return tt.with_hours(self.now, self.row(iso))
 
     def on(self, iso):
         row = self.row(iso)
@@ -372,7 +371,7 @@ def apply_item(plan, item, s, row, earliest):
     """Put one item on the practice timetable, or raise ValueError saying why it does not fit."""
     chs = changes_of(item)
     for ch in chs:
-        check_date(s, row, ch['date'], ch['period'], ch['grade'], earliest)
+        check_date(plan.weeks.settings(ch['date']) if plan.weeks else s, row, ch['date'], ch['period'], ch['grade'], earliest)
     for ch in chs:
         if not plan.apply(ch):
             raise ValueError(f'{fmt(ch["date"])} {ch["period"]}교시 {ch["cls"]}은 이제 {ch["beforeName"]} 선생님 수업이 아닙니다.')
@@ -541,9 +540,10 @@ def recheck(db, b, s):
     return out
 
 
-def first_lesson(changes, tts, mode):
-    starts = []
+def first_lesson(db, changes, mode):
+    starts, weeks = [], Weeks(db)
     for ch in changes:
+        tts = weeks.settings(ch['date'])
         t = tts['times'][ch['period'] - 1] if mode == 'lesson' and ch['period'] <= len(tts['times']) and tts['times'][ch['period'] - 1] else '00:00'
         starts.append(f'{ch["date"]}T{t}')
     return min(starts) if starts else None
@@ -685,14 +685,16 @@ def get(handler, db, path):
             return handler.fail(400, str(e))
         dates = [(first + timedelta(days=k)).isoformat() for k in range(7)]
         plan, applied, stale = build_plan(db, dates)
-        old, room_of = {}, tt.rooms_for(db, tt.settings(db))[1]
+        old, own, room_of = {}, {}, tt.rooms_for(db, tt.settings(db))[1]
         for iso in dates:                      # days of a past timetable; the screen has the current and the planned one
             row = plan.weeks.row(iso)
+            if row and row['status'] != 'current' and row['hours']:
+                own[iso] = json.loads(row['hours'])            # periods and times of that day
             if row and row['status'] == 'past':
                 old[iso] = [tt.short(x, room_of) for x in plan.week_of(iso).get(date.fromisoformat(iso).weekday(), [])]
         off = {iso: title for iso, (_, title) in bookings.off_days(db, dates).items()} if bookings else {}
         return handler.reply(200, {'dates': dates, 'off': off, 'changes': [{**c, 'day': date.fromisoformat(c['date']).weekday()} for c in applied],
-                                   'old': old, 'stale': len(stale) if ctx['manage'] else 0})
+                                   'old': old, 'hours': own, 'stale': len(stale) if ctx['manage'] else 0})
     if ctx['tier'] == 'public':
         return handler.fail(401, '교직원 로그인이 필요합니다.')
     row, by_day = base(db)
@@ -910,7 +912,7 @@ def mutate(handler, db, path, data):
                 db.rollback()
                 return handler.fail(409, '거절된 교체가 남아 있습니다. 그 교체를 빼거나 다른 시간으로 바꿔 다시 담아 주세요.')
             db.execute("UPDATE sw_bundles SET status='asked', sent_at=?, first_at=? WHERE id=?",
-                       (stamp(), first_lesson(changes, tts, s['expire']), b['id']))
+                       (stamp(), first_lesson(db, changes, s['expire']), b['id']))
             tt.log(db, ctx['label'], '교체 요청', f'#{b["id"]} {len(keep)}건 · {reason[:60]}')
             b = settle(db, b, s, tts)
             db.commit()

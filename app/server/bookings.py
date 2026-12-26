@@ -170,7 +170,7 @@ def lessons(db, dates):
 
 
 def periods_on(db, iso):
-    s, day = tt.settings(db), date.fromisoformat(iso).weekday()
+    s, day = tt.settings_on(db, iso), date.fromisoformat(iso).weekday()
     if day >= s['days']:             # Saturday: the longest weekday, so that any hour of it can be named
         return max(tt.periods_for(s, 0, d) for d in range(s['days']))
     held = [x['period'] for x in swaps.base(db, iso)[1].get(day, [])]
@@ -228,7 +228,7 @@ def get(handler, db, path):
         except ValueError as e:
             return handler.fail(400, str(e))
         one, count, taken = q.get('room', [''])[0], periods_on(db, iso), lessons(db, [iso])
-        off, times = off_days(db, [iso]), tt.settings(db)['times']
+        off, times = off_days(db, [iso]), tt.settings_on(db, iso)['times']
         why = closed(s, off, iso)
         slots = [(p, f'{p}교시', times[p - 1] if p <= len(times) else '') for p in range(1, count + 1)] + [(a['id'], a['name'], a['time']) for a in s['after']]
         booked = {(b['room_id'], b['period']): b for b in db.execute('SELECT * FROM rb_bookings WHERE date=?', (iso,))}

@@ -501,9 +501,9 @@ def view(db, ctx, row, **more):
 
 
 def _school(db):
-    s = tt.settings(db)
+    s, later = tt.settings(db), tt.version(db, status='planned')
     return {'staff': [{'id': k, 'name': p['label'], 'dept': p['dept'], 'position': p['position'], 'homeroom': p['homeroom'], 'teaches': p['teaches']} for k, p in people_of(db).items()],
-            'periods': max([tt.periods_for(s, 0, d) for d in range(s['days'])] or [7])}
+            'periods': max([tt.periods_for(x, 0, d) for x in (s, tt.with_hours(s, later)) for d in range(x['days'])] or [7])}
 
 
 def table_list(db, ctx):
