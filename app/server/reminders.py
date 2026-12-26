@@ -16,6 +16,8 @@ The tray program (app/tray) is one of these teachers' computers. The teacher sig
 code (CODE_SECONDS), and types it into the tray, which receives its own token. The token reaches /api/agent/* only,
 i.e. this module and training.py (/api/agent/training/*); it is stored hashed, can be taken back on the web, and stops working when the teacher's password
 changes or is reset. Nothing leaves the school server.
+업무데스크 오르빗 (github.com/sced9120/work-dashboard) connects the same way and uses the same /api/agent/* routes, so
+changing what they take or answer breaks both programs.
 
 Standard library only. Wired into server.py through bind(), initialize(), get(), mutate(), agent_get(), agent_post().
 """
@@ -409,6 +411,8 @@ def agent_get(handler, db, path):
     d = _agent(handler, db)
     if not d:
         return handler.fail(401, AGENT_OUT)
+    if path == '/api/agent/timetable':          # 오르빗: only the lessons of this teacher
+        return handler.reply(200, bell.my_weeks(db, d['staff_id'], local_now().date()))
     if path != '/api/agent/me':
         return handler.fail(404, '요청한 기능이 없습니다.')
     if d['seen_at'][:15] != stamp()[:15]:       # at most one write every ten minutes per computer

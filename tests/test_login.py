@@ -152,8 +152,16 @@ class Tray(Base):
         index = (WEB / 'index.html').read_text(encoding='utf-8')
         self.assertIn('tray.js', index)
         js = (WEB / 'tray.js').read_text(encoding='utf-8')
-        for word in ('받기', '나중에', '다시 묻지 않기', 'Windows NT', "open('pc')"):
+        for word in ('받기', '나중에', '다시 묻지 않기', 'Windows NT', "open('pc')", '업무데스크 오르빗', 'github.com/sced9120/work-dashboard/releases/latest'):
             self.assertIn(word, js)
+        self.assertLess(index.index('traychoice.js'), index.index('"tray.js'))       # tray.js puts the two boxes in its window
+        choice = (WEB / 'traychoice.js').read_text(encoding='utf-8')
+        for word in ("box('tray'", "box('orbit'", '모두 무료', '본인의 API 키로 쓰는 부분 유료', '쓴 만큼의 요금은 키를 만든 선생님에게', '그림 멈추기'):
+            self.assertIn(word, choice)
+        css = (WEB / 'ui.css').read_text(encoding='utf-8')
+        still, moving = css.split('@media(prefers-reduced-motion:no-preference){\n  .tv-a', 1)
+        self.assertNotIn('animation:tv-', still)             # a PC with motion turned off gets a still picture
+        self.assertEqual(set(re.findall(r'animation:(tv-[\w-]+)', css)), set(re.findall(r'@keyframes (tv-[\w-]+)', css)))
         self.assertIn("campus-staff-login", (WEB / 'staff.js').read_text(encoding='utf-8'))
         self.assertIn('알림 프로그램 받기', (WEB / 'home.js').read_text(encoding='utf-8'))
 

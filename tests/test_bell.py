@@ -117,6 +117,63 @@ class Bell(CoverBase):
             self.assertEqual(status, 400, bad)
         self.assertEqual(self.client().post('/api/reminders/bell', {'minutes': 5})[0], 401)
 
+    def agent_week(self, c=None):
+        """/api/agent/timetable as 업무데스크 오르빗 asks for it, for one teacher."""
+        code = (c or self.t).post('/api/reminders/code', {})[1]['code']
+
+        def ask(method, path, body=None, token=''):
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=20)
+            try:
+                conn.request(method, path, json.dumps(body) if body is not None else None,
+                             {'Content-Type': 'application/json', 'Origin': f'http://127.0.0.1:{self.port}', **({'Authorization': 'Bearer ' + token} if token else {})})
+                r = conn.getresponse()
+                return r.status, json.loads(r.read())
+            finally:
+                conn.close()
+        self.assertEqual(ask('GET', '/api/agent/timetable')[0], 401)
+        token = ask('POST', '/api/agent/connect', {'code': code, 'name': 'PC'})[1]['token']
+        status, out = ask('GET', '/api/agent/timetable', token=token)
+        self.assertEqual(status, 200, out)
+        return out
+
+    def test_the_own_week_for_orbit_has_nobody_else_in_it(self):
+        out = self.agent_week()
+        self.assertEqual((out['ready'], len(out['week']), len(out['dates']), out['times'][0]), (True, out['days'], out['days'] * 2, '08:40'))
+        self.assertEqual((out['dates'][0]['date'], out['dates'][out['days']]['date']), ('2027-03-08', '2027-03-15'))
+        first = out['week'][0][0]
+        self.assertEqual((first['period'], first['classes'], first['changed']), (1, ['1-1'], False))
+        self.assertEqual(out['dates'][0]['lessons'], out['week'][0])
+        with self.httpd.store.connect() as db:
+            names = {p['name'] for p in self.server_mod.reminders.directory(db)}
+        text = json.dumps(out, ensure_ascii=False)
+        self.assertGreater(len(names), 5)
+        self.assertEqual([n for n in names if n in text], [])
+        self.assertNotIn('T0', text)
+
+    def test_the_own_week_follows_covers_holidays_and_sunday(self):
+        other = next(k for k in self.free() if k != 'T004')
+        c = self.teacher(other)
+        self.publish(other)
+        mine, theirs = self.agent_week(), self.agent_week(c=c)
+        self.assertEqual(mine['week'][0][0]['period'], 1)                         # every week as before
+        self.assertNotIn(1, [x['period'] for x in mine['dates'][0]['lessons']])   # not on this Monday
+        got = next(x for x in theirs['dates'][0]['lessons'] if x['period'] == 1)
+        self.assertEqual((got['classes'], got['changed']), (['1-1'], True))
+        self.assertIn(1, [x['period'] for x in mine['dates'][mine['days']]['lessons']])
+        check = self.server_mod.hours
+        keep = check.staff.records
+        event = {'title': '가상', 'start': '2027-03-15', 'end': '2027-03-15', 'note': '', 'category': '휴업일'}
+        try:
+            check.staff.records = lambda db, kind: [event] if kind == 'event' else keep(db, kind)
+            out = self.agent_week()
+            day = next(d for d in out['dates'] if d['date'] == '2027-03-15')
+            self.assertEqual((day['off'], day['lessons']), (True, []))
+            self.assertFalse(out['dates'][0]['off'])
+        finally:
+            check.staff.records = keep
+        self.at(9, 0, day=14)                       # a Sunday shows the week that comes
+        self.assertEqual(self.agent_week()['dates'][0]['date'], '2027-03-15')
+
     def test_the_tray_already_in_use_gets_it(self):
         self.on()
         code = self.t.post('/api/reminders/code', {})[1]['code']

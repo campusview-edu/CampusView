@@ -93,7 +93,8 @@
     return `<section class="ui-section"><h2>1. 프로그램 내려받기</h2>
         <p>기한이 다가오거나 내 시간표가 바뀌면 화면 오른쪽 아래에 알려 줍니다. CampusView를 열어 두지 않아도 됩니다.</p>
         <div class="ui-bar"><a class="ui-button" href="/CampusTray.exe" download>CampusTray.exe 내려받기</a></div>
-        <p class="ui-note">처음 실행할 때 「Windows의 PC 보호」가 뜨면 [추가 정보] › [실행]을 누르세요. 학교에서 만든 서명 없는 프로그램이라 나오는 안내입니다.</p></section>
+        <p class="ui-note">처음 실행할 때 「Windows의 PC 보호」가 뜨면 [추가 정보] › [실행]을 누르세요. 학교에서 만든 서명 없는 프로그램이라 나오는 안내입니다.</p>
+        <p class="ui-note"><b>업무데스크 오르빗</b>(3.9.11 이상)을 쓰는 분은 내려받지 않아도 됩니다. 아래 연결 글자를 오르빗의 [설정] › [학교 서버]에 붙여 넣으세요. 둘 다 연결하면 알림이 두 번 옵니다.</p></section>
       <section class="ui-section"><h2>2. 연결 번호 넣기</h2>
         ${code ? `<p>프로그램의 주소 칸에 아래 글자를 그대로 붙여 넣으세요. 10분 안에 한 번만 쓸 수 있습니다.</p>
           <div class="ui-bar"><input class="ui-code" id="rmCode" readonly aria-label="연결 글자" value="${h(location.origin + '#' + code)}"><button type="button" class="primary" data-rm="copy">복사</button><button type="button" data-rm="code">번호 다시 받기</button></div>

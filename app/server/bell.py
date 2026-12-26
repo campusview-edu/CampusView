@@ -4,10 +4,13 @@ Nothing is stored but the wish itself. The notice exists only from some minutes 
 tray program, which reads its notices every minute and closes what is gone, shows it and takes it away by itself: no new
 version of the tray is needed. The lesson comes from the timetable in use with the approved swaps and covers of today, and
 which days have lessons is what 시수 점검 says (방학·공휴일·휴업일, 시험, 수업 요일을 바꾼 날). Off until the teacher turns it on.
+
+my_weeks() is the same reading for a program that shows the teacher's own timetable (업무데스크 오르빗): this week and the
+next, never a lesson or a name of anybody else, because that program can put what it knows into a question to an AI.
 Standard library only, no network.
 """
 import hashlib
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 CHOICES = (0, 3, 5, 10)
 tt = swaps = hours = features = None
@@ -40,16 +43,48 @@ def choose(db, uid, minutes):
     db.execute('INSERT INTO rm_bell(staff_id, minutes) VALUES(?,?) ON CONFLICT(staff_id) DO UPDATE SET minutes=excluded.minutes', (uid, minutes))
 
 
-def lessons(db, day):
-    """Every lesson really held that day: calendar first, then the swaps of the day."""
-    plan, iso, own = swaps.build_plan(db)[0], day.isoformat(), day.weekday()
+def held(db, first, last):
+    """({date: every lesson really held that day}, the plan): calendar first, then the swaps of the day. None on a day without any."""
+    plan, out = swaps.build_plan(db)[0], {}
     grades = {x['grade'] for xs in plan.by_day.values() for x in xs}
-    held = hours.calendar(db, {**hours.settings(db), 'from': iso, 'to': iso}, grades, tt.settings(db)['days'])[0][iso]
-    out = []
-    for grade, (kind, weekday) in held.items():
-        if kind == 'lesson':         # 「월요일 수업을 하는 화요일」 follows that weekday; swaps are written for the date's own weekday
-            out += [x for x in (plan.day(iso) if weekday == own else plan.by_day.get(weekday, [])) if x['grade'] == grade]
-    return out
+    days = hours.calendar(db, {**hours.settings(db), 'from': first.isoformat(), 'to': last.isoformat()}, grades, tt.settings(db)['days'])[0]
+    for iso, row in days.items():
+        own, found = date.fromisoformat(iso).weekday(), []
+        for grade, (kind, weekday) in row.items():
+            if kind == 'lesson':     # 「월요일 수업을 하는 화요일」 follows that weekday; swaps are written for the date's own weekday
+                found += [x for x in (plan.day(iso) if weekday == own else plan.by_day.get(weekday, [])) if x['grade'] == grade]
+        out[iso] = found if any(kind == 'lesson' for kind, _ in row.values()) else None
+    return out, plan
+
+
+def lessons(db, day):
+    return held(db, day, day)[0][day.isoformat()] or []
+
+
+def _cells(found, uid):
+    """The teacher's own lessons, one cell per period: a lesson with several classes is one cell."""
+    out = {}
+    for x in found:
+        if x['teacher'] and swaps.key_of(x) == uid:
+            c = out.setdefault(x['period'], {'period': x['period'], 'classes': [], 'subjects': [], 'block': x['block'], 'changed': False})
+            c['classes'] += [x['cls']] if x['cls'] and x['cls'] not in c['classes'] else []
+            c['subjects'] += [x['subject']] if x['subject'] and x['subject'] not in c['subjects'] else []
+            c['changed'] |= bool(x.get('changed'))
+    return [out[p] for p in sorted(out)]
+
+
+def my_weeks(db, uid, today):
+    """{ready: False}, or the teacher's weekly timetable and what is really held in this week and the next (on a Sunday, from tomorrow)."""
+    if features.load(db)['timetable'] == 'off' or not tt.version(db, status='current'):
+        return {'ready': False}
+    s = tt.settings(db)
+    monday = today + timedelta(days=1) if today.weekday() == 6 else today - timedelta(days=today.weekday())
+    days, plan = held(db, monday, monday + timedelta(days=13))
+    week = plan.week_of(monday.isoformat())
+    return {'ready': True, 'days': s['days'], 'times': s['times'], 'length': s['length'],
+            'week': [_cells(week.get(d, []), uid) for d in range(s['days'])],
+            'dates': [{'date': iso, 'off': found is None, 'lessons': _cells(found or [], uid)}
+                      for iso, found in days.items() if date.fromisoformat(iso).weekday() < s['days']]}
 
 
 def alerts(db, uid, now):
