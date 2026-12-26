@@ -205,6 +205,10 @@ def fill(store, ask, data):
         ask(store, admin, '/api/devices/seats', {'room': room, 'seats': seats})
     for g in data['grants']:
         ask(store, admin, '/api/grants', g)
+    if data.get('minimum'):
+        ask(store, admin, '/api/features', {'features': {'minimum': 'on'}})
+        steps = ask(store, admin, '/api/minimum/data', None)['settings']['steps']
+        ask(store, admin, '/api/minimum/settings', {'settings': {'steps': [{**x, 'date': _shift(data['minimum'][x['id']])} for x in steps]}})
     everyone = [sid for sid, _ in rows]
     for r in data['reminders']:
         ask(store, r['by'], '/api/reminders/save', {'title': r['title'], 'note': r['note'], 'date': _shift(r['in']), 'time': r.get('time', ''),

@@ -453,6 +453,12 @@ def get(handler, db, path):
             return handler.reply(200, {
                 'access': [dict(r) for r in db.execute('SELECT at, who, action, detail, ip FROM staff_access_log ORDER BY seq DESC LIMIT 300')],
                 'changes': [{**dict(r), 'changes': json.loads(r['changes'])} for r in db.execute('SELECT at, by, kind, item_id, action, changes FROM staff_change_log ORDER BY seq DESC LIMIT 300')]})
+        if path == '/api/staff/admin/handover':
+            sid = parse_qs(urlsplit(handler.path).query).get('staffId', [''])[0]
+            if not db.execute('SELECT 1 FROM staff WHERE id=?', (sid,)).fetchone():
+                return handler.fail(404, '교직원이 없습니다.')
+            return handler.reply(200, {'staffId': sid, 'day': leaving(db).get(sid), 'parts': held(db, sid), 'plan': hand_plans(db).get(sid, []),
+                                       'lessons': timetable.lessons_of(db, sid) if timetable else 0})
         if path == '/api/staff/admin/template.xlsx':
             return handler.devices.send_file(handler, template_xlsx(handler.devices), '교직원명렬_양식.xlsx',
                                              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
@@ -599,6 +605,7 @@ def absent(db, plan):
 # ------------------------------------------------------------------ people who leave on a later day
 # A new year's list goes up in February, but whoever leaves works until the last day: {교직원코드: first day without them}.
 LEAVING = 'staffLeaving'
+HAND = 'staffHandover'            # {code: [{'what', 'id', 'to'}]}: 담임·업무·교실 that change hands on the day the person leaves
 ON_LEAVE = 'staffOnLeave'       # codes of those who come back (휴직); the others who are not working have left
 TODAY = None                    # tests set a date
 
@@ -637,7 +644,90 @@ def _drop_day(db, sid):
 
 def stay(db, sid):
     _drop_day(db, sid)
+    _keep_hand(db, {k: v for k, v in hand_plans(db).items() if k != sid})
     _mark_leave(db, sid, False)
+
+
+def hand_plans(db):
+    """Administrators only, like leaving()."""
+    row = db.execute('SELECT value FROM settings WHERE key=?', (HAND,)).fetchone()
+    return json.loads(row['value']) if row else {}
+
+
+def _keep_hand(db, plans):
+    if plans != hand_plans(db):
+        db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)', (HAND, _dump(plans)))
+
+
+def held(db, sid):
+    """What somebody looks after besides lessons: [{'what', 'id', 'title'}]."""
+    room = json.loads(db.execute('SELECT payload FROM staff WHERE id=?', (sid,)).fetchone()['payload']).get('homeroom')
+    out = [{'what': 'homeroom', 'id': '', 'title': f'{room} 담임'}] if room else []
+    out += [{'what': 'duty', 'id': d['id'], 'title': d['title']} for d in records(db, 'duty') if d.get('staffId') == sid]
+    return out + [{'what': 'room', 'id': r['id'], 'title': f'{r["name"]} 관리'} for r in records(db, 'room') if r.get('managerId') == sid]
+
+
+def clean_hand(db, sid, given):
+    has = {(x['what'], x['id']): x['title'] for x in held(db, sid)}
+    if not isinstance(given, list) or len(given) > len(has):
+        raise ValueError('넘길 일이 올바르지 않습니다. 화면을 다시 열어 주세요.')
+    people, going, day = {p['id']: p for p in staff_public(db)}, leaving(db), leaving(db).get(sid) or today().isoformat()
+    out = []
+    for x in given:
+        if not isinstance(x, dict) or not all(isinstance(x.get(k), str) for k in ('what', 'id', 'to')) or (x['what'], x['id']) not in has:
+            raise ValueError('그사이 담당이 바뀐 일이 있습니다. 화면을 다시 열어 주세요.')
+        to = people.get(x['to'])
+        if not to or to['id'] == sid or to.get('active') is False or going.get(to['id'], '9999') <= day:
+            raise ValueError(f'「{has.pop((x["what"], x["id"]))}」을(를) 이어받을 분은 그날 재직 중인 다른 선생님으로 고르세요.')
+        if x['what'] == 'homeroom' and to.get('homeroom'):
+            raise ValueError(f'{to["name"]} 선생님은 이미 {to["homeroom"]} 담임입니다.')
+        out.append({k: x[k] for k in ('what', 'id', 'to')})
+        del has[(x['what'], x['id'])]
+    return out
+
+
+def _hand_now(db, by, sid, parts):
+    """Carry it out. A part that has changed hands since, or whose receiver is gone, stays as it is."""
+    def person(code):
+        row = db.execute('SELECT payload FROM staff WHERE id=?', (code,)).fetchone()
+        return json.loads(row['payload']) if row else None
+
+    def write(code, old, **change):
+        new = {**old, **change}
+        db.execute('UPDATE staff SET payload=?, updated_at=?, updated_by=? WHERE id=?', (_dump(new), now(), by, code))
+        log_change(db, by, 'staff', code, '담당 넘기기', old, new)
+    has, got = {(x['what'], x['id']): x['title'] for x in held(db, sid)}, {}
+    for x in parts:
+        to, title = person(x['to']), has.get((x['what'], x['id']))
+        if not title or not to or to.get('active') is False or (x['what'] == 'homeroom' and to.get('homeroom')):
+            log_change(db, by, 'staff', sid, '넘기지 못함', {'담당': title or x['what']}, {'담당': title or x['what'], '이어받을 분': x['to']})
+            continue
+        if x['what'] == 'homeroom':
+            old = person(sid)
+            write(sid, old, homeroom='')
+            write(x['to'], to, homeroom=old['homeroom'])
+        else:
+            row, field = db.execute('SELECT payload FROM staff_records WHERE kind=? AND id=?', (x['what'], x['id'])).fetchone(), {'duty': 'staffId', 'room': 'managerId'}[x['what']]
+            old = json.loads(row['payload'])
+            new = {**old, field: x['to']}
+            db.execute('UPDATE staff_records SET payload=?, updated_at=?, updated_by=? WHERE kind=? AND id=?', (_dump(new), now(), by, x['what'], x['id']))
+            log_change(db, by, x['what'], x['id'], '담당 넘기기', old, new)
+        got.setdefault(x['to'], []).append(title)
+    for code, titles in got.items() if reminders else ():
+        reminders.notify(db, code, f'hand:{sid}', '새로 맡은 일이 있습니다', f'{person(sid)["name"]} 선생님이 맡던 일입니다: {", ".join(titles)}')
+    return sum(map(len, got.values()))
+
+
+def _settle(db, by):
+    """Plans of those who are not working any more, whichever way they left."""
+    plans = hand_plans(db)
+    for sid in list(plans):
+        row = db.execute('SELECT payload FROM staff WHERE id=?', (sid,)).fetchone()
+        if not row or json.loads(row['payload']).get('active') is False:
+            parts = plans.pop(sid)
+            if row:
+                _hand_now(db, by, sid, parts)
+    _keep_hand(db, plans)
 
 
 def first_day(value):
@@ -674,6 +764,7 @@ def turn(db):
         if row and json.loads(row['payload']).get('active') is not False:
             _set_active(db, '(자동)', sid, False)
     _keep_leaving(db, plan)
+    _settle(db, '(자동)')                                  # after everybody has left: a receiver may leave the same day
     db.commit()
 
 
@@ -860,6 +951,18 @@ def mutate(handler, db, path, data):
             stay(db, sid)
             db.commit()
             return handler.reply(200, {'leaving': leaving(db), 'onLeave': on_leave(db)})
+        if path == '/api/staff/admin/handover':
+            sid = data.get('staffId')
+            if not isinstance(sid, str) or not db.execute('SELECT 1 FROM staff WHERE id=?', (sid,)).fetchone():
+                return handler.fail(404, '교직원이 없습니다.')
+            parts, day, moved = clean_hand(db, sid, data.get('parts')), leaving(db).get(sid), 0
+            if day:
+                _keep_hand(db, {**{k: v for k, v in hand_plans(db).items() if k != sid}, **({sid: parts} if parts else {})})
+                log_change(db, by, 'staff', sid, f'{day}부터 담당 {len(parts)}개 넘기기 예약' if parts else '담당 넘기기 예약 취소', {}, {})
+            else:
+                moved = _hand_now(db, by, sid, parts)
+            db.commit()
+            return handler.reply(200, {'moved': moved, 'day': day, 'planned': len(parts) if day else 0, **public_data(db)})
         if path == '/api/staff/admin/leave':
             sid, back = data.get('staffId'), data.get('back') is True
             row = db.execute('SELECT payload FROM staff WHERE id=?', (sid,)).fetchone() if isinstance(sid, str) else None
@@ -879,6 +982,7 @@ def mutate(handler, db, path, data):
                     log_change(db, by, 'staff', sid, f'{day}부터 {what} 예정', {}, {})
                 else:
                     _set_active(db, by, sid, False)
+                    _settle(db, by)
             if timetable:
                 timetable.relink(db)
             db.commit()
@@ -940,6 +1044,7 @@ def mutate(handler, db, path, data):
                 r = db.execute('SELECT payload, secret FROM staff WHERE id=?', (sid,)).fetchone()
                 gone = {**json.loads(r['payload']), **(_secret(box, r['secret']) or {}), 'id': sid, 'active': False}
                 _store_staff(handler, db, box, by, gone, sid)
+            _settle(db, by)
             if timetable:
                 timetable.relink(db)
             db.commit()
@@ -950,7 +1055,7 @@ def mutate(handler, db, path, data):
     return handler.fail(404, '요청한 기능이 없습니다.')
 
 
-grants = bookings = loans = proctor = duties = timetable = None        # set by server.py
+grants = bookings = loans = proctor = duties = timetable = reminders = None        # set by server.py
 
 
 def forget_person(handler, db, by, sid):
@@ -973,6 +1078,7 @@ def release(db, sid, name=None):
     옮깁니다. 실 배치도의 자리 연결은 등록 전에 미리 해 둘 수 있어서 지울 때만 풉니다. 이수증은 training.retire가 맡습니다."""
     kept = f'{sid}#{secrets.token_hex(4)}'
     stay(db, sid)
+    _keep_hand(db, {k: [x for x in v if x['to'] != sid] for k, v in hand_plans(db).items()})
     # 로그인·알림 프로그램·연결 번호·확인 표시
     for table, column in (('staff_sessions', 'staff_id'), ('staff_onboarding_done', 'staff_id'), ('rm_devices', 'staff_id'),
                           ('rm_codes', 'staff_id'), ('cal_alert_acks', 'who'), ('rm_people', 'staff_id'),

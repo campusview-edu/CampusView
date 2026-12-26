@@ -9,13 +9,13 @@
 
   // 주소(#이름) → [창, 메뉴 단추]
   const SCREENS = {
-    reminders: ['rmDialog', 'remindersNav'], training: ['trDialog', 'trainingNav'], collect: ['clDialog', 'collectNav'], timetable: ['ttDialog', 'timetableNav'], hours: ['hoursDialog', 'hoursNav'], maker: ['makerDialog', 'makerNav'], proctor: ['pxDialog', 'proctorNav'], duties: ['duDialog', 'dutiesNav'],
+    reminders: ['rmDialog', 'remindersNav'], training: ['trDialog', 'trainingNav'], collect: ['clDialog', 'collectNav'], timetable: ['ttDialog', 'timetableNav'], hours: ['hoursDialog', 'hoursNav'], minimum: ['mnDialog', 'minimumNav'], maker: ['makerDialog', 'makerNav'], proctor: ['pxDialog', 'proctorNav'], duties: ['duDialog', 'dutiesNav'],
     staff: ['staffDialog', 'staffNav'], plan: ['plan', 'planNav'], printers: ['printerDialog', 'printerNav'], assets: ['assetDialog', 'assetNav'],
     start: ['startDialog', 'startNav'], sources: ['sources', 'sourceNav'], settings: ['settingsDialog', 'settingsNav'],
   };
   const GROUPS = [
     ['', ['homeNav']],
-    ['내 업무', ['remindersNav', 'trainingNav', 'collectNav', 'timetableNav', 'hoursNav', 'makerNav', 'proctorNav', 'dutiesNav']],
+    ['내 업무', ['remindersNav', 'trainingNav', 'collectNav', 'timetableNav', 'hoursNav', 'minimumNav', 'makerNav', 'proctorNav', 'dutiesNav']],
     ['학교', ['staffNav', 'sceneNav', 'planNav']],
     ['기기', ['printerNav', 'assetNav', 'cameraNav']],
     ['관리', ['startNav', 'adminNav', 'settingsNav', 'sourceNav']],
@@ -29,6 +29,7 @@
     collectNav: '<path d="M4 13v7h16v-7M4 13h5l1 3h4l1-3h5M12 3v8M8.500 7.500L12 11l3.500-3.500"/>',
     timetableNav: '<path d="M4 5h16v15H4zM4 10h16M9 10v10M15 10v10M8 3v4M16 3v4"/>',
     hoursNav: '<path d="M4 20V4M4 20h16M8 16v-5M12.500 16V7M17 16v-8"/>',
+    minimumNav: '<path d="M4 4h16v16H4zM8 12l3 3 5-6"/>',
     makerNav: '<path d="M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM16.500 13v6M13.500 16h6"/>',
     dutiesNav: '<path d="M5 5h14v15H5zM5 10h14M9 3v4M15 3v4"/><path d="M9 14h3l3 3"/>',
     proctorNav: '<path d="M4 5h16v11H4zM4 10h16M12 5v11"/><path d="M8 20l2 2 4-4"/>',

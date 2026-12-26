@@ -23,6 +23,7 @@ CHOICES = {
     'proctor': ('on', 'off'),        # 시험 감독 배정
     'duties': ('on', 'off'),         # 당번표
     'collect': ('on', 'off'),        # 자료 취합
+    'minimum': ('off', 'on'),        # 최소 성취수준 보장지도: 고등학교에서만 쓰므로 켜야 나온다
 }
 
 

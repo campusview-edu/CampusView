@@ -49,7 +49,7 @@ class Homes(SwapBase):
         parts = re.findall(r"^    \['(\w+)', '(\w+)'", (WEB / 'homeset.js').read_text(encoding='utf-8'), re.M)
         home = (WEB / 'home.js').read_text(encoding='utf-8')
         links = re.findall(r"\{ k: '([a-z]+)'|nav\('\w+', '(\w+)'", home)
-        self.assertEqual((len(parts), len(links)), (10, 18))
+        self.assertEqual((len(parts), len(links)), (10, 19))
         names = [k for k, _ in parts], [a or b for a, b in links]
         for group in names:
             self.assertEqual(len(set(group)), len(group))

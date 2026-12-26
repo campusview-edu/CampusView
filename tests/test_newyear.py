@@ -195,6 +195,84 @@ class MidTerm(NewYear):
             self.assertEqual(a.post('/api/timetable/handover', bad)[0], 400)
         self.assertEqual(a.post('/api/timetable/handover', {**body, 'versionId': 999999})[0], 404)
 
+    def give(self, a, who, **to):
+        """Hand over everything of the kinds given: homeroom='T010', duty=…, room=…."""
+        seen = self.ok(a.get(f'/api/staff/admin/handover?staffId={who}'))
+        return a.post('/api/staff/admin/handover', {'staffId': who, 'parts': [{'what': x['what'], 'id': x['id'], 'to': to[x['what']]} for x in seen['parts'] if x['what'] in to]})
+
+    def looks_after(self, c, who):
+        d = c.get('/api/staff/data')[1]
+        return (next(p for p in d['staff'] if p['id'] == who).get('homeroom') or '', sorted(x['id'] for x in d['duties'] if x.get('staffId') == who),
+                sorted(x['id'] for x in d['rooms'] if x.get('managerId') == who))
+
+    def test_homeroom_duties_and_rooms_change_hands(self):
+        self.at(date(2027, 5, 3))
+        self.addCleanup(self.at, None)
+        a = self.admin()
+        self.set_initial()
+        new = lambda name, **more: self.ok(a.post('/api/staff/admin/save', {'kind': 'staff', 'item': {'name': name, **more}}))['id']
+        old, sub, busy = new('가온길', homeroom='1-9'), new('나온길'), new('다온길', homeroom='1-8')
+        for kind, item in (('duty', {'title': '방송 업무(가상)', 'staffId': old}), ('duty', {'title': '동아리 업무(가상)', 'staffId': old}), ('room', {'name': '가상 방송실', 'managerId': old})):
+            self.ok(a.post('/api/staff/admin/save', {'kind': kind, 'item': item}))
+        had = self.looks_after(a, old)
+        self.assertEqual((had[0], len(had[1]), len(had[2])), ('1-9', 2, 1))
+        t, status, _ = self.staff_login(sub, INITIAL, new='handover-pass-1')
+        self.assertEqual(status, 200)
+
+        # who may, and what is refused
+        for c in (t, self.client()):
+            self.assertEqual(c.get(f'/api/staff/admin/handover?staffId={old}')[0], 401)
+            self.assertEqual(c.post('/api/staff/admin/handover', {'staffId': old, 'parts': []})[0], 401)
+        duty = {'what': 'duty', 'id': had[1][0], 'to': sub}
+        for bad in (None, 'x', [None], [{**duty, 'to': old}], [{**duty, 'to': 'NOPE'}], [{**duty, 'to': 5}], [duty, duty], [{**duty, 'id': 'zz'}], [{**duty, 'what': 'account'}], [{'what': 'homeroom', 'id': '', 'to': busy}]):
+            self.assertEqual(a.post('/api/staff/admin/handover', {'staffId': old, 'parts': bad})[0], 400, bad)
+        self.assertEqual(a.post('/api/staff/admin/handover', {'staffId': 'NOPE', 'parts': []})[0], 404)
+        self.assertEqual(self.looks_after(a, old), had)
+
+        # planned for the day the person leaves: nothing shows before, everything has changed on that day
+        self.ok(a.post('/api/staff/admin/leave', {'staffId': old, 'returns': True, 'from': '2027-05-10'}))
+        self.ok(a.post('/api/staff/admin/leave', {'staffId': busy, 'from': '2027-05-10'}))
+        self.assertEqual(self.give(a, old, duty=busy)[0], 400)                 # gone the same day
+        out = self.ok(self.give(a, old, homeroom=sub, duty=sub, room=sub))
+        self.assertEqual((out['moved'], out['planned'], out['day']), (0, 4, '2027-05-10'))
+        self.assertEqual(self.looks_after(a, old), had)
+        self.assertNotIn('staffHandover', str(t.get('/api/staff/data')[1]) + str(t.get('/api/staff/session')[1]))
+        self.ok(a.post('/api/staff/admin/leave', {'staffId': old, 'returns': True, 'from': '2027-05-11'}))      # another day: the plan moves along
+        self.at(date(2027, 5, 10))
+        self.assertEqual(self.looks_after(a, old), had)
+        self.at(date(2027, 5, 11))
+        self.assertEqual(self.looks_after(a, sub), had)
+        self.assertEqual(self.looks_after(a, old), ('', [], []))
+        news = [x for x in t.get('/api/reminders/me')[1]['alerts'] if x.get('about') == 'hand']
+        self.assertEqual(len(news), 1)
+        self.assertIn('1-9 담임', news[0]['note'])
+
+        # back again: at once, and only what is chosen
+        self.ok(a.post('/api/staff/admin/leave', {'staffId': old, 'back': True}))
+        self.assertEqual(self.ok(self.give(a, sub, homeroom=old))['moved'], 1)
+        self.assertEqual((self.looks_after(a, old), self.looks_after(a, sub)), (('1-9', [], []), ('', *had[1:])))
+
+        # called off, and a receiver who is gone by then
+        self.ok(a.post('/api/staff/admin/leave', {'staffId': old, 'from': '2027-05-20'}))
+        self.ok(self.give(a, old, homeroom=sub))
+        self.ok(a.post('/api/staff/admin/stay', {'staffId': old}))
+        self.ok(a.post('/api/staff/admin/leave', {'staffId': old, 'from': '2027-05-20'}))
+        self.assertEqual(self.ok(a.get(f'/api/staff/admin/handover?staffId={old}'))['plan'], [])
+        self.ok(self.give(a, old, homeroom=sub))
+        self.ok(a.post('/api/staff/admin/leave', {'staffId': sub}))
+        self.at(date(2027, 5, 20))
+        self.assertEqual(self.looks_after(a, old)[0], '1-9')                   # stays, and the record says so
+        self.assertIn('넘기지 못함', {x['action'] for x in self.ok(a.get('/api/staff/admin/logs'))['changes']})
+        # a code used again does not receive what was meant for somebody else
+        self.ok(a.post('/api/staff/admin/leave', {'staffId': old, 'back': True}))
+        self.ok(a.post('/api/staff/admin/leave', {'staffId': sub, 'back': True}))
+        self.ok(a.post('/api/staff/admin/leave', {'staffId': old, 'from': '2027-05-25'}))
+        self.ok(self.give(a, old, homeroom=sub))
+        self.ok(a.post('/api/staff/admin/delete', {'kind': 'staff', 'id': sub}))
+        self.assertEqual(self.ok(a.get(f'/api/staff/admin/handover?staffId={old}'))['plan'], [])
+        for sid in (old, busy):
+            self.ok(a.post('/api/staff/admin/delete', {'kind': 'staff', 'id': sid}))
+
 
 if __name__ == '__main__':
     unittest.main()

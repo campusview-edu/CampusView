@@ -424,6 +424,15 @@
    ]
   },
   {
+   "cap": "minimum",
+   "rules": [
+    {
+     "type": "person",
+     "who": "T001"
+    }
+   ]
+  },
+  {
    "cap": "maker",
    "rules": [
     {
@@ -433,6 +442,12 @@
    ]
   }
  ],
+ "minimum": {
+  "prevent": -25,
+  "middle": 12,
+  "decide": 40,
+  "finish": 60
+ },
  "reminders": [
   {
    "by": "T001",

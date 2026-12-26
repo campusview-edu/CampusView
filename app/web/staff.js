@@ -697,9 +697,9 @@
   }
   // 재직 상태: 날짜를 적으면 그 전날까지는 그대로 쓰고 그날 저절로 빠집니다.
   const awayBox = s => `<div class="ui-section"><b>재직 상태</b>: ${s.active === false ? awayWord(s) : leavesOn(s) ? `${dayText(leavesOn(s))}부터 ${awayWord(s)} 예정` : '재직 중'}
-      ${s.active === false ? `<p class="st-muted">다시 재직으로 바꾸면 쓰던 비밀번호 그대로 로그인합니다. 넘긴 수업은 시간표의 「관리 › 수업 넘기기」에서 되돌려 주세요.</p><div class="ui-bar"><button type="button" id="stBack">다시 재직으로</button></div>`
+      ${s.active === false ? `<p class="st-muted">다시 재직으로 바꾸면 쓰던 비밀번호 그대로 로그인합니다. 넘긴 수업과 담당은 지금 맡은 분의 「맡은 일 넘기기」에서 되돌려 주세요.</p><div class="ui-bar"><button type="button" id="stBack">다시 재직으로</button><button type="button" id="stHandOpen">맡은 일 넘기기</button></div>`
       : `<p class="st-muted">적은 날부터 목록과 로그인에서 빠지고 자료는 남습니다. 이유와 예정은 관리자에게만 보입니다.</p><div class="ui-bar"><label class="ui-field">바꿀 상태<select id="stAwayWhat"><option value="1">휴직</option><option value="">퇴직·전출</option></select></label>
-        <label class="ui-field">이날부터<input type="date" id="stAwayDay" min="${localDay()}" value="${leavesOn(s) || localDay()}"></label><button type="button" id="stAwaySave">상태 바꾸기</button>${leavesOn(s) ? `<button type="button" data-stay="${h(s.id)}">예정 취소</button>` : ''}</div>`}</div>`;
+        <label class="ui-field">이날부터<input type="date" id="stAwayDay" min="${localDay()}" value="${leavesOn(s) || localDay()}"></label><button type="button" id="stAwaySave">상태 바꾸기</button>${leavesOn(s) ? `<button type="button" data-stay="${h(s.id)}">예정 취소</button>` : ''}<button type="button" id="stHandOpen">맡은 일 넘기기</button></div>`}</div>`;
   function away(back) {
     const s = staffById(editing.id), returns = !!el('stAwayWhat')?.value, day = el('stAwayDay')?.value || localDay(), what = returns ? '휴직' : '퇴직·전출', later = day > localDay();
     if (!confirm(back ? `${s.name} 선생님을 다시 재직으로 바꿀까요?` : `${s.name} 선생님을 ${later ? dayText(day) + '부터' : '지금'} ${what}으로 바꿀까요? ${later ? '그 전날까지는 그대로 로그인할 수 있습니다.' : '로그인과 목록에서 바로 빠집니다.'}\n\n이 화면에서 함께 고치던 다른 칸은 저장되지 않습니다.`)) return;
@@ -708,9 +708,30 @@
       me.leaving = r.leaving; me.onLeave = r.onLeave;
       const { lessons, emptyGrants, leaving, onLeave, ...rest } = r;
       await afterSave(rest, back ? `${s.name} 선생님을 다시 재직으로 바꿨습니다.` : `${s.name} 선생님을 ${later ? dayText(day) + '부터 ' : ''}${what}으로 바꿨습니다.`);
-      const duty = data.duties.filter(d => d.staffId === s.id).length, rooms = data.rooms.filter(x => x.managerId === s.id).length;
-      const todo = back ? [] : [lessons && `시간표 수업 ${lessons}시간`, s.homeroom && `${s.homeroom} 담임`, duty && `업무 ${duty}개`, rooms && `담당 교실 ${rooms}곳`, emptyGrants.length && `맡을 분이 없어지는 권한 ${emptyGrants.length}개`].filter(Boolean);
-      if (todo.length) el('stBody').insertAdjacentHTML('afterbegin', `<div class="ui-section" role="status"><b>${h(s.name)} 선생님이 맡던 일이 남아 있습니다.</b><p>${h(todo.join(', '))}. 이어받을 분으로 바꿔 주세요.</p>${lessons ? `<div class="ui-bar"><button type="button" id="stHand" data-who="${h(s.id)}">수업 넘기기</button></div>` : ''}</div>`);
+      if (!back) await handOver(s.id, emptyGrants);
+    });
+  }
+  // 맡은 일 넘기기: 떠날 날이 적혀 있으면 그날 저절로 바뀌고, 아니면 바로 바뀝니다. 수업은 시간표 초안을 거쳐야 해서 단추로 따로 엽니다.
+  async function handOver(id, emptyGrants = []) {
+    const s = staffById(id), r = await adminApi(`/handover?staffId=${encodeURIComponent(id)}`), rights = emptyGrants.length ? `<p>맡을 분이 없어지는 권한이 ${emptyGrants.length}개 있습니다. 「학교 설정 › 권한」에서 바꿔 주세요: ${h(emptyGrants.join(', '))}</p>` : '';
+    el('stHandBox')?.remove();
+    const who = (sel, room) => `<option value="">그대로 두기</option>${activeStaff().filter(p => p.id !== id && !(room && p.homeroom) && !(leavesOn(p) && leavesOn(p) <= (r.day || localDay()))).sort((a, b) => ko(a.name, b.name)).map(p => `<option value="${h(p.id)}" ${p.id === sel ? 'selected' : ''}>${h([p.name, [p.dept, p.subject].filter(Boolean).join(' · ')].filter(Boolean).join(' — '))}</option>`).join('')}`;
+    const planned = x => r.plan.find(p => p.what === x.what && p.id === x.id)?.to;
+    el('stBody').insertAdjacentHTML('afterbegin', `<fieldset id="stHandBox" data-who="${h(id)}"><legend>${h(s.name)} 선생님이 맡은 일</legend>
+      ${r.parts.length || r.lessons || rights ? '' : '<p class="st-muted">넘길 일이 없습니다.</p>'}
+      ${r.lessons ? `<div class="ui-bar"><span>시간표 수업 ${r.lessons}시간</span><button type="button" id="stHand" data-who="${h(id)}">수업 넘기기</button></div>` : ''}${rights}
+      ${r.parts.length ? `<p class="st-muted">${r.day ? `저장해 두면 ${dayText(r.day)}에 저절로 바뀝니다. 그 전까지는 관리자에게만 보입니다.` : '저장하면 바로 바뀝니다.'} 이어받은 분께는 바뀔 때 알립니다.</p>
+      ${r.parts.length > 1 ? `<label><span>한 분께 모두</span><select id="stHandAll">${who('').replace('그대로 두기', '일마다 따로 고르기')}</select></label>` : ''}
+      ${r.parts.map((x, i) => `<label><span>${h(x.title)}</span><select data-hand="${i}" data-what="${x.what}" data-id="${h(x.id)}">${who(planned(x), x.what === 'homeroom')}</select></label>`).join('')}` : ''}
+      <div class="st-bar">${r.parts.length ? `<button type="button" class="primary" id="stHandSave">${r.day ? `${dayText(r.day)}에 넘기기` : '지금 넘기기'}</button>` : ''}<button type="button" id="stHandClose">닫기</button></div></fieldset>`);
+    el('stHandBox').scrollIntoView({ block: 'nearest' });
+  }
+  function handSave() {
+    const id = el('stHandBox').dataset.who, parts = [...el('stHandBox').querySelectorAll('[data-hand]')].filter(x => x.value).map(x => ({ what: x.dataset.what, id: x.dataset.id, to: x.value }));
+    return act(async () => {
+      const { moved, day, planned, ...rest } = await adminApi('/handover', { staffId: id, parts });
+      await afterSave(rest, day ? (planned ? `${dayText(day)}에 ${planned}개가 바뀌도록 예약했습니다.` : '예약한 것이 없습니다. 담당은 그대로 둡니다.') : moved ? `${moved}개를 넘겼습니다.` : '이어받을 분을 고르지 않아 바뀐 것이 없습니다.');
+      await handOver(id);
     });
   }
   function readForm() {
@@ -772,6 +793,7 @@
     }
   });
   el('stBody').addEventListener('change', e => {
+    if (e.target.id === 'stHandAll') { for (const x of el('stHandBox').querySelectorAll('[data-hand]')) if (!e.target.value || [...x.options].some(o => o.value === e.target.value)) x.value = e.target.value; return; }
     if (e.target.id === 'stInitialShow') return void (el('stInitial').type = e.target.checked ? 'text' : 'password');
     if (e.target.id === 'stSort') { sort = e.target.value; render(); }
     if (e.target.dataset.done) act(async () => { me.done = (await staffApi('/progress', { itemId: e.target.dataset.done, done: e.target.checked })).done; render(); });
@@ -794,9 +816,12 @@
     if (t.dataset.card) { e.preventDefault(); const box = el('stCardBox'); if (box) box.innerHTML = staffCard(staffById(t.dataset.card), priv.contacts); return; }
     if (t.id === 'stLoginHere') return showLogin();
     if (t.id === 'stSchoolEdit') return schoolForm();
-    if (t.dataset.stay) return act(async () => { const r = await adminApi('/stay', { staffId: t.dataset.stay }); me.leaving = r.leaving; me.onLeave = r.onLeave; render(); say('예정을 취소했습니다.'); });
+    if (t.dataset.stay) return act(async () => { const r = await adminApi('/stay', { staffId: t.dataset.stay }); me.leaving = r.leaving; me.onLeave = r.onLeave; render(); say('예정을 취소했습니다. 예약해 둔 담당 넘기기도 함께 취소됩니다.'); });
     if (t.id === 'stAwaySave' || t.id === 'stBack') return away(t.id === 'stBack');
     if (t.id === 'stHand') { el('staffDialog')?.close?.(); return window.CampusTimetable.handover(t.dataset.who); }
+    if (t.id === 'stHandOpen') { const id = editing.id; return act(async () => { editing = null; await render(); await handOver(id); }); }
+    if (t.id === 'stHandSave') return handSave();
+    if (t.id === 'stHandClose') return el('stHandBox').remove();
     if (t.id === 'stLeftDuty') { el('stSearch').value = el('stSearch').value === '퇴직·전출' ? '' : '퇴직·전출'; return renderDuties(); }
     if (t.id === 'stCancel') { editing = null; return render(); }
     if (t.id === 'stSave') return act(async () => { const item = readForm(), room = editing.kind === 'staff' && item.active !== false && item.homeroom; await afterSave(await adminApi('/save', { kind: editing.kind, item }), '저장했습니다.'); const also = room ? activeStaff().filter(s => s.homeroom === room && !leavesOn(s)).map(s => s.name) : []; if (also.length > 1) say(`저장했습니다. ${room} 담임이 ${also.length}명입니다(${also.join(', ')}). 지난 담임이면 그분의 담임 칸을 지워 주세요.`); });

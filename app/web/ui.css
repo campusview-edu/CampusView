@@ -527,3 +527,4 @@ body #staffDialog #stForm>:is(.wide,.st-bar,.ui-bar,p,.st-muted,div){grid-column
 body #staffDialog #stForm>label>[type=checkbox]{justify-self:start;margin:var(--spacing-2) 0}
 #stForm,#stSchoolForm,#asForm,#dvForm{scroll-margin-top:var(--spacing-4)}body.in-trial :is(#stForm,#stSchoolForm,#asForm,#dvForm){scroll-margin-top:calc(var(--spacing-10) * 2)}
 @media(max-width:640px){body #staffDialog #stForm{grid-template-columns:1fr 1fr}}
+.ui-form fieldset>details{margin-top:var(--spacing-2)}
