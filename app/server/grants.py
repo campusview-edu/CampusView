@@ -69,6 +69,13 @@ def forget(value, sid):
     return {cap: [r for r in given if (r['type'], r['who']) != ('person', sid)] for cap, given in value.items()}
 
 
+def empty(db):
+    """Rights that nobody has, or will have once those about to leave are gone: the person left, or the 부서 has a new name."""
+    going = staff.leaving(db)
+    people, names = [p for p in _people(db) if p['id'] not in going], {p['id']: p['name'] for p in staff.staff_public(db)}
+    return [f'{CAPS[cap][0]} ({_label(r, names)})' for cap in CAPS for r in rules(db, cap) if not any(fits(r, p['id'], p) for p in people)]
+
+
 def _label(rule, names):
     if rule['type'] == 'head':
         return '부장교사 모두'
@@ -77,7 +84,7 @@ def _label(rule, names):
 
 def overview(db):
     people = _people(db)
-    names = {p['id']: p['name'] for p in people}
+    names = {p['id']: p['name'] for p in staff.staff_public(db)}         # those who left too: a right may still carry their name
     caps = []
     for cap, (name, note) in CAPS.items():
         given = rules(db, cap)
@@ -117,7 +124,7 @@ def save(handler, db, session, data):
             return handler.fail(400, '교직원 명렬에 없는 부서·직위·선생님입니다. 화면을 새로 열어 다시 골라 주세요.')
         if r not in clean:
             clean.append(r)
-    names = {p['id']: p['name'] for p in now['staff']}
+    names = {p['id']: p['name'] for p in staff.staff_public(db)}
     if cap == 'timetable':
         s = timetable.settings(db)
         s['managers'] = sorted(r['who'] for r in clean if r['type'] == 'person')

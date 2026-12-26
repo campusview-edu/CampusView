@@ -463,6 +463,8 @@
      ${amb.length ? `<div class="tt-box warn"><h4>같은 이름의 선생님</h4><p class="tt-note">과목으로 구별하지 못한 이름입니다. 누구인지 골라 주세요.</p>
        ${amb.map(([name, cands]) => `<label class="tt-bar">${h(name)} <select data-name="${h(name)}"><option value="">고르기</option>${cands.map(c => `<option value="${h(c.id)}">${h(c.name)} (${h([c.subject, c.dept].filter(Boolean).join(', '))})</option>`).join('')}</select></label>`).join('')}
        <button type="button" id="ttSaveNames">이렇게 연결하기</button></div>` : ''}
+     ${d.leaving?.length ? `<div class="tt-box warn"><h4>떠날 예정인데 이 시간표에 수업이 있는 분 ${d.leaving.length}명</h4><p>${h(d.leaving.map(p => `${p.name} (${mdOf(p.date)}부터 빠짐)`).join(', '))}</p>
+       <p class="tt-note">새로 오신 분으로 바꿔 적었는지 확인해 주세요. 이 안내는 관리자에게만 보입니다.</p></div>` : ''}
      ${d.unknownTeachers.length ? `<div class="tt-box warn"><h4>교직원 명렬에 없는 이름 ${d.unknownTeachers.length}명</h4><p>${h(d.unknownTeachers.join(', '))}</p>
        <p class="tt-note">강사 선생님처럼 명렬에 없는 분이면 그대로 확정해도 됩니다. 이름이 잘못 적혔다면 명렬이나 파일을 고쳐 주세요.</p></div>` : ''}
      ${d.missingClasses.length ? `<div class="tt-box warn"><h4>학교 정보에 없는 학급</h4><p>${h(d.missingClasses.join(', '))}</p><p class="tt-note">「학교 생활 안내」 학교 정보의 학급 수를 확인해 주세요.</p></div>` : ''}

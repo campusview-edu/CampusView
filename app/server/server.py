@@ -93,7 +93,7 @@ roster.bind(staff, timetable)
 grants = _module('grants')
 demo = _module('demo')
 setup = _module('setup')
-setup.bind(timetable, grants)
+setup.bind(timetable, grants, staff)
 grants.bind(staff, timetable, features)
 collect = _module('collect')
 collect.bind(staff, reminders, training, grants, features, timetable)
@@ -958,6 +958,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.startswith('/api/'):
             with self.store.connect() as db:
+                staff.turn(db)
                 timetable.turn(db)
                 if path.startswith('/api/agent/training/'):
                     return training.agent_get(self, db, path)
@@ -1143,6 +1144,7 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, OSError):
             return self.fail(400, '요청 형식 또는 크기가 올바르지 않습니다.')
         with self.store.connect() as db:
+            staff.turn(db)
             timetable.turn(db)
         if path in ('/api/login', '/api/setup') and self.command == 'POST':
             username, password = data.get('username'), data.get('password')

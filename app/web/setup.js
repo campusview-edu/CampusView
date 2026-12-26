@@ -77,13 +77,13 @@
   };
   // 해마다 다시 하는 일. 단계 수에는 넣지 않습니다. k 이 단계를 쓰는 학교에서만, t 제목, d 설명, b 단추 글(없으면 「열기」), go 여는 일
   const YEAR = [
-    { k: 'staff', t: '명렬 바꾸기', d: '새 명렬을 올리면 부서가 바뀐 분, 새로 온 분, 파일에 없는 분을 나눠 보여 줍니다. 퇴직·전출한 분과 지난 담임을 여기서 정리합니다.', go: STEPS.staff.open[1] },
-    { k: 'staff', t: '업무분장', d: '퇴직·전출한 분이 맡고 있던 업무를 모아 보고 새 담당자로 바꿉니다.', go: () => window.CampusStaff.open('duties') },
+    { k: 'staff', t: '명렬 바꾸기', d: '새 명렬을 올리면 부서가 바뀐 분, 새로 온 분, 파일에 없는 분을 나눠 보여 줍니다. 떠나는 분은 날짜를 적어 두면 그날까지 로그인할 수 있고 그날 저절로 빠집니다. 부서와 담임은 올린 날 바로 바뀝니다.', go: STEPS.staff.open[1] },
+    { k: 'staff', y: false, t: '업무분장', d: '퇴직·전출했거나 떠날 예정인 분의 업무를 모아 보고 새 담당자로 바꿉니다.', go: () => window.CampusStaff.open('duties') },
     { k: 'password', t: '새로 온 분께 첫 비밀번호', d: '첫 비밀번호는 새로 온 분만 씁니다. 계시던 분은 쓰던 비밀번호 그대로입니다.', go: STEPS.password.open[1] },
     { k: 'classes', t: '학년과 학급', d: '학급 수와 학생 수를 고칩니다.', go: STEPS.classes.open[1] },
     { k: 'calendar', t: '학사일정', d: 'NEIS에서 새 학년도 일정을 가져옵니다.', go: STEPS.calendar.open[1] },
     { k: 'timetable', t: '시간표', d: '명렬을 먼저 바꾼 뒤 새 시간표를 올려야 이름이 사람과 이어집니다. 미리 올려 기준일을 새 학년 첫날로 두면 예약되고, 그날 저절로 바뀝니다. 그때까지는 지금 시간표를 씁니다.', go: STEPS.timetable.open[1] },
-    { k: 'grants', t: '일 나누기', d: '시간표와 고장 접수를 맡은 분이 바뀌었는지 봅니다. 부서로 준 권한은 부서를 옮긴 분에게서 저절로 빠집니다.', go: STEPS.grants.open[1] },
+    { k: 'grants', t: '일 나누기', d: '시간표와 고장 접수를 맡은 분이 바뀌었는지 봅니다. 부서로 준 권한은 부서를 옮긴 분에게서 저절로 빠지고, 부서 이름이 바뀌면 새 이름으로 다시 줘야 합니다.', go: STEPS.grants.open[1] },
   ];
   STEPS.newyear = { t: '새 학년 준비' };
   const GROUPS = [['기본', ['admin', 'brand', 'features']], ['학교 자료', ['map', 'staff', 'password', 'classes', 'timetable', 'calendar', 'devices']], ['함께 쓰기', ['grants', 'lock', 'lan', 'notice']]];
@@ -109,7 +109,7 @@
   function yearly() {
     const rows = YEAR.map((r, i) => [r, i]).filter(([r]) => keys().includes(r.k));
     return `<section class="ui-section su-step" aria-labelledby="suTitle"><h2 id="suTitle">새 학년 준비</h2><p>해마다 2월 말이나 3월 초에 위에서부터 차례로 하면 됩니다. 지도, 프린터, 기기는 그대로 이어 씁니다.</p>
-      <ul class="ui-rows">${rows.map(([r, i], n) => `<li class="ui-row wide"><div><b>${n + 1}. ${h(r.t)}</b><small>${h(r.d)}</small></div><button type="button" data-su-year="${i}" aria-label="${h(r.t)} 열기">열기</button></li>`).join('')}</ul></section>`;
+      <ul class="ui-rows">${rows.map(([r, i], n) => `<li class="ui-row wide"><div><b>${n + 1}. ${h(r.t)}</b><small>${h(r.d)}</small>${info.year?.[r.k] && r.y !== false ? `<small><b>${h(info.year[r.k])}</b></small>` : ''}</div><button type="button" data-su-year="${i}" aria-label="${h(r.t)} 열기">열기</button></li>`).join('')}</ul></section>`;
   }
   function detail(k) {
     if (k === 'newyear') return yearly();

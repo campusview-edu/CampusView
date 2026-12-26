@@ -256,7 +256,7 @@
     let list = (isAdmin() ? data.staff : activeStaff()).filter(s => !q || [s.name, s.dept, s.subject, s.position, s.homeroom, s.extension, s.workplace].join(' ').toLowerCase().includes(q));
     const age = s => contacts[s.id]?.birthDate || '9999';
     list.sort(sort === 'dept' ? (a, b) => ko(a.dept, b.dept) || ko(a.name, b.name) : sort === 'age' ? (a, b) => ko(age(a), age(b)) || ko(a.name, b.name) : (a, b) => ko(a.name, b.name));
-    const nameCell = s => `${h(s.name)}${dup[s.name] > 1 ? ` <span class="st-muted">(${h(s.subject || s.dept)})</span>` : ''}${s.active === false ? ' <span class="st-lock">퇴직·전출</span>' : ''}`;
+    const nameCell = s => `${h(s.name)}${dup[s.name] > 1 ? ` <span class="st-muted">(${h(s.subject || s.dept)})</span>` : ''}${leftTag(s)}`;
     const cols = {
       list: [['이름', nameCell], ['부서', s => h(s.dept)], ['직위', s => h(s.position)], ['담당 과목', s => h(s.subject)], ['담임', s => h(s.homeroom)], ['내선', s => h(s.extension)], ['근무 장소', s => h(s.workplace)]],
       extension: [['이름', nameCell], ['내선번호', s => `<b>${h(s.extension)}</b>`], ['부서', s => h(s.dept)], ['근무 장소', s => h(s.workplace)]],
@@ -287,7 +287,7 @@
     if (!s) return '';
     const duties = data.duties.filter(d => d.staffId === s.id), rooms = data.rooms.filter(r => r.managerId === s.id), c = contacts?.[s.id];
     const fields = [['부서', s.dept], ['직위', s.position], ['담당 과목', s.subject], ['담임', s.homeroom], ['내선', s.extension], ['근무 장소', s.workplace], ['신발장', s.shoe]].filter(x => x[1]);
-    return `<div class="st-card"><b style="font-size:15px">${h(s.name)}</b> ${s.active === false ? '<span class="st-lock">퇴직·전출</span>' : ''}
+    return `<div class="st-card"><b style="font-size:15px">${h(s.name)}</b> ${leftTag(s)}
       <div class="st-muted">${fields.map(([k, v]) => `${k} <b>${h(v)}</b>`).join(' · ')}</div>
       ${c && !c.unavailable && c.mobile ? `<div class="st-muted">휴대전화 <b>${h(c.mobile)}</b>${c.emergency ? ` · ${h(c.emergency)}` : ''}</div>` : ''}
       <div style="margin-top:6px;font-size:13px"><b>업무분장</b> ${duties.map(d => h(d.title) + (d.team ? `<span class="st-muted">(${h(d.team)})</span>` : '')).join(', ') || '<span class="st-muted">등록된 업무가 없습니다.</span>'}</div>
@@ -551,13 +551,15 @@
   window.addEventListener('afterprint', endPrint);
 
   // ---------------------------------------------------------------- duties
-  const left = s => s?.active === false, leftTag = s => left(s) ? ' <span class="st-lock">퇴직·전출</span>' : '';
+  // 떠날 날을 적어 둔 분. 관리자에게만 옵니다.
+  const leavesOn = s => (isAdmin() && s?.active !== false && me?.leaving?.[s?.id]) || '', dayText = d => `${+d.slice(5, 7)}월 ${+d.slice(8)}일`;
+  const left = s => s?.active === false || !!leavesOn(s), leftTag = s => leavesOn(s) ? ` <span class="st-lock">${dayText(leavesOn(s))} 퇴직·전출 예정</span>` : left(s) ? ' <span class="st-lock">퇴직·전출</span>' : '';
   async function renderDuties() {
     const q = (el('stSearch')?.value || '').trim().toLowerCase(), focus = document.activeElement?.id === 'stSearch';
     const rows = data.duties.filter(d => !q || [d.title, d.team, staffById(d.staffId)?.name, d.note, left(staffById(d.staffId)) ? '퇴직·전출' : ''].join(' ').toLowerCase().includes(q));
     const teams = [...new Set(rows.map(d => d.team || '기타'))].sort(ko), open = isAdmin() ? data.duties.filter(d => left(staffById(d.staffId))).length : 0;
     el('stBody').innerHTML = `<div class="st-bar"><input id="stSearch" type="search" placeholder="업무·부서·담당자 검색" value="${h(q)}"><span style="flex:1"></span>${addBtn('duty', '업무 추가')}</div>
-     <p class="st-muted">담당자가 정해지지 않은 업무는 「미정」으로 표시됩니다. 담당자 이름을 누르면 그 선생님의 카드가 보입니다.</p>${open ? `<div class="ui-bar"><span><b>퇴직·전출한 분이 맡고 있는 업무가 ${open}개 있습니다.</b> 새 담당자로 바꿔 주세요.</span><button type="button" id="stLeftDuty">${q === '퇴직·전출' ? '전체 보기' : '그 업무만 보기'}</button></div>` : ''}<div id="stCardBox"></div>
+     <p class="st-muted">담당자가 정해지지 않은 업무는 「미정」으로 표시됩니다. 담당자 이름을 누르면 그 선생님의 카드가 보입니다.</p>${open ? `<div class="ui-bar"><span><b>퇴직·전출했거나 떠날 분이 맡고 있는 업무가 ${open}개 있습니다.</b> 새 담당자로 바꿔 주세요.</span><button type="button" id="stLeftDuty">${q === '퇴직·전출' ? '전체 보기' : '그 업무만 보기'}</button></div>` : ''}<div id="stCardBox"></div>
      <div class="st-scroll"><table><thead><tr><th>업무</th><th>담당자</th><th>내선</th><th>학년도</th><th>메모</th><th></th></tr></thead><tbody>
      ${teams.map(t => `<tr><td colspan="6" style="background:#f5f7fb">${h(t)}</td></tr>` + rows.filter(d => (d.team || '기타') === t).map(d => { const s = staffById(d.staffId); return `<tr><td>${h(d.title)}</td><td>${s ? `<a href="#" data-card="${h(s.id)}">${h(staffLabel(s))}</a>${leftTag(s)}` : '<span class="st-muted">미정</span>'}</td><td>${h(s?.extension)}</td><td>${h(d.year)}</td><td>${h(d.note)}</td><td>${editBtn('duty', d.id)}</td></tr>`; }).join('')).join('') || '<tr><td colspan="6" class="st-muted">등록된 업무가 없습니다.</td></tr>'}
      </tbody></table></div>`;
@@ -629,6 +631,7 @@
      <fieldset><legend>공통 초기 비밀번호</legend>
       <p class="st-muted">모든 선생님께 같은 초기 비밀번호를 안내합니다. 선생님이 처음 로그인해 본인 비밀번호를 정하면 그 계정에서는 초기 비밀번호를 다시 쓸 수 없습니다. 현재: <b>${me.initialPasswordSet ? '설정됨' : '아직 없음'}</b></p>
       <div class="ui-bar" style="align-items:flex-end"><label>새 초기 비밀번호(8자 이상)<input id="stInitial" type="password" autocomplete="new-password" maxlength="128"></label><label class="st-show"><input id="stInitialShow" type="checkbox"> 친 글자 보기</label><button id="stInitialSave">초기 비밀번호 저장</button></div></fieldset>
+     ${Object.keys(me.leaving || {}).length ? `<fieldset><legend>퇴직·전출 예정 <span class="st-muted">관리자에게만 보입니다</span></legend><p class="st-muted">적어 둔 날이 되면 목록과 로그인에서 저절로 빠집니다. 그 전날까지는 그대로 쓰실 수 있습니다.</p><ul class="ui-rows">${Object.entries(me.leaving).sort(([, a], [, b]) => ko(a, b)).map(([id, d]) => `<li class="ui-row"><div><b>${h(staffById(id)?.name || id)}</b><small>${dayText(d)}부터 빠짐${staffById(id)?.dept ? ` · ${h(staffById(id).dept)}` : ''}</small></div><button type="button" data-stay="${h(id)}" aria-label="${h(staffById(id)?.name || id)} 예정 취소">예정 취소</button></li>`).join('')}</ul></fieldset>` : ''}
      <fieldset><legend>등록 현황 <span class="st-muted">${done} / ${reg.registrations.length}명 등록</span></legend>
       <p class="st-muted">평소에는 손댈 필요가 없습니다. 비밀번호를 잊었거나 다시 등록해야 하는 선생님만 [초기화]하세요. 초기화하면 그 선생님은 초기 비밀번호로 다시 등록합니다.</p>
       <div class="st-scroll" style="max-height:30vh"><table><thead><tr><th>이름</th><th>부서</th><th>등록</th><th></th></tr></thead><tbody>
@@ -771,6 +774,7 @@
     if (t.dataset.card) { e.preventDefault(); const box = el('stCardBox'); if (box) box.innerHTML = staffCard(staffById(t.dataset.card), priv.contacts); return; }
     if (t.id === 'stLoginHere') return showLogin();
     if (t.id === 'stSchoolEdit') return schoolForm();
+    if (t.dataset.stay) return act(async () => { me.leaving = (await adminApi('/stay', { staffId: t.dataset.stay })).leaving; render(); say('퇴직·전출 예정을 취소했습니다.'); });
     if (t.id === 'stLeftDuty') { el('stSearch').value = el('stSearch').value === '퇴직·전출' ? '' : '퇴직·전출'; return renderDuties(); }
     if (t.id === 'stCancel') { editing = null; return render(); }
     if (t.id === 'stSave') return act(async () => { const item = readForm(); afterSave(await adminApi('/save', { kind: editing.kind, item }), '저장했습니다.'); });
@@ -781,26 +785,30 @@
   });
   // 지난 담임이 남아 한 학급에 담임이 두 분 이상이면 알려 줍니다. 공동 담임일 수도 있어 막지는 않습니다.
   function sharedRooms() {
-    const by = {}; for (const s of activeStaff()) if (s.homeroom) (by[s.homeroom] ||= []).push(s.name);
+    const by = {}; for (const s of activeStaff()) if (s.homeroom && !leavesOn(s)) (by[s.homeroom] ||= []).push(s.name);
     const two = Object.entries(by).filter(([, names]) => names.length > 1).sort(([a], [b]) => ko(a, b));
     return two.length ? `<p>담임이 두 분 이상인 학급이 있습니다. 지난 담임이 남은 것이면 [수정]에서 지워 주세요. ${two.map(([c, names]) => `${h(c)} (${names.map(h).join(', ')})`).join(', ')}</p>` : '';
   }
+  // 새 학기 앞의 방학에 올리면 새 학기 첫날(3월 1일, 9월 1일)을, 그 밖에는 오늘을 먼저 적어 둡니다.
+  const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const leaveDay = (d = new Date()) => { const m = d.getMonth() + 1; return m === 12 ? `${d.getFullYear() + 1}-03-01` : m < 3 ? `${d.getFullYear()}-03-01` : m === 8 ? `${d.getFullYear()}-09-01` : localDay(d); };
   async function importXlsx(file) {
     const b64 = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = no; r.readAsDataURL(file); });
     act(async () => {
       const { preview, missing } = await adminApi('/import', { file: b64 });
-      const ok = preview.filter(p => !p.error), moved = ok.filter(p => p.moved), rooms = ok.filter(p => p.homeroom), again = ok.filter(p => p.back);
+      const ok = preview.filter(p => !p.error), moved = ok.filter(p => p.moved), rooms = ok.filter(p => p.homeroom), again = ok.filter(p => p.back), going = ok.filter(p => p.leaving);
       if (!preview.length) return void (el('stXlsxOut').innerHTML = '<p class="st-error">올릴 교직원이 없습니다. 「명렬」 시트(첫 번째 시트)의 둘째 줄부터 이름을 적어 주세요.</p>');
       el('stXlsxOut').innerHTML = `<p>${ok.filter(p => p.update).length}명 수정 · ${ok.filter(p => !p.update).length}명 신규 · ${preview.length - ok.length}줄 오류</p>
         ${preview.filter(p => p.error).map(p => `<div class="st-error">${p.row}행 ${h(p.name)}: ${h(p.error)}</div>`).join('')}
         ${again.length ? `<p><b>다시 재직으로 바뀌는 분 ${again.length}명:</b> ${again.map(p => h(p.name)).join(', ')}. 퇴직·전출로 되어 있었습니다. 이름만 같은 다른 분이면 파일에 새 교직원코드를 적어 다시 올려 주세요.</p>` : ''}
+        ${going.length ? `<p><b>퇴직·전출 예정인데 파일에 있는 분 ${going.length}명:</b> ${going.map(p => `${h(p.name)} (${dayText(p.leaving)})`).join(', ')}. 예정은 그대로 둡니다. 계속 근무하시면 관리 화면의 「퇴직·전출 예정」에서 취소해 주세요.</p>` : ''}
         ${moved.length ? `<div class="ui-section"><b>부서가 바뀐 분 ${moved.length}명</b><p class="st-muted">이름이 같아 같은 분으로 보고 부서만 바꿉니다. 그대로 두면 됩니다. 이름만 같고 새로 온 다른 분이 있을 때만 표시하세요. 표시한 분은 새로 등록합니다.</p><div class="ui-checks">${moved.map(p => `<label><input type="checkbox" data-sep="${p.row}"> ${h(p.name)} (${h(p.moved.from || '부서 없음')} → ${h(p.moved.to || '적지 않음')})</label>`).join('')}</div></div>` : ''}
         ${rooms.length ? `<div class="ui-section"><div class="ui-checks"><label><input type="checkbox" id="stNoRoom"> 파일에서 담임 칸이 빈 ${rooms.length}명의 담임 학급 지우기</label></div><p class="st-muted">${rooms.map(p => `${h(p.name)} ${h(p.homeroom)}`).join(', ')}. 표시하지 않으면 지금 담임이 그대로 남습니다.</p></div>` : ''}
-        ${missing.length ? `<details class="ui-section"><summary>파일에 없는 재직 중인 분 ${missing.length}명</summary><p class="st-muted">퇴직·전출한 분만 표시하세요. 목록과 로그인에서 빠지고 자료는 남습니다. 몇 명만 고치려고 올린 파일이면 그냥 두세요.</p><div class="ui-checks"><label><input type="checkbox" id="stLeftAll"> <b>모두</b></label>${missing.map(p => `<label><input type="checkbox" data-left="${h(p.id)}"> ${h(p.name)}${p.dept ? ` (${h(p.dept)})` : ''}${p.borrowed.length ? ` <span class="st-lock">안 돌려준 기기: ${h(p.borrowed.join(', '))}</span>` : ''}</label>`).join('')}</div></details>` : ''}
+        ${missing.length ? `<details class="ui-section"><summary>파일에 없는 재직 중인 분 ${missing.length}명</summary><p class="st-muted">퇴직·전출하는 분만 표시하세요. 적은 날부터 목록과 로그인에서 빠지고 자료는 남습니다. 몇 명만 고치려고 올린 파일이면 그냥 두세요.</p><label class="ui-field">이날부터 뺍니다<input type="date" id="stLeftOn" value="${leaveDay()}" min="${localDay()}"></label><div class="ui-checks"><label><input type="checkbox" id="stLeftAll"> <b>모두</b></label>${missing.map(p => `<label><input type="checkbox" data-left="${h(p.id)}"> ${h(p.name)}${p.dept ? ` (${h(p.dept)})` : ''}${p.leaving ? ` <span class="st-lock">${dayText(p.leaving)}부터 빠질 예정</span>` : ''}${p.borrowed.length ? ` <span class="st-lock">안 돌려준 기기: ${h(p.borrowed.join(', '))}</span>` : ''}</label>`).join('')}</div></details>` : ''}
         <button class="primary" id="stXlsxApply">반영하기</button>`;
       const box = el('stXlsxOut'), marked = k => [...box.querySelectorAll(`[data-${k}]:checked`)].map(i => i.dataset[k]);
       if (missing.length) el('stLeftAll').onchange = e => box.querySelectorAll('[data-left]').forEach(i => { i.checked = e.target.checked; });
-      el('stXlsxApply').onclick = () => act(async () => { const left = marked('left'); if (left.length && !confirm(`${left.length}명을 퇴직·전출로 바꿀까요? 로그인과 목록에서 빠집니다. 자료는 남고, [수정]에서 되돌릴 수 있습니다.`)) return; const res = await adminApi('/import', { file: b64, apply: true, separate: marked('sep').map(Number), clearHomeroom: !!el('stNoRoom')?.checked, left }); const text = `${res.applied}명을 반영했습니다.${res.left ? ` ${res.left}명은 퇴직·전출로 바꿨습니다. 업무분장과 담당 교실에 남은 이름을 바꿔 주세요.` : ''}`; await afterSave(res, text); el('stXlsxOut').innerHTML = `<p role="status"><b>${h(text)}</b></p>${sharedRooms()}` + '<div class="ui-bar"><span>이제 시간표 만들기, CCTV 위치 보기 같은 일을 부장교사·부서·개인에게 맡길 수 있습니다.</span><button type="button" id="stGrants">권한 정하기</button></div>'; el('stGrants').onclick = () => window.CampusGrants.open(); });
+      el('stXlsxApply').onclick = () => act(async () => { const left = marked('left'), day = el('stLeftOn')?.value || localDay(), later = day > localDay(); if (left.length && !confirm(later ? `${left.length}명을 ${dayText(day)}부터 퇴직·전출로 바꿀까요? 그 전날까지는 그대로 로그인할 수 있습니다. 관리 화면에서 취소할 수 있습니다.` : `${left.length}명을 지금 퇴직·전출로 바꿀까요? 로그인과 목록에서 바로 빠집니다. 자료는 남고, [수정]에서 되돌릴 수 있습니다.`)) return; const res = await adminApi('/import', { file: b64, apply: true, separate: marked('sep').map(Number), clearHomeroom: !!el('stNoRoom')?.checked, left, leftOn: day }); me.leaving = res.leaving; const text = `${res.applied}명을 반영했습니다.${res.left ? ` ${res.left}명은 ${later ? `${dayText(day)}부터 퇴직·전출로 바뀝니다.` : '퇴직·전출로 바꿨습니다.'} 업무분장과 담당 교실에 남은 이름을 바꿔 주세요.` : ''}`; await afterSave(res, text); el('stXlsxOut').innerHTML = `<p role="status"><b>${h(text)}</b></p>${sharedRooms()}${res.emptyGrants.length ? `<p><b>맡을 분이 없거나 곧 없어지는 권한이 있습니다.</b> ${h(res.emptyGrants.join(', '))}. 떠나셨거나 부서 이름이 바뀐 경우입니다. 아래에서 새로 정해 주세요.</p>` : ''}` + '<div class="ui-bar"><span>이제 시간표 만들기, CCTV 위치 보기 같은 일을 부장교사·부서·개인에게 맡길 수 있습니다.</span><button type="button" id="stGrants">권한 정하기</button></div>'; el('stGrants').onclick = () => window.CampusGrants.open(); });
     });
   }
 

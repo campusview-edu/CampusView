@@ -962,7 +962,7 @@ def tell_teachers(db, row, also=()):
     if row['status'] == 'planned':
         title = title if first else f'{day}부터 내 시간표가 바뀝니다'
         note += ' 그날까지는 지금 시간표를 씁니다. 시간표의 「보는 주」에서 새 시간표를 골라 미리 볼 수 있습니다.'
-    who = affected(db, row)
+    who = affected(db, row) - {sid for sid, d in staff.leaving(db).items() if d <= (row['base_date'] or '')}
     _tell(db, who, title, note)
     _tell(db, set(also) - who, '예정된 새 시간표가 고쳐졌습니다', f'{day}부터 쓰는 「{row["label"]}」에서 선생님 수업은 지금 시간표와 같습니다.')
 
@@ -973,8 +973,10 @@ def _drop(db, vid):
 
 
 def drop_drafts(db):
-    """A new draft takes the place of the old one but keeps the periods and times written for it."""
-    hours = None
+    """A new draft takes the place of the old one but keeps the periods and times written for it (or for the planned one,
+    which it is most likely a correction of)."""
+    plan = version(db, status='planned')
+    hours = plan['hours'] if plan else None
     for old in db.execute("SELECT id, hours FROM tt_versions WHERE status='draft'").fetchall():
         hours = old['hours']
         _drop(db, old['id'])
@@ -1182,6 +1184,9 @@ def get(handler, db, path):
                'staff': [{'id': p['id'], 'name': p['name'], 'dept': p.get('dept', ''), 'subject': p.get('subject', '')} for p in _staff_list(db)],
                'rooms': rooms_for(db, s)[0], 'schoolClasses': known_classes(db),
                'log': [dict(r) for r in db.execute('SELECT at, by, action, detail FROM tt_change_log ORDER BY seq DESC LIMIT 50')]}
+        if tier == 'admin' and out['draft']:             # only the administrator knows who is about to leave
+            going, taught = staff.leaving(db), {x['teacherId'] for x in slots_of(db, draft['id'])}
+            out['draft']['leaving'] = [{'name': p['name'], 'date': going[p['id']]} for p in out['staff'] if p['id'] in going and p['id'] in taught]
         return handler.reply(200, out)
     return handler.fail(404, '요청한 기능이 없습니다.')
 

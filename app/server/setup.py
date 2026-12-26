@@ -12,15 +12,15 @@ KEY = 'setupSteps'
 STEPS = {'admin': None, 'brand': None, 'features': None, 'map': None, 'staff': 'staff', 'password': 'staff', 'classes': 'staff', 'timetable': 'timetable',
          'calendar': 'staff', 'devices': 'assets', 'grants': 'staff', 'lock': None, 'lan': None, 'notice': None}
 
-timetable = grants = None
+timetable = grants = staff = None
 
 # 초안을 만들 때와 같은 규칙(design-kit/engine/spec.js의 NONROOM). 두 화면의 실 수가 같아야 합니다.
 NOT_A_ROOM = re.compile(r'(^|[\s·(])(계단실?|엘리베이터|승강기|복도|화장실|현관|통로)(\s*\d+)?\)?$')
 
 
-def bind(timetable_module, grants_module):
-    global timetable, grants
-    timetable, grants = timetable_module, grants_module
+def bind(timetable_module, grants_module, staff_module):
+    global timetable, grants, staff
+    timetable, grants, staff = timetable_module, grants_module, staff_module
 
 
 def saved(db):
@@ -85,10 +85,22 @@ def facts(handler, db):
     return out
 
 
+def year(db):
+    """{step of 새 학년 준비: what it still needs, or what is already waiting for its day}."""
+    out, going, plan, lost = {}, staff.leaving(db), timetable.version(db, status='planned'), grants.empty(db)
+    if going:
+        out['staff'] = f'{timetable._md(min(going.values()))}부터 {len(going)}명이 퇴직·전출로 빠지기로 되어 있습니다.' if len(set(going.values())) == 1 else f'{len(going)}명이 적어 둔 날에 퇴직·전출로 빠집니다.'
+    if plan:
+        out['timetable'] = f'{plan["label"]}: {timetable._md(plan["base_date"])}부터 쓰기로 예약했습니다.'
+    if lost:
+        out['grants'] = '맡을 분이 없거나 곧 없어지는 권한이 있습니다: ' + ', '.join(lost)
+    return out
+
+
 def view(handler, db):
     kept, now = saved(db), facts(handler, db)
     done = {k: bool((kept.get('done') or {}).get(k)) or k in now for k in STEPS}
-    return {'steps': list(STEPS), 'features': {k: v for k, v in STEPS.items() if v}, 'done': done, 'auto': {k: k in now for k in STEPS}, 'facts': now,
+    return {'steps': list(STEPS), 'features': {k: v for k, v in STEPS.items() if v}, 'done': done, 'auto': {k: k in now for k in STEPS}, 'facts': now, 'year': year(db),
             'later': {k: True for k in (kept.get('later') or {}) if k in STEPS and not done[k]}, 'hidden': bool(kept.get('hidden')), 'port': handler.server_port()}
 
 

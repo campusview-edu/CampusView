@@ -299,6 +299,10 @@ class Planned(TimetableBase):
         self.assertEqual(self.hours(vid, {**new, 'defaultPeriods': 7})[0], 409)         # would leave the 9th lesson outside
         self.assertEqual(self.manage()['planned']['hours'], new)
 
+        fixed = self.draft(('김가람', '월', '8', '1-1', '국어'))                          # a corrected file for the same day
+        self.ok(self.confirm(fixed, replace=True))
+        self.assertEqual(self.manage()['planned']['hours'], new)
+
         self.at(date(2027, 3, 17))
         s = self.manage()['settings']
         self.assertEqual({k: s[k] for k in new}, new)
