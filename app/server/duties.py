@@ -229,10 +229,11 @@ class Board:
             else:
                 self.away.setdefault(o['who'], []).append((o['from'], o['to']))
         if self.plan['periods']:
-            for wd, xs in swaps.base(db, self.plan['from'])[1].items():
-                for x in xs:
+            weeks = swaps.Weeks(db)                       # the timetable may change between two days of one table
+            for d in {d for days in self.turns.values() for d in days}:
+                for x in weeks.on(d).get(date.fromisoformat(d).weekday(), []):
                     if x['teacherId'] and x['period'] in self.plan['periods']:
-                        self.teaching.setdefault((x['teacherId'], wd), x['period'])
+                        self.teaching.setdefault((x['teacherId'], d), x['period'])
         for other in db.execute('SELECT * FROM du_tables WHERE open=1 AND id<>?', (row['id'],)).fetchall():
             theirs = json.loads(other['plan'])
             if self.plan['start'] and theirs['start'] and (theirs['end'] <= self.plan['start'] or theirs['start'] >= self.plan['end']) \
@@ -263,8 +264,8 @@ class Board:
                 return f'{WEEKDAYS[wd]}요일은 못 함'
             if any(a <= d <= b for a, b in self.away.get(who, ())):
                 return f'{swaps.fmt(d)} 못 함'
-            if (who, wd) in self.teaching:
-                return f'{WEEKDAYS[wd]}요일 {self.teaching[(who, wd)]}교시 수업'
+            if (who, d) in self.teaching:
+                return f'{WEEKDAYS[wd]}요일 {self.teaching[(who, d)]}교시 수업'
             if (who, d) in self.busy:
                 return f'{swaps.fmt(d)} {self.busy[(who, d)]}'
         if any(s[0] == turn and p == who and s not in without for s, p in self.at.items()):

@@ -200,9 +200,10 @@ def clean_plan(data, known):
 
 
 # ------------------------------------------------------------------ the school
-def people_of(db):
-    """{id: person} of everyone who could supervise. 'teaches' decides who is in unless the officer says otherwise."""
-    row = tt.version(db, status='current')
+def people_of(db, iso=''):
+    """{id: person} of everyone who could supervise. 'teaches' decides who is in unless the officer says otherwise.
+    iso: the first day of the exam, for the lessons they have then."""
+    row = swaps.base(db, iso)[0] or tt.version(db, status='planned')
     slots = tt.slots_of(db, row['id']) if row else []
     lessons = {}
     for x in slots:
@@ -223,7 +224,7 @@ def people_of(db):
 
 def classes_of(db):
     """The classes of the confirmed timetable; before there is one, those of the school's own list."""
-    row = tt.version(db, status='current')
+    row = tt.version(db, status='current') or tt.version(db, status='planned')
     found = {x['cls'] for x in tt.slots_of(db, row['id']) if x['cls']} if row else set()
     return sorted(found or set(tt.known_classes(db)), key=lambda c: tuple(int(v) for v in c.split('-')))
 
@@ -249,7 +250,7 @@ def seats_of(plan):
 class Board:
     """An exam with its people: who may sit where, what it costs, and who sits there now."""
     def __init__(self, db, exam_id, plan):
-        self.plan, self.rules, self.people = plan, {**RULES, **plan['rules']}, people_of(db)
+        self.plan, self.rules, self.people = plan, {**RULES, **plan['rules']}, people_of(db, plan['days'][0]['date'] if plan['days'] else '')
         self.seats = seats_of(plan)
         self.index = {x['seat']: i for i, x in enumerate(self.seats)}
         self.slots, self.day_slots = [], []

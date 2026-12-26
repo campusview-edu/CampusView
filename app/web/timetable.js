@@ -144,20 +144,21 @@
   }
   // 그 주의 바탕 시간표: 예약한 시간표의 기준일부터는 새 시간표의 칸을 씁니다.
   const turnsIn = start => !!data.next && addDays(start, 6) >= data.next.version.baseDate;
-  const slotsIn = start => {
-    if (!turnsIn(start)) return data.baseSlots;
-    const later = x => addDays(start, x.d) >= data.next.version.baseDate;
-    return [...data.baseSlots.filter(x => !later(x)), ...data.next.slots.filter(later)];
+  // old: 지난 시간표를 쓰던 날의 칸. 서버가 그 주에 있을 때만 보냅니다.
+  const slotsIn = (start, old = {}) => {
+    const later = x => turnsIn(start) && addDays(start, x.d) >= data.next.version.baseDate, past = x => !!old[addDays(start, x.d)];
+    return [...data.baseSlots.filter(x => !later(x) && !past(x)), ...(turnsIn(start) ? data.next.slots.filter(later) : []), ...Object.values(old).flat()];
   };
   async function applyWeek() {
     Object.assign(data, data.base);
     if (ahead) { Object.assign(data, data.next); weekInfo = null; return; }
     if (!week) { data.slots = data.baseSlots; weekInfo = null; return; }
     const info = await weekChanges(week);
-    const o = overlay(slotsIn(week), info.changes);
-    if (turnsIn(week)) {                 // 두 시간표에 나오는 선생님과 학급을 모두 보여 줍니다
-      const all = new Map([...data.next.teachers, ...data.base.teachers].map(t => [t.key, t]));
-      data.teachers = [...all.values()].sort((a, b) => a.name.localeCompare(b.name, 'ko')); data.classes = [...new Set([...data.base.classes, ...data.next.classes])].sort(byCls);
+    const old = Object.values(info.old || {}).flat(), o = overlay(slotsIn(week, info.old), info.changes);
+    if (turnsIn(week) || old.length) {                 // 그 주에 쓰는 시간표에 나오는 선생님과 학급을 모두 보여 줍니다
+      const gone = old.filter(x => x.t).map(x => ({ key: x.tid || x.t, id: x.tid, name: x.t, dept: '', subjects: [x.s] }));
+      const all = new Map([...gone, ...(turnsIn(week) ? data.next.teachers : []), ...data.base.teachers].map(t => [t.key, t]));
+      data.teachers = [...all.values()].sort((a, b) => a.name.localeCompare(b.name, 'ko')); data.classes = [...new Set([...data.base.classes, ...(turnsIn(week) ? data.next.classes : []), ...old.map(x => x.c).filter(Boolean)])].sort(byCls);
       data.changed = null;
     }
     data.slots = o.slots; weekInfo = { ...info, gone: o.gone };
@@ -174,7 +175,7 @@
     return `<div class="tt-week"><label>보는 주 <select id="ttWeek">${opts.map(([v, t]) => `<option value="${v}" ${v === now ? 'selected' : ''}>${h(t)}</option>`).join('')}</select></label>
       <label>날짜로 <input type="date" id="ttWeekDate" value="${h(week)}"></label>
       ${ahead ? `<span class="tt-note"><b>${h(dayText(plan.baseDate))}부터 쓰는 새 시간표</b>를 미리 보는 중입니다. 그날 저절로 바뀝니다.</span>`
-        : week ? `<span class="tt-note">${turnsIn(week) ? `<b>${h(dayText(plan.baseDate))}부터는 새 시간표</b>로 보입니다. ` : ''}<span class="tt-legend swp"></span>분홍 칸은 그 주에 승인된 교체·보강 ${n}건입니다.${weekInfo?.stale ? ` 지금 시간표와 맞지 않아 빠진 교체 ${weekInfo.stale}건은 「교체」 탭에서 확인하세요.` : ''}</span>`
+        : week ? `<span class="tt-note">${turnsIn(week) ? `<b>${h(dayText(plan.baseDate))}부터는 새 시간표</b>로 보입니다. ` : ''}${Object.keys(weekInfo?.old || {}).length ? '그때 쓰던 지난 시간표로 보입니다. ' : ''}<span class="tt-legend swp"></span>분홍 칸은 그 주에 승인된 교체·보강 ${n}건입니다.${weekInfo?.stale ? ` 지금 시간표와 맞지 않아 빠진 교체 ${weekInfo.stale}건은 「교체」 탭에서 확인하세요.` : ''}</span>`
         : plan ? `<span class="tt-note"><b>${h(dayText(plan.baseDate))}부터 새 시간표</b>로 바뀝니다. <button type="button" id="ttAhead">미리 보기</button></span>`
         : '<span class="tt-note">주를 고르면 그 주의 교체·보강이 반영된 시간표를 봅니다.</span>'}</div>`;
   }
@@ -435,9 +436,10 @@
     el('ttUnplan')?.addEventListener('click', () => act(async () => {
       const p = manage.planned;
       if (!confirm(`${dayText(p.baseDate)}부터 쓰기로 한 「${p.label}」 예약을 취소할까요?\n\n지금 시간표를 계속 쓰고, 이 시간표는 초안으로 돌아갑니다. 수업이 바뀔 예정이던 선생님에게 취소 알림이 갑니다.`)) return;
-      await api('/unplan', { versionId: p.id }); await load(true); await renderManage(); renderTabs(); say('예약을 취소했습니다. 아래 초안으로 돌아왔습니다.');
+      const out = await api('/unplan', { versionId: p.id }); await load(true); await renderManage(); renderTabs(); say('예약을 취소했습니다. 아래 초안으로 돌아왔습니다.' + lostText(out));
     }));
   }
+  const lostText = out => (out.lostSwaps ? ` 승인된 교체 ${out.lostSwaps}칸이 이 시간표와 맞지 않아 빠졌고, 해당 선생님에게 알렸습니다. 「교체」 탭에서 확인해 주세요.` : '');
   const plannedView = p => `<div class="tt-box ok"><h4>${h(dayText(p.baseDate))}에 바뀔 시간표: ${h(p.label)}</h4>
       <p>그날 저절로 지금 시간표가 됩니다. 선생님들은 「보는 주」에서 새 시간표를 골라 미리 볼 수 있습니다.</p>
       <p class="tt-note">교시 수와 시작 시각은 예약되지 않습니다. 새 시간표와 함께 달라지면 그날 「시간표 설정」에서 바꿔 주세요.</p>
@@ -484,9 +486,9 @@
       if (!baseDate) { say('기준일을 고르세요.', true); return; }
       const later = baseDate > manage.today, old = later && manage.planned;
       if (old && !confirm(`${dayText(old.baseDate)}부터 쓰기로 예약한 「${old.label}」이 있습니다. 그 예약을 지우고 이 시간표로 바꿀까요?`)) return;
-      await api('/confirm', { versionId: vid, baseDate, label: el('ttLabel').value.trim(), ...(old ? { replace: true } : {}) });
+      const out = await api('/confirm', { versionId: vid, baseDate, label: el('ttLabel').value.trim(), ...(old ? { replace: true } : {}) });
       await load(true); await renderManage(); renderTabs();
-      say(later ? `예약했습니다. ${dayText(baseDate)}에 저절로 바뀌고, 수업이 달라지는 선생님에게 미리 알렸습니다.` : '확정했습니다. 모든 선생님 화면에 새 시간표가 보입니다.');
+      say(later ? `예약했습니다. ${dayText(baseDate)}에 저절로 바뀌고, 수업이 달라지는 선생님에게 미리 알렸습니다.${lostText(out)}` : `확정했습니다. 모든 선생님 화면에 새 시간표가 보입니다.${lostText(out)}`);
     }));
     el('ttDiscard')?.addEventListener('click', () => act(async () => {
       if (!confirm('확정하지 않은 초안을 버릴까요?')) return;
@@ -626,7 +628,7 @@
   }
 
   // swaps.js가 함께 씁니다: 요청 보내기, 지금 데이터, 그 주 시간표(교체 반영), 탭 다시 그리기.
-  const weekSlots = async start => (data ? overlay(slotsIn(start), (await weekChanges(start)).changes).slots : []);
+  const weekSlots = async start => (data ? weekChanges(start).then(w => overlay(slotsIn(start, w.old), w.changes).slots) : []);
   // alerts.js가 씁니다: 학사일정 알림의 [그 주 시간표]는 내 시간표(교사가 아니면 전체판)를 그 주로 엽니다.
   async function openWeek(iso) { await open(myTeacher()?.t ? '' : 'board'); if (data) await setWeek(iso); }
   // 홈 화면의 「오늘 내 수업」: 오늘 날짜에 승인된 교체까지 반영합니다.
@@ -648,7 +650,7 @@
   }
   async function dayOf(key, date, week) {
     const d = (new Date(date + 'T00:00').getDay() + 6) % 7, info = await week(mondayOf(date));
-    const o = overlay(slotsIn(mondayOf(date)), info.changes), rows = {};
+    const o = overlay(slotsIn(mondayOf(date), info.old), info.changes), rows = {};
     o.slots.filter(x => (x.tid || x.t) === key && x.d === d).forEach(x => {
       const r = rows[x.p] ||= { p: x.p, time: S().times[x.p - 1] || '', classes: new Set(), subjects: new Set(), room: roomName(x.r), swapped: false };
       if (x.c) r.classes.add(x.c); r.subjects.add(x.s); r.swapped ||= !!x.swp;

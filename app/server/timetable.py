@@ -42,6 +42,7 @@ from urllib.parse import quote, urlsplit, parse_qs
 
 TODAY = None      # tests pin the date
 reminders = None
+swaps = None      # app/server/swaps.py, set by server.py
 bookings = None   # app/server/bookings.py, set by server.py
 staff = None      # app/server/staff.py, set by bind()
 
@@ -143,6 +144,20 @@ def version(db, vid=None, status=None):
     else:
         row = db.execute('SELECT * FROM tt_versions WHERE status=? ORDER BY id DESC LIMIT 1', (status,)).fetchone()
     return row
+
+
+def line(db):
+    """Which confirmed timetable each day belongs to: [(from this day on, row)], oldest first, the planned one last.
+    What came into use later wins from its 기준일 on, so one confirmed again with an earlier 기준일 hides the one it corrects."""
+    out, planned = [], version(db, status='planned')
+    rows = db.execute(f"SELECT * FROM tt_versions WHERE status IN ('current','past') ORDER BY {IN_USE}").fetchall()
+    for r in ([planned] if planned else []) + rows:
+        start = r['base_date'] or ''
+        if r['status'] == 'current':
+            start = min(start, today().isoformat())     # before 1.2.11 a 기준일 still to come was in use at once
+        if not out or start < out[-1][0]:
+            out.append((start, r))
+    return out[::-1]
 
 
 def slots_of(db, vid):
@@ -1057,6 +1072,11 @@ def public_settings(s):
     return {k: s[k] for k in ('days', 'defaultPeriods', 'periods', 'times', 'length', 'visibility')}
 
 
+def short(x, room_of):
+    return {'d': x['day'], 'p': x['period'], 'g': x['grade'], 'c': x['cls'], 't': x['teacher'], 'tid': x['teacherId'],
+            's': x['subject'], 'b': x['block'], 'k': x['kind'], 'r': room_of(x)}
+
+
 def view_data(db, row, s):
     rooms, room_of = rooms_for(db, s)
     slots = slots_of(db, row['id']) if row else []
@@ -1071,8 +1091,7 @@ def view_data(db, row, s):
         t['subjects'] = sorted(t['subjects'])
     classes = sorted({x['cls'] for x in slots if x['cls']} | set(known_classes(db)), key=lambda c: tuple(int(v) for v in c.split('-')))
     return {'version': describe(row), 'settings': public_settings(s),
-            'slots': [{'d': x['day'], 'p': x['period'], 'g': x['grade'], 'c': x['cls'], 't': x['teacher'], 'tid': x['teacherId'],
-                       's': x['subject'], 'b': x['block'], 'k': x['kind'], 'r': room_of(x)} for x in slots],
+            'slots': [short(x, room_of) for x in slots],
             'teachers': sorted(teachers.values(), key=lambda t: (t['name'], t['dept'])), 'classes': classes,
             'rooms': rooms, 'changed': changed_keys(db, row) if row else {'class': [], 'teacher': []}}
 
@@ -1222,6 +1241,7 @@ def mutate(handler, db, path, data):
                 return handler.reply(409, {'error': ' '.join(p['blockers']), 'draft': p})
             db.execute('BEGIN IMMEDIATE')
             _apply_names(db, row['id'], p['names'])       # the roster may have changed since the upload
+            fits = swaps.standing(db) if swaps else None
             waiting, told = version(db, status='planned') if later else None, set()
             if waiting:
                 if data.get('replace') is not True:
@@ -1234,12 +1254,13 @@ def mutate(handler, db, path, data):
             if not later:
                 _put_in_use(db, row['id'])
             tell_teachers(db, version(db, row['id']), told)
+            lost = swaps.tell_moved(db, fits) if swaps else 0
             if bookings:
                 bookings.refresh(db)
             changed = p['diff']['count'] if p['diff'] else p['slotCount']
             log(db, by, '예약 확정' if later else '확정', f'{label} · 기준일 {base_date} · 바뀐 칸 {changed}개')
             db.commit()
-            return handler.reply(200, {'planned' if later else 'current': describe(version(db, row['id']))})
+            return handler.reply(200, {'planned' if later else 'current': describe(version(db, row['id'])), 'lostSwaps': lost})
         if path == '/api/timetable/unplan':
             db.execute('BEGIN IMMEDIATE')
             row = version(db, status='planned')
@@ -1248,12 +1269,14 @@ def mutate(handler, db, path, data):
             if version(db, status='draft'):
                 return handler.fail(409, '예약을 취소하면 그 시간표는 초안으로 돌아갑니다. 지금 있는 초안을 먼저 확정하거나 버려 주세요.')
             _tell(db, affected(db, row), '예정된 새 시간표가 취소되었습니다', f'{_md(row["base_date"])}부터 쓰려던 「{row["label"]}」 예약이 취소되었습니다. 지금 시간표를 그대로 씁니다.')
+            fits = swaps.standing(db) if swaps else None
             db.execute("UPDATE tt_versions SET status='draft', base_date=NULL, confirmed_at=NULL, confirmed_by=NULL WHERE id=?", (row['id'],))
             if bookings:
                 bookings.refresh(db)
+            lost = swaps.tell_moved(db, fits) if swaps else 0
             log(db, by, '예약 취소', f'{row["label"]} · 기준일 {row["base_date"]}')
             db.commit()
-            return handler.reply(200, {'ok': True})
+            return handler.reply(200, {'ok': True, 'lostSwaps': lost})
         if path == '/api/timetable/discard':
             row = _draft(db, data)
             _drop(db, row['id'])

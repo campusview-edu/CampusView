@@ -193,6 +193,85 @@ class Planned(TimetableBase):
         found = self.ok(c.get(f'/api/swaps/candidates?date={NEXT_MON}&period=1&cls=1-1&teacher=T001'))
         self.assertEqual((found['lesson']['subject'], [x['subject'] for x in found['swaps']]), ('한문', ['일본어']))
 
+    def swap(self, iso):
+        """A cover recorded and approved on that Monday's first lesson of 1-1; returns (before, after) staff ids."""
+        x = next(r for r in self.data()['slots'] if (r['d'], r['c'], r['k']) == (0, '1-1', '수업') and r['tid'])
+        q = f'date={iso}&period={x["p"]}&cls=1-1&teacher={x["tid"]}&direct=1'
+        cover = self.ok(self.a.get('/api/swaps/candidates?' + q))['covers'][0]
+        out = self.ok(self.a.post('/api/swaps/item/add', {'direct': True, 'item': {'type': 'cover', 'cls': '1-1', 'date': iso, 'period': x['p'], 'teacher': x['tid'], 'cover': cover['key']}}))
+        self.ok(self.a.post('/api/swaps/publish', {'bundleId': out['bundle']['id'], 'reason': '출장'}))
+        return x['tid'], cover['key']
+
+    def told(self, tag):
+        db = sqlite3.connect(self.db_path)
+        rows = db.execute('SELECT staff_id, title FROM rm_news WHERE tag=? AND acked=0', (tag,)).fetchall()
+        db.close()
+        return dict(rows)
+
+    def test_approved_swaps_that_no_longer_fit_are_told(self):
+        near, far = self.swap(MON), self.swap(NEXT_MON)
+        vid = self.draft()
+        out = self.ok(self.confirm(vid))
+        self.assertEqual(out['lostSwaps'], 1)                       # 22 March; the one on the 15th is before the change
+        self.assertEqual(self.told('swap:lost'), dict.fromkeys(far, '승인된 교체가 새 시간표와 맞지 않아 빠졌습니다'))
+        self.assertEqual(len(self.ok(self.client().get(f'/api/swaps/week?start={MON}'))['changes']), 1)
+        self.assertEqual(self.ok(self.client().get(f'/api/swaps/week?start={NEXT_MON}'))['changes'], [])
+        self.assertEqual(len(self.ok(self.a.get('/api/swaps/manage'))['stale']), 1)
+        self.assertEqual(self.ok(self.a.post('/api/timetable/unplan', {'versionId': vid}))['lostSwaps'], 0)
+        self.assertEqual(set(self.told('swap:back')), set(far))
+        self.assertEqual(len(self.ok(self.client().get(f'/api/swaps/week?start={NEXT_MON}'))['changes']), 1)
+
+    def test_a_past_week_shows_the_timetable_of_that_week(self):
+        self.swap(MON)
+        monday = [x for x in self.data()['slots'] if x['d'] == 0]
+        self.plan()
+        self.assertEqual(self.ok(self.client().get(f'/api/swaps/week?start={MON}'))['old'], {})
+        self.at(date(2027, 3, 18))
+        week = self.ok(self.client().get(f'/api/swaps/week?start={MON}'))
+        self.assertEqual(sorted(week['old']), [MON, '2027-03-16'])
+        self.assertEqual(week['old'][MON], monday)
+        self.assertEqual(len(week['changes']), 1, 'the cover of that Monday is still shown')
+        self.assertEqual(self.ok(self.client().get(f'/api/swaps/week?start={NEXT_MON}'))['old'], {})
+
+    def test_a_correction_with_an_earlier_day_hides_the_wrong_one(self):
+        self.at(date(2027, 3, 20))
+        wrong = self.draft(('김가람', '월', '1', '1-1', '틀림'))
+        self.ok(self.confirm(wrong, day='2027-03-15'))
+        right = self.draft(('김가람', '월', '1', '1-1', '맞음'))
+        self.ok(self.confirm(right, day='2027-03-10'))
+        with self.httpd.store.connect() as db:
+            self.assertEqual([(d, r['id']) for d, r in self.server_mod.timetable.line(db)][1:], [('2027-03-10', right)])
+            self.assertEqual([v[0] for v in self.server_mod.hours.versions(db)][1:], ['2027-03-10'])
+            self.assertEqual(self.server_mod.swaps.build_plan(db)[0].day(NEXT_MON)[0]['subject'], '맞음')
+
+    def test_a_timetable_confirmed_early_before_this_version_stays_in_use(self):
+        db = sqlite3.connect(self.db_path)
+        db.execute("UPDATE tt_versions SET base_date='2027-04-01', since=NULL WHERE status='current'")
+        vid = db.execute("INSERT INTO tt_versions(status,label,source,file_name,layouts,base_date,notes,names,created_at,created_by,confirmed_at) "
+                         "VALUES('past','옛 시간표','기타','','[]','2027-03-02','[]','{}','2020-01-01T00:00:00+00:00','x','2020-01-01T00:00:00+00:00')").lastrowid
+        db.commit()
+        db.close()
+        with self.httpd.store.connect() as db:
+            weeks = self.server_mod.swaps.Weeks(db)
+            self.assertEqual(weeks.row('2027-03-09')['status'], 'current')
+            self.assertEqual(weeks.row('2027-03-08')['id'], vid)
+
+    def test_duties_and_exams_use_the_timetable_of_the_day(self):
+        self.plan(('김가람', '월', '4', '1-1', '한문'), ('박나래', '화', '4', '1-1', '일본어'))
+        duties, proctor = self.server_mod.duties, self.server_mod.proctor
+        plan = {'from': MON, 'to': '2027-03-23', 'weekdays': [0, 1], 'unit': 'day', 'spots': [], 'start': '', 'end': '', 'periods': [4], 'who': [], 'off': [], 'carry': {}, 'skip': []}
+        with self.httpd.store.connect() as db:
+            now = {x['teacher_id'] for x in db.execute("SELECT s.teacher_id FROM tt_slots s JOIN tt_versions v ON v.id=s.version_id WHERE v.status='current' AND s.day=0 AND s.period=4") if x['teacher_id']}
+            turns, duties.calendar = duties.calendar, lambda db, p: ({MON: [MON], NEXT_MON: [NEXT_MON]}, [])
+            try:
+                board = duties.Board(db, {'id': 'x'}, plan)
+            finally:
+                duties.calendar = turns
+            self.assertEqual({who for who, d in board.teaching if d == MON}, now)
+            self.assertEqual({who for who, d in board.teaching if d == NEXT_MON}, {'T001'})
+            self.assertEqual(proctor.people_of(db, NEXT_MON)['T001']['lessons'], {(1, '한문')})
+            self.assertNotEqual(proctor.people_of(db)['T001']['lessons'], {(1, '한문')})
+
 
 if __name__ == '__main__':
     unittest.main()

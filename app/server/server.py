@@ -77,6 +77,7 @@ reminders.bell = bell          # a teacher's notices also hold the lesson about 
 bookings = _module('bookings')
 bookings.bind(timetable, staff, swaps, reminders, features)
 bookings.hours = swaps.hours = hours
+timetable.swaps = swaps
 swaps.bookings = timetable.bookings = staff.bookings = bookings          # a changed timetable may land on a booked room
 maker = _module('maker')
 curriculum = _module('curriculum')

@@ -164,14 +164,14 @@ class Plan:
     order they were approved. A change whose cell no longer matches (a new base timetable, or an earlier change taken
     back) is stale and skipped."""
 
-    def __init__(self, by_day, approved=(), later=None):
-        self.later = later          # (기준일, by_day) of the planned timetable: dates from that day on use it
+    def __init__(self, by_day, approved=(), weeks=None):
+        self.weeks = weeks          # Weeks: a date before or after the current timetable uses the one of that day
         self.by_day, self.days, self.approved, self.applied, self.stale = by_day, {}, {}, {}, {}
         for ch in approved:
             self.approved.setdefault(ch['date'], []).append(ch)
 
     def week_of(self, iso):
-        return self.later[1] if self.later and iso >= self.later[0] else self.by_day
+        return self.weeks.on(iso) if self.weeks else self.by_day
 
     def day(self, iso):
         if iso not in self.days:
@@ -228,10 +228,30 @@ def _by_day(db, row):
     return by_day
 
 
+class Weeks:
+    """The confirmed timetables by date: past ones, the current one and the planned one. Each is read when first asked for."""
+
+    def __init__(self, db):
+        self.db, self.line, self.read = db, tt.line(db), {}
+
+    def row(self, iso):
+        found = [r for start, r in self.line if start <= iso]
+        if found:
+            return found[-1]
+        first = self.line[0][1] if self.line else None         # days before the oldest one we know
+        return first if first and first['status'] != 'planned' else None
+
+    def on(self, iso):
+        row = self.row(iso)
+        key = row['id'] if row else None
+        if key not in self.read:
+            self.read[key] = _by_day(self.db, row)
+        return self.read[key]
+
+
 def base(db, iso=''):
-    """The timetable in use now or, with a date, the one that will be in use then."""
-    planned = tt.version(db, status='planned') if iso else None
-    row = planned if planned and iso >= planned['base_date'] else tt.version(db, status='current')
+    """The timetable in use now or, with a date, the one of that day."""
+    row = Weeks(db).row(iso) if iso else tt.version(db, status='current')
     return row, _by_day(db, row)
 
 
@@ -271,8 +291,7 @@ def build_plan(db, dates=(), exclude=None, by_day=None):
     """(plan, applied, stale) with the approved changes on the given dates already worked out."""
     if by_day is None:
         by_day = base(db)[1]
-    planned = tt.version(db, status='planned')
-    plan = Plan(by_day, approved_changes(db, exclude), (planned['base_date'], _by_day(db, planned)) if planned else None)
+    plan = Plan(by_day, approved_changes(db, exclude), Weeks(db))
     applied, stale = [], []
     for d in sorted(set(dates)):
         plan.day(d)
@@ -575,6 +594,34 @@ def settle(db, b, s, tts):
 
 
 # ------------------------------------------------------------------ telling the teachers
+def upcoming(db):
+    return sorted({r['date'] for r in db.execute("SELECT DISTINCT c.date FROM sw_changes c JOIN sw_bundles b ON b.id=c.bundle_id "
+                                                 "WHERE b.status='approved' AND c.date>=?", (today().isoformat(),))})
+
+
+def standing(db):
+    """The approved changes still to come that fit the timetable of their day."""
+    return build_plan(db, upcoming(db))[1]
+
+
+def tell_moved(db, before):
+    """After another timetable was confirmed: tell the teachers whose approved changes no longer fit, or fit again.
+    Returns how many no longer fit."""
+    after = standing(db)
+    lost, back = [c for c in before if c not in after], [c for c in after if c not in before]
+    for tag, changes, title, what in (('lost', lost, '승인된 교체가 새 시간표와 맞지 않아 빠졌습니다', '교체가 빠져 그날 시간표대로 수업합니다'),
+                                      ('back', back, '빠졌던 교체가 다시 들어갔습니다', '교체한 대로 수업합니다')):
+        lines = {}
+        for c in sorted(changes, key=lambda c: (c['date'], c['period'], c['cls'])):
+            for uid in {c['beforeId'], c['afterId']} - {''}:
+                lines.setdefault(uid, []).append(f'{fmt(c["date"])} {c["period"]}교시 {c["cls"]} {c["beforeSubject"]}: {what}')
+        for uid, mine in lines.items():
+            if reminders:
+                more = f'\n외 {len(mine) - 6}건은 시간표에서 확인해 주세요.' if len(mine) > 6 else ''
+                reminders.notify(db, uid, f'swap:{tag}', title, '\n'.join(mine[:6]) + more, max(c['date'] for c in changes))
+    return len(lost)
+
+
 def tell(db, bid, changes, undone=False):
     """One notice per teacher whose lessons changed, for the dates still to come."""
     if not reminders:
@@ -637,10 +684,15 @@ def get(handler, db, path):
         except ValueError as e:
             return handler.fail(400, str(e))
         dates = [(first + timedelta(days=k)).isoformat() for k in range(7)]
-        _, applied, stale = build_plan(db, dates)
+        plan, applied, stale = build_plan(db, dates)
+        old, room_of = {}, tt.rooms_for(db, tt.settings(db))[1]
+        for iso in dates:                      # days of a past timetable; the screen has the current and the planned one
+            row = plan.weeks.row(iso)
+            if row and row['status'] == 'past':
+                old[iso] = [tt.short(x, room_of) for x in plan.week_of(iso).get(date.fromisoformat(iso).weekday(), [])]
         off = {iso: title for iso, (_, title) in bookings.off_days(db, dates).items()} if bookings else {}
         return handler.reply(200, {'dates': dates, 'off': off, 'changes': [{**c, 'day': date.fromisoformat(c['date']).weekday()} for c in applied],
-                                   'stale': len(stale) if ctx['manage'] else 0})
+                                   'old': old, 'stale': len(stale) if ctx['manage'] else 0})
     if ctx['tier'] == 'public':
         return handler.fail(401, '교직원 로그인이 필요합니다.')
     row, by_day = base(db)
@@ -681,9 +733,7 @@ def get(handler, db, path):
         if not ctx['manage']:
             return handler.fail(403, '관리자 또는 시간표 담당 선생님만 볼 수 있습니다.')
         rows = db.execute("SELECT * FROM sw_bundles WHERE status<>'draft' OR owner=? ORDER BY id DESC LIMIT 200", (ctx['uid'],)).fetchall()
-        upcoming = sorted({r['date'] for r in db.execute("SELECT DISTINCT c.date FROM sw_changes c JOIN sw_bundles b ON b.id=c.bundle_id "
-                                                           "WHERE b.status='approved' AND c.date>=?", (today().isoformat(),))})
-        _, _, stale = build_plan(db, upcoming, by_day=by_day)
+        _, _, stale = build_plan(db, upcoming(db), by_day=by_day)
         t = db.execute('SELECT name, tokens, uploaded_at, uploaded_by FROM sw_template WHERE id=1').fetchone()
         return handler.reply(200, {'settings': s, 'isAdmin': ctx['tier'] == 'admin', 'today': today().isoformat(),
                                    'bundles': [describe(db, b, ctx) for b in rows],
