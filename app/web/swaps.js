@@ -65,7 +65,7 @@
     mgr = me.canManage ? await call('/manage') : null;
     if (!me.canRequest && ui.mode === 'ask') ui.mode = me.canManage ? 'direct' : 'ask';
     if (!ui.date) ui.date = nextSchoolDay(me.today);
-    const v = D().version;
+    const v = D().base.version;
     if (!v) { box.innerHTML = '<p>아직 확정된 시간표가 없어 교체할 수 없습니다.</p>'; return; }
     box.innerHTML = `
       ${inboxView()}

@@ -74,7 +74,7 @@
     return `<section class="ui-section"><h2>초안으로 보내고 확정하기</h2><p>만든 시간표는 확정하기 전까지 선생님들에게 보이지 않습니다.</p>
       <ol class="tray-steps"><li class="${data.hasDraft ? 'done' : ''}"><h3>시간표 초안으로 보내기</h3><p>${!r ? '아직 만든 시간표가 없습니다.' : ok ? '만든 시간표를 시간표 [관리] 탭에 초안으로 넣습니다. 여러 번 보내면 마지막 것이 남습니다.' : `자리를 찾지 못한 수업 ${r.missing.length}개를 먼저 넣어 주세요.`}</p>
           <div class="ui-bar">${ok ? `<button type="button" ${data.hasDraft ? '' : 'class="primary"'} data-do="draft">${data.hasDraft ? '초안 다시 보내기' : '초안으로 보내기'}</button>` : `<button type="button" class="primary" data-step="${r ? 'result' : 'run'}">${r ? '다듬으러 가기' : '만들러 가기'}</button>`}</div></li>
-        <li><h3>[관리] 탭에서 확인하고 확정하기</h3><p>겹치는 수업과 달라진 칸을 보고, 쓰기 시작할 날(기준일)을 정해 확정합니다. 확정하면 수업이 달라진 선생님에게 알림이 갑니다.</p>
+        <li><h3>[관리] 탭에서 확인하고 확정하기</h3><p>겹치는 수업과 달라진 칸을 보고, 쓰기 시작할 날(기준일)을 정해 확정합니다. 앞날로 정하면 예약되어 그날 저절로 바뀝니다. 확정하거나 예약하면 수업이 달라진 선생님에게 알림이 갑니다.</p>
           <div class="ui-bar">${manages() ? `<button type="button" ${data.hasDraft ? 'class="primary"' : 'disabled'} data-go="timetable">확인하고 확정하러 가기</button>` : '<span>확정은 관리자나 시간표 담당 선생님이 합니다. 초안을 보낸 뒤 알려 주세요.</span>'}</div></li>
         <li><h3>NEIS에 입력하기</h3><p>NEIS에는 자동으로 들어가지 않습니다. 확정한 시간표를 엑셀로 내려받아 보면서 입력하세요.</p></li></ol></section>`;
   }

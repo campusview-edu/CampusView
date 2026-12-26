@@ -164,14 +164,18 @@ class Plan:
     order they were approved. A change whose cell no longer matches (a new base timetable, or an earlier change taken
     back) is stale and skipped."""
 
-    def __init__(self, by_day, approved=()):
+    def __init__(self, by_day, approved=(), later=None):
+        self.later = later          # (기준일, by_day) of the planned timetable: dates from that day on use it
         self.by_day, self.days, self.approved, self.applied, self.stale = by_day, {}, {}, {}, {}
         for ch in approved:
             self.approved.setdefault(ch['date'], []).append(ch)
 
+    def week_of(self, iso):
+        return self.later[1] if self.later and iso >= self.later[0] else self.by_day
+
     def day(self, iso):
         if iso not in self.days:
-            self.days[iso] = [dict(x, changed=False) for x in self.by_day.get(date.fromisoformat(iso).weekday(), [])]
+            self.days[iso] = [dict(x, changed=False) for x in self.week_of(iso).get(date.fromisoformat(iso).weekday(), [])]
             for ch in self.approved.get(iso, []):
                 (self.applied if self.apply(ch) else self.stale).setdefault(iso, []).append(ch)
         return self.days[iso]
@@ -216,13 +220,19 @@ class Plan:
         return out
 
 
-def base(db):
-    row = tt.version(db, status='current')
+def _by_day(db, row):
     by_day = {}
     if row:
         for x in tt.slots_of(db, row['id']):
             by_day.setdefault(x['day'], []).append(x)
-    return row, by_day
+    return by_day
+
+
+def base(db, iso=''):
+    """The timetable in use now or, with a date, the one that will be in use then."""
+    planned = tt.version(db, status='planned') if iso else None
+    row = planned if planned and iso >= planned['base_date'] else tt.version(db, status='current')
+    return row, _by_day(db, row)
 
 
 def change_row(r):
@@ -261,7 +271,8 @@ def build_plan(db, dates=(), exclude=None, by_day=None):
     """(plan, applied, stale) with the approved changes on the given dates already worked out."""
     if by_day is None:
         by_day = base(db)[1]
-    plan = Plan(by_day, approved_changes(db, exclude))
+    planned = tt.version(db, status='planned')
+    plan = Plan(by_day, approved_changes(db, exclude), (planned['base_date'], _by_day(db, planned)) if planned else None)
     applied, stale = [], []
     for d in sorted(set(dates)):
         plan.day(d)
@@ -730,7 +741,7 @@ def candidates(handler, db, ctx, q, s):
     term = hours.settings(db)
     counts = cover_counts(db, term['from'], term['to'])
     weekly, in_grade = {}, set()
-    for x in (x for xs in plan.by_day.values() for x in xs):
+    for x in (x for xs in plan.week_of(iso).values() for x in xs):
         if x['teacher'] and x['kind'] in ('수업', '블록'):
             weekly.setdefault(key_of(x), set()).add((x['day'], x['period']))
             if x['grade'] == a['grade']:

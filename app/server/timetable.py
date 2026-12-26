@@ -6,6 +6,8 @@ Every upload becomes a *draft*. The preview names unknown teachers, same-name te
 does not have, lessons outside the school's periods, and overlaps (one teacher in two classes, one class
 with two teachers), and lists what differs from the current timetable. Only a draft without overlaps or
 out-of-range lessons can be confirmed; confirming makes it *current* and keeps the old one as *past*.
+A 기준일 still to come makes it *planned* instead: everyone can look at it, dates from that day on already use it, and
+turn() makes it current with the first request of that day.
 
 Only the weekly base timetable lives here. Day-by-day swaps and cover lessons (stage 3) will be kept in
 their own table so they never change the base timetable.
@@ -38,6 +40,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlsplit, parse_qs
 
+TODAY = None      # tests pin the date
 reminders = None
 bookings = None   # app/server/bookings.py, set by server.py
 staff = None      # app/server/staff.py, set by bind()
@@ -51,6 +54,7 @@ MAX_PERIODS = 12
 BLOCK_NAME = '[A-Z가나다라마바사아자차카타파하][0-9]?'      # a 선택군: A, B2, 가, 나1
 MAX_SLOTS = 8000
 KEEP_PAST = 10
+MAX_AHEAD = 366
 LOG_KEEP = 2000
 EDIT_MARK = '[CampusView 편집용]'
 VIEW_MARK = '[CampusView 보기용]'
@@ -73,6 +77,10 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
 
+def today():
+    return TODAY or date.today()
+
+
 # ------------------------------------------------------------------ storage
 def initialize(db, seed_path=None):
     db.executescript('''
@@ -87,6 +95,8 @@ def initialize(db, seed_path=None):
         CREATE TABLE IF NOT EXISTS tt_change_log(seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL,
             by TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);
     ''')
+    if 'since' not in {r[1] for r in db.execute('PRAGMA table_info(tt_versions)')}:        # when it became the current one
+        db.execute('ALTER TABLE tt_versions ADD COLUMN since TEXT')
     if seed_path and Path(seed_path).exists() and not db.execute("SELECT 1 FROM settings WHERE key='timetableSeeded'").fetchone():
         # Fictional sample school only (schools/sample/timetable-seed.json); a real school starts empty.
         seed = json.loads(Path(seed_path).read_text(encoding='utf-8') or '{}')
@@ -124,6 +134,9 @@ def _store_version(db, slots, status, label, source, file_name, layouts, notes, 
     return vid
 
 
+IN_USE = 'COALESCE(since, confirmed_at) DESC, id DESC'       # newest first
+
+
 def version(db, vid=None, status=None):
     if vid is not None:
         row = db.execute('SELECT * FROM tt_versions WHERE id=?', (vid,)).fetchone()
@@ -139,13 +152,15 @@ def slots_of(db, vid):
 
 
 def previous_of(db, row):
-    """The confirmed version this one is compared with: for a draft the current one, otherwise the one before it."""
+    """The confirmed version this one is compared with: for one not in use yet the current one, otherwise the one before it."""
     if row is None:
         return None
-    if row['status'] == 'draft':
+    if row['status'] in ('draft', 'planned'):
         return version(db, status='current')
-    return db.execute("SELECT * FROM tt_versions WHERE id<? AND status IN ('current','past') ORDER BY id DESC LIMIT 1",
-                      (row['id'],)).fetchone()
+    # By the time each came into use, not by id: a planned one may be older than the one it follows.
+    rows = db.execute(f"SELECT * FROM tt_versions WHERE status IN ('current','past') ORDER BY {IN_USE}").fetchall()
+    at = [r['id'] for r in rows].index(row['id'])
+    return rows[at + 1] if at + 1 < len(rows) else None
 
 
 def describe(row):
@@ -884,16 +899,63 @@ def changed_keys(db, row):
             'previous': prev['id']}
 
 
-def tell_teachers(db, row, base_date):
-    """After a timetable is confirmed: everyone whose own lessons differ from the one before (everyone in it, the first time)."""
-    if not reminders:
-        return
+def _md(iso):
+    d = date.fromisoformat(iso)
+    return f'{d.month}월 {d.day}일'
+
+
+def affected(db, row):
+    """Everyone whose own lessons differ from the timetable before (everyone in it, the first time)."""
     changed = changed_keys(db, row)
-    who = ({k.split('|')[0] for k in changed['teacher']} if 'previous' in changed else {x['teacherId'] for x in slots_of(db, row['id'])})
-    d = date.fromisoformat(base_date)
-    note = f'{d.month}월 {d.day}일부터 쓰는 「{row["label"]}」입니다.' + (' 바뀐 칸은 시간표에 노란색으로 보입니다.' if 'previous' in changed else '')
-    for uid in sorted(who & {p['id'] for p in _staff_list(db)}):
-        reminders.notify(db, uid, 'timetable', '내 시간표가 바뀌었습니다' if 'previous' in changed else '새 시간표가 나왔습니다', note)
+    return {k.split('|')[0] for k in changed['teacher']} if 'previous' in changed else {x['teacherId'] for x in slots_of(db, row['id'])}
+
+
+def _tell(db, who, title, note):
+    if reminders:
+        for uid in sorted(who & {p['id'] for p in _staff_list(db)}):
+            reminders.notify(db, uid, 'timetable', title, note)
+
+
+def tell_teachers(db, row, also=()):
+    """After a timetable is confirmed or planned. also: people who were told of a plan this one replaces."""
+    day, first = _md(row['base_date']), previous_of(db, row) is None
+    note = f'{day}부터 쓰는 「{row["label"]}」입니다.' + ('' if first else ' 바뀐 칸은 시간표에 노란색으로 보입니다.')
+    title = '새 시간표가 나왔습니다' if first else '내 시간표가 바뀌었습니다'
+    if row['status'] == 'planned':
+        title = title if first else f'{day}부터 내 시간표가 바뀝니다'
+        note += ' 그날까지는 지금 시간표를 씁니다. 시간표의 「보는 주」에서 새 시간표를 골라 미리 볼 수 있습니다.'
+    who = affected(db, row)
+    _tell(db, who, title, note)
+    _tell(db, set(also) - who, '예정된 새 시간표가 고쳐졌습니다', f'{day}부터 쓰는 「{row["label"]}」에서 선생님 수업은 지금 시간표와 같습니다.')
+
+
+def _drop(db, vid):
+    db.execute('DELETE FROM tt_slots WHERE version_id=?', (vid,))
+    db.execute('DELETE FROM tt_versions WHERE id=?', (vid,))
+
+
+def _put_in_use(db, vid):
+    db.execute("UPDATE tt_versions SET status='past' WHERE status='current'")
+    db.execute("UPDATE tt_versions SET status='current', since=? WHERE id=?", (datetime.now(timezone.utc).isoformat(), vid))
+    for old in db.execute(f"SELECT id FROM tt_versions WHERE status='past' ORDER BY {IN_USE} LIMIT -1 OFFSET ?", (KEEP_PAST,)).fetchall():
+        _drop(db, old['id'])
+
+
+def turn(db):
+    """The planned timetable becomes the current one on its 기준일. server.py asks before every answer, so nothing has to
+    run at midnight and a server that was off that day catches up."""
+    due = "SELECT * FROM tt_versions WHERE status='planned' AND base_date<=?"
+    if not db.execute(due, (today().isoformat(),)).fetchone():
+        return
+    db.execute('BEGIN IMMEDIATE')
+    row = db.execute(due, (today().isoformat(),)).fetchone()        # another request may have been faster
+    if row:
+        _put_in_use(db, row['id'])
+        tell_teachers(db, version(db, row['id']))
+        if bookings:
+            bookings.refresh(db)
+        log(db, '(자동)', '예약한 시간표 시작', f'{row["label"]} · 기준일 {row["base_date"]}')
+    db.commit()
 
 
 def _apply_names(db, vid, names):
@@ -1023,7 +1085,11 @@ def get(handler, db, path):
         base = {'canManage': manage, 'canMake': can_make(db, me, manage), 'me': me['id'] if me else None, 'tier': tier}
         if not can_see(db, tier):
             return handler.reply(200, {**base, 'hidden': True, 'version': None, 'settings': public_settings(s)})
-        return handler.reply(200, {**base, 'hidden': False, **view_data(db, version(db, status='current'), s)})
+        out, plan = view_data(db, version(db, status='current'), s), version(db, status='planned')
+        if plan:
+            following = view_data(db, plan, s)
+            out['next'] = {k: following[k] for k in ('version', 'slots', 'teachers', 'classes', 'changed')}
+        return handler.reply(200, {**base, 'hidden': False, **out})
     if path == '/api/timetable/standard':
         # The read-only copy for the work-dashboard app: the 7 standard columns and a revision number.
         if not can_see(db, tier):
@@ -1056,9 +1122,9 @@ def get(handler, db, path):
         if not manage:
             return handler.fail(401 if tier == 'public' else 403, '관리자 또는 시간표 담당 선생님만 볼 수 있습니다.')
         draft = version(db, status='draft')
-        out = {'settings': s, 'isAdmin': tier == 'admin', 'draft': preview(db, draft) if draft else None,
-               'current': describe(version(db, status='current')),
-               'versions': [describe(r) for r in db.execute("SELECT * FROM tt_versions WHERE status IN ('current','past') ORDER BY id DESC LIMIT 20")],
+        out = {'settings': s, 'isAdmin': tier == 'admin', 'draft': preview(db, draft) if draft else None, 'today': today().isoformat(),
+               'current': describe(version(db, status='current')), 'planned': describe(version(db, status='planned')),
+               'versions': [describe(r) for r in db.execute(f"SELECT * FROM tt_versions WHERE status IN ('current','past') ORDER BY {IN_USE} LIMIT 20")],
                'staff': [{'id': p['id'], 'name': p['name'], 'dept': p.get('dept', ''), 'subject': p.get('subject', '')} for p in _staff_list(db)],
                'rooms': rooms_for(db, s)[0], 'schoolClasses': known_classes(db),
                'log': [dict(r) for r in db.execute('SELECT at, by, action, detail FROM tt_change_log ORDER BY seq DESC LIMIT 50')]}
@@ -1115,8 +1181,7 @@ def mutate(handler, db, path, data):
             found = parse_sheets(read_workbook(blob), prefer)
             db.execute('BEGIN IMMEDIATE')
             for old in db.execute("SELECT id FROM tt_versions WHERE status='draft'").fetchall():
-                db.execute('DELETE FROM tt_slots WHERE version_id=?', (old['id'],))
-                db.execute('DELETE FROM tt_versions WHERE id=?', (old['id'],))
+                _drop(db, old['id'])
             label = re.sub(r'\.xls[xm]?$', '', _CTRL.sub('', name).strip(), flags=re.I)[:60] or '가져온 시간표'      # teachers read this name
             vid = _store_version(db, found['slots'], 'draft', label, source, _CTRL.sub('', name)[:120], found['layouts'],
                                  found['warnings'], by)
@@ -1149,28 +1214,49 @@ def mutate(handler, db, path, data):
                 return handler.fail(400, '기준일이 올바르지 않습니다.')
             if not isinstance(label, str) or not label.strip() or len(label) > 60:
                 return handler.fail(400, '시간표 이름은 60자 이내로 적으세요.')
+            later = base_date > today().isoformat()
+            if later and (date.fromisoformat(base_date) - today()).days > MAX_AHEAD:
+                return handler.fail(400, '기준일은 1년 안에서 고르세요.')
             p = preview(db, row)
             if not p['canConfirm']:
                 return handler.reply(409, {'error': ' '.join(p['blockers']), 'draft': p})
             db.execute('BEGIN IMMEDIATE')
             _apply_names(db, row['id'], p['names'])       # the roster may have changed since the upload
-            db.execute("UPDATE tt_versions SET status='past' WHERE status='current'")
-            db.execute("UPDATE tt_versions SET status='current', label=?, base_date=?, confirmed_at=?, confirmed_by=? WHERE id=?",
+            waiting, told = version(db, status='planned') if later else None, set()
+            if waiting:
+                if data.get('replace') is not True:
+                    db.rollback()
+                    return handler.fail(409, f'{_md(waiting["base_date"])}부터 쓰기로 예약한 「{waiting["label"]}」이 이미 있습니다. 그 예약을 바꿀지 확인해 주세요.')
+                told = affected(db, waiting)
+                _drop(db, waiting['id'])
+            db.execute("UPDATE tt_versions SET status='planned', label=?, base_date=?, confirmed_at=?, confirmed_by=? WHERE id=?",
                        (_CTRL.sub('', label).strip(), base_date, now(), by, row['id']))
-            for old in db.execute("SELECT id FROM tt_versions WHERE status='past' ORDER BY id DESC LIMIT -1 OFFSET ?", (KEEP_PAST,)).fetchall():
-                db.execute('DELETE FROM tt_slots WHERE version_id=?', (old['id'],))
-                db.execute('DELETE FROM tt_versions WHERE id=?', (old['id'],))
-            tell_teachers(db, version(db, row['id']), base_date)
+            if not later:
+                _put_in_use(db, row['id'])
+            tell_teachers(db, version(db, row['id']), told)
             if bookings:
                 bookings.refresh(db)
             changed = p['diff']['count'] if p['diff'] else p['slotCount']
-            log(db, by, '확정', f'{label} · 기준일 {base_date} · 바뀐 칸 {changed}개')
+            log(db, by, '예약 확정' if later else '확정', f'{label} · 기준일 {base_date} · 바뀐 칸 {changed}개')
             db.commit()
-            return handler.reply(200, {'current': describe(version(db, row['id']))})
+            return handler.reply(200, {'planned' if later else 'current': describe(version(db, row['id']))})
+        if path == '/api/timetable/unplan':
+            db.execute('BEGIN IMMEDIATE')
+            row = version(db, status='planned')
+            if not row or data.get('versionId') != row['id']:
+                raise LookupError('취소할 예약이 없습니다. 이미 시작했거나 다른 사람이 바꿨습니다.')
+            if version(db, status='draft'):
+                return handler.fail(409, '예약을 취소하면 그 시간표는 초안으로 돌아갑니다. 지금 있는 초안을 먼저 확정하거나 버려 주세요.')
+            _tell(db, affected(db, row), '예정된 새 시간표가 취소되었습니다', f'{_md(row["base_date"])}부터 쓰려던 「{row["label"]}」 예약이 취소되었습니다. 지금 시간표를 그대로 씁니다.')
+            db.execute("UPDATE tt_versions SET status='draft', base_date=NULL, confirmed_at=NULL, confirmed_by=NULL WHERE id=?", (row['id'],))
+            if bookings:
+                bookings.refresh(db)
+            log(db, by, '예약 취소', f'{row["label"]} · 기준일 {row["base_date"]}')
+            db.commit()
+            return handler.reply(200, {'ok': True})
         if path == '/api/timetable/discard':
             row = _draft(db, data)
-            db.execute('DELETE FROM tt_slots WHERE version_id=?', (row['id'],))
-            db.execute('DELETE FROM tt_versions WHERE id=?', (row['id'],))
+            _drop(db, row['id'])
             log(db, by, '초안 버림', row['label'])
             db.commit()
             return handler.reply(200, {'ok': True})

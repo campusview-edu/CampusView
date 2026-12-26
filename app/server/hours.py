@@ -167,9 +167,10 @@ def calendar(db, s, grades, days_per_week):
 
 # ------------------------------------------------------------------ counting
 def versions(db):
-    """Confirmed timetables by 기준일: [(base date, slots by weekday)], oldest first."""
+    """Confirmed timetables by 기준일, the planned one included: [(base date, slots by weekday)], oldest first."""
     out = []
-    for r in db.execute("SELECT * FROM tt_versions WHERE status IN ('current','past') ORDER BY COALESCE(base_date,''), id").fetchall():
+    for r in db.execute("SELECT * FROM tt_versions WHERE status IN ('current','past','planned') "
+                        "ORDER BY COALESCE(base_date,''), status='planned', COALESCE(since, confirmed_at), id").fetchall():
         by_day = {}
         for x in tt.slots_of(db, r['id']):
             by_day.setdefault(x['day'], []).append(x)

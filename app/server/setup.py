@@ -64,6 +64,9 @@ def facts(handler, db):
     row = timetable.version(db, status='current')
     if row and (row['source'] != 'sample' and row['file_name'] != 'sample' or handler.trial):
         out['timetable'] = f'{row["label"]} (기준일 {row["base_date"] or "-"})'
+    elif timetable.version(db, status='planned'):
+        row = timetable.version(db, status='planned')
+        out['timetable'] = f'{row["label"]} ({row["base_date"]}부터 쓰기로 예약)'
     elif timetable.version(db, status='draft'):
         out['timetableDraft'] = '올린 초안이 확정을 기다립니다.'
     events = _count(db, "SELECT COUNT(*) FROM staff_records WHERE kind='event' AND updated_by<>'샘플 자료'")

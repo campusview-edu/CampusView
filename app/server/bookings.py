@@ -173,7 +173,7 @@ def periods_on(db, iso):
     s, day = tt.settings(db), date.fromisoformat(iso).weekday()
     if day >= s['days']:             # Saturday: the longest weekday, so that any hour of it can be named
         return max(tt.periods_for(s, 0, d) for d in range(s['days']))
-    held = [x['period'] for x in swaps.base(db)[1].get(day, [])]
+    held = [x['period'] for x in swaps.base(db, iso)[1].get(day, [])]
     return max([tt.periods_for(s, 0, day)] + held)
 
 

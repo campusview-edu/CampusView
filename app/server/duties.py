@@ -229,7 +229,7 @@ class Board:
             else:
                 self.away.setdefault(o['who'], []).append((o['from'], o['to']))
         if self.plan['periods']:
-            for wd, xs in swaps.base(db)[1].items():
+            for wd, xs in swaps.base(db, self.plan['from'])[1].items():
                 for x in xs:
                     if x['teacherId'] and x['period'] in self.plan['periods']:
                         self.teaching.setdefault((x['teacherId'], wd), x['period'])

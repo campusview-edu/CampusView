@@ -12,6 +12,7 @@ import shutil
 import sqlite3
 import unittest
 import zipfile
+from datetime import date
 
 from test_staff import REPO, Base, INITIAL, load, stage
 
@@ -50,6 +51,7 @@ class TimetableBase(Base):
     def start(cls):
         """These tests look at the contents as a visitor, so the sample school is opened to everyone (the default is staff only)."""
         super().start()
+        cls.server_mod.timetable.TODAY = date(2027, 3, 9)
         with cls.httpd.store.connect() as db:
             wanted = {**cls.server_mod.timetable.settings(db), 'visibility': 'all'}
             db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)', (cls.server_mod.timetable.KEY, json.dumps(wanted, ensure_ascii=False)))

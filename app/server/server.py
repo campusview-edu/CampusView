@@ -957,6 +957,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.startswith('/api/'):
             with self.store.connect() as db:
+                timetable.turn(db)
                 if path.startswith('/api/agent/training/'):
                     return training.agent_get(self, db, path)
                 if path == '/api/agent/pc':
@@ -1140,6 +1141,8 @@ class Handler(BaseHTTPRequestHandler):
             data = self.read_body(training.UPLOAD_BODY, training.UPLOAD_TIMEOUT, training.UPLOAD_DEADLINE) if upload else self.read_body(demo.MAX_BODY if self.trial else MAX_BODY)
         except (ValueError, OSError):
             return self.fail(400, '요청 형식 또는 크기가 올바르지 않습니다.')
+        with self.store.connect() as db:
+            timetable.turn(db)
         if path in ('/api/login', '/api/setup') and self.command == 'POST':
             username, password = data.get('username'), data.get('password')
             if not self.store.allowed_attempt(self.client_address[0]):

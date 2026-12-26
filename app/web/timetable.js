@@ -16,6 +16,7 @@
   let data = null, manage = null, tab = 'mine', busy = false, loadedAt = 0;
   // 보는 주: ''이면 기본 시간표, 'YYYY-MM-DD'(월요일)이면 그 주의 날짜별 교체를 반영해 봅니다.
   let week = '', weekInfo = null;
+  let ahead = false;                  // 예약한 새 시간표를 미리 보는 중
   // 이 PC에서 마지막으로 로그인한 선생님. 로그인이 끝나도(8시간) 「내 시간표」가 그 선생님 것으로 열리게 하고, [로그아웃]하면 지웁니다.
   const REMEMBER = 'campusTimetableMe';
   const remembered = () => { try { return JSON.parse(localStorage.getItem(REMEMBER) || 'null'); } catch { return null; } };
@@ -105,12 +106,16 @@
    <div id="ttBody"></div>
   </dialog>`);
   el('ttDialog').querySelector('.close').onclick = () => el('ttDialog').close();
+  el('ttDialog').addEventListener('close', () => { if (ahead && data?.base.version) { ahead = false; Object.assign(data, data.base, { slots: data.baseSlots }); } });      // 미리 보기는 창을 닫으면 끝납니다
 
   // ---------------------------------------------------------------- data
   async function load(force) {
     if (!force && data && Date.now() - loadedAt < 15000) return data;
     data = await api('/data'); loadedAt = Date.now();
     data.baseSlots = data.slots;
+    data.base = { version: data.version, teachers: data.teachers, classes: data.classes, changed: data.changed };
+    if (!data.next) ahead = false; else if (!data.version) { ahead = true; week = ''; }
+    if (ahead) await applyWeek();
     if (week) await applyWeek().catch(() => { week = ''; weekInfo = null; });
     const t = data.me && data.teachers.find(x => x.id === data.me);
     if (t) remember({ id: t.id, name: t.name });
@@ -122,6 +127,7 @@
   const mondayOf = v => { const d = v ? new Date(v + 'T00:00:00') : new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return iso(d); };
   const addDays = (v, n) => { const d = new Date(v + 'T00:00:00'); d.setDate(d.getDate() + n); return iso(d); };
   const mdOf = v => { const d = new Date(v + 'T00:00:00'); return `${d.getMonth() + 1}/${d.getDate()}`; };
+  const dayText = v => { const d = new Date(v + 'T00:00:00'); return `${d.getMonth() + 1}월 ${d.getDate()}일`; };
   async function weekChanges(start) {
     return call('/api/swaps/week?start=' + encodeURIComponent(start));
   }
@@ -136,26 +142,44 @@
     }
     return { slots: out, gone };
   }
+  // 그 주의 바탕 시간표: 예약한 시간표의 기준일부터는 새 시간표의 칸을 씁니다.
+  const turnsIn = start => !!data.next && addDays(start, 6) >= data.next.version.baseDate;
+  const slotsIn = start => {
+    if (!turnsIn(start)) return data.baseSlots;
+    const later = x => addDays(start, x.d) >= data.next.version.baseDate;
+    return [...data.baseSlots.filter(x => !later(x)), ...data.next.slots.filter(later)];
+  };
   async function applyWeek() {
+    Object.assign(data, data.base);
+    if (ahead) { Object.assign(data, data.next); weekInfo = null; return; }
     if (!week) { data.slots = data.baseSlots; weekInfo = null; return; }
     const info = await weekChanges(week);
-    const o = overlay(data.baseSlots, info.changes);
+    const o = overlay(slotsIn(week), info.changes);
+    if (turnsIn(week)) {                 // 두 시간표에 나오는 선생님과 학급을 모두 보여 줍니다
+      const all = new Map([...data.next.teachers, ...data.base.teachers].map(t => [t.key, t]));
+      data.teachers = [...all.values()].sort((a, b) => a.name.localeCompare(b.name, 'ko')); data.classes = [...new Set([...data.base.classes, ...data.next.classes])].sort(byCls);
+      data.changed = null;
+    }
     data.slots = o.slots; weekInfo = { ...info, gone: o.gone };
   }
   const goneAt = (key, d, p) => (weekInfo?.gone || []).filter(g => g.key === key && g.d === d && g.p === p);
   function weekBar() {
-    if (!data.version) return '';
+    const plan = data.next?.version;
+    if (!data.base.version) return plan ? `<p class="tt-week">${h(dayText(plan.baseDate))}부터 쓰는 시간표입니다. 그 전에 쓰는 시간표는 없습니다.</p>` : '';
     const thisWeek = mondayOf(), next = addDays(thisWeek, 7);
     const opts = [['', '기본 시간표'], [thisWeek, `이번 주 (${mdOf(thisWeek)}~)`], [next, `다음 주 (${mdOf(next)}~)`]];
     if (week && !opts.some(([v]) => v === week)) opts.push([week, `${mdOf(week)}~ 주`]);
-    const n = weekInfo ? weekInfo.changes.length : 0;
-    return `<div class="tt-week"><label>보는 주 <select id="ttWeek">${opts.map(([v, t]) => `<option value="${v}" ${v === week ? 'selected' : ''}>${h(t)}</option>`).join('')}</select></label>
+    if (plan) opts.push(['next', `새 시간표 (${mdOf(plan.baseDate)}부터)`]);
+    const n = weekInfo ? weekInfo.changes.length : 0, now = ahead ? 'next' : week;
+    return `<div class="tt-week"><label>보는 주 <select id="ttWeek">${opts.map(([v, t]) => `<option value="${v}" ${v === now ? 'selected' : ''}>${h(t)}</option>`).join('')}</select></label>
       <label>날짜로 <input type="date" id="ttWeekDate" value="${h(week)}"></label>
-      ${week ? `<span class="tt-note"><span class="tt-legend swp"></span>분홍 칸은 그 주에 승인된 교체·보강 ${n}건입니다.${weekInfo?.stale ? ` 지금 시간표와 맞지 않아 빠진 교체 ${weekInfo.stale}건은 「교체」 탭에서 확인하세요.` : ''}</span>`
+      ${ahead ? `<span class="tt-note"><b>${h(dayText(plan.baseDate))}부터 쓰는 새 시간표</b>를 미리 보는 중입니다. 그날 저절로 바뀝니다.</span>`
+        : week ? `<span class="tt-note">${turnsIn(week) ? `<b>${h(dayText(plan.baseDate))}부터는 새 시간표</b>로 보입니다. ` : ''}<span class="tt-legend swp"></span>분홍 칸은 그 주에 승인된 교체·보강 ${n}건입니다.${weekInfo?.stale ? ` 지금 시간표와 맞지 않아 빠진 교체 ${weekInfo.stale}건은 「교체」 탭에서 확인하세요.` : ''}</span>`
+        : plan ? `<span class="tt-note"><b>${h(dayText(plan.baseDate))}부터 새 시간표</b>로 바뀝니다. <button type="button" id="ttAhead">미리 보기</button></span>`
         : '<span class="tt-note">주를 고르면 그 주의 교체·보강이 반영된 시간표를 봅니다.</span>'}</div>`;
   }
   async function setWeek(v) {
-    week = v ? mondayOf(v) : '';
+    ahead = v === 'next'; week = v && !ahead ? mondayOf(v) : '';
     try { await applyWeek(); } catch (e) { week = ''; await applyWeek(); say(e.message, true); return; }
     render();
   }
@@ -246,7 +270,7 @@
     el('ttDialog').querySelector('.tt-tabs').innerHTML = TABS.filter(([k]) => (k !== 'manage' || data.canManage) && (k !== 'swap' || canSwap()))
       .map(([k, t]) => `<button type="button" role="tab" data-tab="${k}" class="${k === tab ? 'on' : ''}">${t}${k === 'swap' && badge ? `<span class="tt-badge">${badge}</span>` : ''}</button>`).join('');
     const v = data.version;
-    el('ttWho').innerHTML = v ? `<b>${h(v.label)}</b> · 기준일 ${h(v.baseDate || '-')} · 확정 ${h(campusTime(v.confirmedAt, 10))}${data.changed?.previous ? ` · <span class="tt-legend"></span>노란 칸은 바로 전 시간표와 달라진 칸입니다.` : ''}` : '';
+    el('ttWho').innerHTML = v ? `<b>${h(v.label)}</b> · 기준일 ${h(v.baseDate || '-')} · ${ahead ? '예약' : '확정'} ${h(campusTime(v.confirmedAt, 10))}${data.changed?.previous ? ` · <span class="tt-legend"></span>노란 칸은 바로 전 시간표와 달라진 칸입니다.` : ''}` : '';
   }
   el('ttDialog').querySelector('.tt-tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) { tab = b.dataset.tab; render(); } };
   const tools = () => data.version ? `<span style="flex:1"></span><button type="button" data-dl="/api/timetable/export.xlsx">엑셀로 내려받기</button><button type="button" data-dl="/api/timetable/export.xlsx?sheet=class">학급별만 받기</button><button type="button" data-dl="/api/timetable/export.xlsx?sheet=teacher">교사별만 받기</button><button type="button" data-print>인쇄</button>` : '';
@@ -281,6 +305,7 @@
     }
     ({ mine: renderMine, teacher: renderTeacher, cls: renderClass, room: renderRoom, board: renderBoard })[tab]();
     el('ttBody').insertAdjacentHTML('afterbegin', weekBar());
+    if (el('ttAhead')) el('ttAhead').onclick = () => act(() => setWeek('next'));
     if (el('ttWeek')) {
       el('ttWeek').onchange = e => act(() => setWeek(e.target.value));
       el('ttWeekDate').onchange = e => act(() => setWeek(e.target.value));
@@ -354,7 +379,7 @@
     w.document.close(); w.focus(); w.print();
   }
   el('ttDialog').addEventListener('click', e => {
-    const dl = e.target.closest('[data-dl]'); if (dl) { location.href = dl.dataset.dl; return; }
+    const dl = e.target.closest('[data-dl]'); if (dl) { const url = dl.dataset.dl, own = !ahead || tab === 'manage'; location.href = own ? url : `${url}${url.includes('?') ? '&' : '?'}version=${data.version.id}`; return; }      // 미리 보는 중이면 그 시간표를
     if (e.target.closest('[data-print]')) { printNow(); return; }
     const go = e.target.closest('[data-tab-go]'); if (go) { tab = go.dataset.tabGo; render(); return; }
     if (e.target.closest('[data-tt-login]')) { el('ttDialog').close(); el('staffLoginButton')?.click(); }
@@ -378,13 +403,14 @@
     el('ttBody').innerHTML = `
       <div class="tt-steps"><div><b>① NEIS에서 내려받기</b>학급별 또는 교사별 시간표를 엑셀로 내려받습니다. .xls 파일이면 엑셀에서 「Excel 통합 문서(.xlsx)」로 저장해 주세요.</div>
        <div><b>② 올리고 확인하기</b>겹치는 수업, 교시 수, 같은 이름의 선생님, 달라진 칸을 확인합니다.</div>
-       <div><b>③ 확정하기</b>기준일을 정해 확정하면 모든 선생님 화면에 새 시간표가 보입니다.</div></div>
+       <div><b>③ 확정하기</b>기준일이 오늘이거나 지난 날이면 바로 바뀌고, 앞날이면 예약되어 그날 저절로 바뀝니다.</div></div>
       <div class="tt-box"><h4>시간표 파일 올리기</h4>
        <div class="tt-bar"><div class="ui-drop" data-kind="엑셀(.xlsx)"><input type="file" id="ttFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></div>
         <select id="ttSource"><option>NEIS 내보내기</option><option>고친 엑셀</option><option>기타</option></select>
         <button type="button" class="primary" id="ttImport">가져와서 확인하기</button></div>
        <p class="tt-note">지금 시간표: ${cur ? `<b>${h(cur.label)}</b> (기준일 ${h(cur.baseDate || '-')})` : '없음'}. 새 파일을 올리면 확정하지 않은 초안은 새 파일로 바뀝니다.
         CampusView에서 내려받은 엑셀은 「전체판」 시트만 다시 읽으니, 고칠 때는 전체판에서 고쳐 주세요.</p></div>
+      ${manage.planned ? plannedView(manage.planned) : ''}
       <div id="ttDraft">${d ? draftView(d) : ''}</div>
       <details class="tt-box"><summary><b>시간표 설정</b> <span class="tt-note">요일·교시 수·시작 시각·과목별 교실${manage.isAdmin ? '·볼 수 있는 사람·담당 선생님' : ''}</span></summary><div id="ttSetBox"></div></details>
       <details class="tt-box" id="alManage"><summary><b>학사일정 알림</b> <span class="tt-note">시험·수능·방학처럼 시간표를 준비할 일정을 며칠 전에 누구에게 알릴지</span></summary><div id="alManageBox"></div></details>
@@ -406,7 +432,16 @@
       say(`${out.draft.lessonCount}개 수업을 읽었습니다(${out.draft.version.layouts.join('·')}). 아래에서 확인한 뒤 확정하세요.`);
     });
     bindDraft();
+    el('ttUnplan')?.addEventListener('click', () => act(async () => {
+      const p = manage.planned;
+      if (!confirm(`${dayText(p.baseDate)}부터 쓰기로 한 「${p.label}」 예약을 취소할까요?\n\n지금 시간표를 계속 쓰고, 이 시간표는 초안으로 돌아갑니다. 수업이 바뀔 예정이던 선생님에게 취소 알림이 갑니다.`)) return;
+      await api('/unplan', { versionId: p.id }); await load(true); await renderManage(); renderTabs(); say('예약을 취소했습니다. 아래 초안으로 돌아왔습니다.');
+    }));
   }
+  const plannedView = p => `<div class="tt-box ok"><h4>${h(dayText(p.baseDate))}에 바뀔 시간표: ${h(p.label)}</h4>
+      <p>그날 저절로 지금 시간표가 됩니다. 선생님들은 「보는 주」에서 새 시간표를 골라 미리 볼 수 있습니다.</p>
+      <p class="tt-note">교시 수와 시작 시각은 예약되지 않습니다. 새 시간표와 함께 달라지면 그날 「시간표 설정」에서 바꿔 주세요.</p>
+      <div class="tt-bar"><button type="button" data-dl="/api/timetable/export.xlsx?version=${p.id}">엑셀</button><button type="button" id="ttUnplan">예약 취소</button></div></div>`;
   function draftView(d) {
     const v = d.version, s = manage.settings, list = (a, f) => a.map(f).join('');
     const amb = Object.entries(d.ambiguous || {});
@@ -437,19 +472,21 @@
        <button type="button" class="primary" id="ttConfirm" ${d.canConfirm ? '' : 'disabled'}>확정하기</button>
        <button type="button" data-dl="/api/timetable/export.xlsx?version=${v.id}">초안 엑셀</button>
        <button type="button" id="ttDiscard">초안 버리기</button></div>
-      <p class="tt-note">기준일은 이 시간표를 쓰기 시작하는 날입니다. <b>확정하는 순간 모두에게 보이므로</b> 쓰기 시작하는 날에 확정하세요. 지금 시간표는 「지난 시간표」로 남습니다.</p></div>`;
+      <p class="tt-note">기준일은 이 시간표를 쓰기 시작하는 날입니다. 오늘이거나 지난 날이면 바로 바뀌고, 앞날을 고르면 <b>그날까지 지금 시간표를 쓰다가 저절로 바뀝니다.</b> 지금 시간표는 「지난 시간표」로 남습니다.</p></div>`;
   }
   function bindDraft() {
     const d = manage.draft; if (!d) return;
     const vid = d.version.id;
+    const name = () => { el('ttConfirm').textContent = el('ttBase').value > manage.today ? '예약하기' : '확정하기'; };
+    el('ttBase').addEventListener('input', name);
     el('ttConfirm')?.addEventListener('click', () => act(async () => {
       const baseDate = el('ttBase').value;
       if (!baseDate) { say('기준일을 고르세요.', true); return; }
-      const at = new Date(baseDate + 'T00:00');
-      if (baseDate > iso(new Date()) && !confirm(`기준일이 ${at.getMonth() + 1}월 ${at.getDate()}일입니다. 그래도 확정하면 그날을 기다리지 않고 지금 바로 모두에게 새 시간표가 보입니다.\n\n그날까지 지금 시간표를 써야 하면 [취소]를 누르고, 초안으로 두었다가 그날 확정하세요. 지금 확정할까요?`)) return;
-      await api('/confirm', { versionId: vid, baseDate, label: el('ttLabel').value.trim() });
+      const later = baseDate > manage.today, old = later && manage.planned;
+      if (old && !confirm(`${dayText(old.baseDate)}부터 쓰기로 예약한 「${old.label}」이 있습니다. 그 예약을 지우고 이 시간표로 바꿀까요?`)) return;
+      await api('/confirm', { versionId: vid, baseDate, label: el('ttLabel').value.trim(), ...(old ? { replace: true } : {}) });
       await load(true); await renderManage(); renderTabs();
-      say('확정했습니다. 모든 선생님 화면에 새 시간표가 보입니다.');
+      say(later ? `예약했습니다. ${dayText(baseDate)}에 저절로 바뀌고, 수업이 달라지는 선생님에게 미리 알렸습니다.` : '확정했습니다. 모든 선생님 화면에 새 시간표가 보입니다.');
     }));
     el('ttDiscard')?.addEventListener('click', () => act(async () => {
       if (!confirm('확정하지 않은 초안을 버릴까요?')) return;
@@ -549,7 +586,7 @@
     const [kind, id] = String(node.dataset.tt).split(':');
     if (window.CampusHome?.features?.().timetable === 'off') return;
     try { await load(); } catch { return; }
-    if (!data || data.hidden || !data.version) return;
+    if (!data || data.hidden || !data.base.version) return;
     const mine = (data.baseSlots || data.slots).filter(x => (kind === 'teacher' ? x.tid === id : x.r === id));
     if (!mine.length) { node.innerHTML = '<div class="tt-mini-note">확정된 시간표에 수업이 없습니다.</div>'; return; }
     const days = range(S().days);
@@ -579,7 +616,7 @@
   async function roomDay(id, cls, iso) {
     await load();
     if (data.hidden) return { state: 'hidden' };
-    if (!data.version) return { state: 'none' };
+    if (!data.base.version) return { state: 'none' };
     const [y, m, day] = iso.split('-').map(Number), d = (new Date(y, m - 1, day).getDay() + 6) % 7;
     if (d >= S().days) return { state: 'off' };
     const slots = (await weekSlots(mondayOf(iso))).filter(x => x.d === d && (id && x.r === id || !x.r && cls && x.c === cls && x.k === '수업'));
@@ -589,14 +626,14 @@
   }
 
   // swaps.js가 함께 씁니다: 요청 보내기, 지금 데이터, 그 주 시간표(교체 반영), 탭 다시 그리기.
-  const weekSlots = async start => (data ? overlay(data.baseSlots, (await weekChanges(start)).changes).slots : []);
+  const weekSlots = async start => (data ? overlay(slotsIn(start), (await weekChanges(start)).changes).slots : []);
   // alerts.js가 씁니다: 학사일정 알림의 [그 주 시간표]는 내 시간표(교사가 아니면 전체판)를 그 주로 엽니다.
   async function openWeek(iso) { await open(myTeacher()?.t ? '' : 'board'); if (data) await setWeek(iso); }
   // 홈 화면의 「오늘 내 수업」: 오늘 날짜에 승인된 교체까지 반영합니다.
   async function today(force) {
     await load(force);
     if (data.hidden) return { state: 'hidden' };
-    if (!data.version) return { state: 'none' };
+    if (!data.base.version) return { state: 'none' };
     const mine = myTeacher();
     if (!mine?.t) return { state: mine ? 'nolessons' : 'signin' };
     const now = iso(new Date()), d = (new Date().getDay() + 6) % 7, days = S().days, weeks = {};
@@ -611,7 +648,7 @@
   }
   async function dayOf(key, date, week) {
     const d = (new Date(date + 'T00:00').getDay() + 6) % 7, info = await week(mondayOf(date));
-    const o = overlay(data.baseSlots, info.changes), rows = {};
+    const o = overlay(slotsIn(mondayOf(date)), info.changes), rows = {};
     o.slots.filter(x => (x.tid || x.t) === key && x.d === d).forEach(x => {
       const r = rows[x.p] ||= { p: x.p, time: S().times[x.p - 1] || '', classes: new Set(), subjects: new Set(), room: roomName(x.r), swapped: false };
       if (x.c) r.classes.add(x.c); r.subjects.add(x.s); r.swapped ||= !!x.swp;

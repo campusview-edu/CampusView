@@ -82,7 +82,7 @@
     { k: 'password', t: '새로 온 분께 첫 비밀번호', d: '첫 비밀번호는 새로 온 분만 씁니다. 계시던 분은 쓰던 비밀번호 그대로입니다.', go: STEPS.password.open[1] },
     { k: 'classes', t: '학년과 학급', d: '학급 수와 학생 수를 고칩니다.', go: STEPS.classes.open[1] },
     { k: 'calendar', t: '학사일정', d: 'NEIS에서 새 학년도 일정을 가져옵니다.', go: STEPS.calendar.open[1] },
-    { k: 'timetable', t: '시간표', d: '명렬을 먼저 바꾼 뒤 새 시간표를 올려야 이름이 사람과 이어집니다. 미리 올려 초안으로 두었다가, 새 시간표를 쓰는 첫날 확정하세요. 확정하면 바로 모두에게 보입니다.', go: STEPS.timetable.open[1] },
+    { k: 'timetable', t: '시간표', d: '명렬을 먼저 바꾼 뒤 새 시간표를 올려야 이름이 사람과 이어집니다. 미리 올려 기준일을 새 학년 첫날로 두면 예약되고, 그날 저절로 바뀝니다. 그때까지는 지금 시간표를 씁니다.', go: STEPS.timetable.open[1] },
     { k: 'grants', t: '일 나누기', d: '시간표와 고장 접수를 맡은 분이 바뀌었는지 봅니다. 부서로 준 권한은 부서를 옮긴 분에게서 저절로 빠집니다.', go: STEPS.grants.open[1] },
   ];
   STEPS.newyear = { t: '새 학년 준비' };
