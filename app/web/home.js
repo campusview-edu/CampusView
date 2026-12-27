@@ -449,6 +449,8 @@
       const notYet = staffData.staff.filter(s => s.active !== false && s.registered === false).length;
       if (notYet) out.push({ t: `교직원 로그인을 아직 만들지 않은 선생님 ${notYet}명`, d: '첫 로그인 안내를 다시 전해 주세요.', go: () => window.CampusStaff?.open('admin') });
     }
+    const first = window.CampusHandover?.first();
+    if (on('staff') && first) out.push({ t: '이번 2월 인수인계 알림 날짜를 정하지 않았습니다', d: `그대로 두면 ${first}에 처음 알립니다.`, go: () => window.CampusStaff?.open('duties') });
     return out;
   }
   function renderAdmin() {
@@ -667,7 +669,7 @@
   }).observe(body, { attributes: true, attributeFilter: ['class'] });
   setInterval(() => { if (view !== 'map' && !document.hidden && !window.CampusUI.current()) { if (view === 'home') renderHome(); else renderAdmin(); } }, 5000);
 
-  window.CampusHome = { seatFind, editOn, show, mark, view: () => view, openSettings, reloadFeatures: loadFeatures, links, redraw: () => { if (view === 'home') renderHome(); }, on, adminOnly, features: () => ({ ...features }) };
+  window.CampusHome = { seatFind, editOn, show, mark, view: () => view, openSettings, reloadFeatures: loadFeatures, links, redraw: () => { if (view === 'home') renderHome(); else if (view === 'admin') renderAdmin(); }, on, adminOnly, features: () => ({ ...features }) };
   apply(location.hash.slice(1) || 'home');
   loadFeatures(); refreshData();
 })();

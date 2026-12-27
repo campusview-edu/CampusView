@@ -86,7 +86,9 @@ def initialize(db):
             rev INTEGER NOT NULL DEFAULT 1);
         CREATE INDEX IF NOT EXISTS ho_sheets_duty ON ho_sheets(duty_id);''')
     # Written down now, so that a server that is off on that day still knows afterwards that it has to ask.
-    db.execute('INSERT OR IGNORE INTO settings VALUES(?,?)', (KEY, _dump(_usual(staff.today()))))
+    # 'missed': it was first switched on in the winter, after the usual day. The administrator is asked about it (nudge()).
+    t = staff.today()
+    db.execute('INSERT OR IGNORE INTO settings VALUES(?,?)', (KEY, _dump({**_usual(t), **({'missed': True} if _winter(t) else {})})))
 
 
 def _dump(v):
@@ -104,6 +106,26 @@ def _usual(t):
     return {'on': True, 'ask': date(year, *ASK).isoformat(), 'close': date(year + 1, *CLOSE).isoformat(), 'give': date(year + 1, *GIVE).isoformat(), 'sent': []}
 
 
+def _winter(t):
+    return t > date(t.year, *ASK) or t.month < 3
+
+
+def _workday(d):
+    while d.weekday() > 4:
+        d += timedelta(days=1)
+    return d
+
+
+def nudge(s, t):
+    """Days to offer a school whose first winter would pass in silence, or None. Nothing is sent before the administrator agrees."""
+    if not (s.get('missed') and s['on'] and _winter(t) and (date.fromisoformat(s['ask']) - t).days > 200):
+        return None
+    first = _workday(t + timedelta(days=1))
+    year = t.year + (t.month == 12)
+    close = max(date(year, *CLOSE), first + timedelta(days=7))
+    return {'ask': first.isoformat(), 'close': close.isoformat(), 'give': max(date(year, *GIVE), close + timedelta(days=3)).isoformat()}
+
+
 def settings(db):
     row = db.execute('SELECT value FROM settings WHERE key=?', (KEY,)).fetchone()
     return json.loads(row['value']) if row else _usual(staff.today())
@@ -115,6 +137,8 @@ def _keep(db, s):
 
 def _roll(s, day):
     """Everything of this round is over: the same days a year on."""
+    if s.get('once'):                                      # a first round in January does not make it January for ever
+        return {**_usual(date.fromisoformat(day)), 'on': s['on']}
     s = {**s, 'sent': []}
     while s['give'] <= day:
         s.update({k: _later(s[k]) for k in ('ask', 'close', 'give')})
@@ -176,6 +200,10 @@ def save_days(db, ctx, data):
         raise ValueError('앞으로의 날짜로 정해 주세요.')
     if not s['ask'] <= s['close'] <= s['give'] or s['ask'] == s['give'] or s['give'] >= _later(s['ask']):
         raise ValueError('적어 달라고 알릴 날, 마감, 새 담당에게 알릴 날의 차례로, 1년 안에서 정해 주세요.')
+    s.pop('missed', None)
+    s.pop('once', None)
+    if (old.get('missed') or old.get('once')) and s['ask'] < _usual(staff.today())['ask']:
+        s['once'] = True
     if s['close'] != old['close']:
         s['sent'] = [x for x in s['sent'] if x != 'near']
     _keep(db, s)
@@ -365,7 +393,8 @@ def listing(db, ctx):
     if ctx['admin']:
         s = _roll(s, day) if s['give'] <= day else s
         have = {x['duty'] for x in sheets}
-        out['days'] = {**{k: s[k] for k in ('on', 'ask', 'close', 'give')}, 'asked': 'ask' in s['sent'], 'today': day, 'silent': features.load(db)['reminders'] == 'off'}
+        out['days'] = {**{k: s[k] for k in ('on', 'ask', 'close', 'give')}, 'asked': 'ask' in s['sent'], 'today': day, 'silent': features.load(db)['reminders'] == 'off',
+                       'once': bool(s.get('once')), 'offer': nudge(s, staff.today())}
         out['bare'] = [{'id': d['id'], 'title': d['title'], 'holder': _name(people, d['staffId'])} for d in duties.values() if d['id'] not in have and _active(people, d.get('staffId'))]
         out['late'] = len(_unfinished(db, people))
         out['untold'] = sum(1 for r, _ in waiting(db, people, duties) if not r['told'])

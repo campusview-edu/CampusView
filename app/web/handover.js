@@ -18,9 +18,12 @@ window.CampusHandover = (function () {
   <dialog id="hoDays" class="ui-modal" aria-labelledby="hdTitle"></dialog>`);
 
   // ---------------------------------------------------------------- 불러오기
-  const take = out => { if (out?.list) list = out.list; if (out?.next) next = out.next; fill(); window.CampusReminders?.repaint(); return out; };
+  // 첫 겨울의 날짜를 정하지 않은 학교: 관리자의 「확인할 것」에 한 줄로 보입니다.
+  let offered = false;
+  const nudge = () => { const now = !!list?.days?.offer; if (now !== offered) { offered = now; window.CampusHome?.redraw(); } };
+  const take = out => { if (out?.list) list = out.list; if (out?.next) next = out.next; fill(); window.CampusReminders?.repaint(); nudge(); return out; };
   async function load() {
-    if (!usable()) { list = null; fill(); return window.CampusReminders?.repaint(); }
+    if (!usable()) { list = null; fill(); nudge(); return window.CampusReminders?.repaint(); }
     try { take({ list: await get('list') }); } catch { list = null; fill(); }
   }
   const act = (fn, say) => fn().catch(e => { if (say) { const s = el(say); s.textContent = e.message; s.classList.add('bad'); s.scrollIntoView({ block: 'nearest' }); } else toast(e.message); });
@@ -56,6 +59,7 @@ window.CampusHandover = (function () {
     const d = list.days, all = list.sheets, count = k => all.filter(s => s.status === k).length, lost = all.filter(s => !s.duty), late = all.filter(s => s.asked && s.status !== 'done');
     const steps = [[d.ask, '업무를 맡은 모두에게 적어 달라고 알림', d.asked], [d.close, '적기 마감. 사흘 전에 아직 안 적은 분께 다시 알림'], [d.give, '새 담당에게 받을 장을 알림. 준비해 둔 다음 업무분장도 이날 적용']];
     return `<section class="ui-section"><h2>인수인계<span class="ui-fill"></span><button type="button" data-ho="days">날짜 바꾸기</button><button type="button" data-ho="next">다음 업무분장</button></h2>
+      ${d.offer ? `<div class="ui-note ho-offer"><b>이번 겨울에는 저절로 알리지 않습니다.</b> 12월 15일이 지난 뒤에 처음 켜서 첫 알림이 ${h(long(d.ask))}로 잡혀 있습니다. 이번 2월 인수인계에 쓰려면 날짜를 정해 주세요. 정하기 전에는 아무에게도 알리지 않습니다.<div class="ui-actions"><button type="button" class="primary" data-ho="offer">이번 겨울 날짜 정하기</button><button type="button" data-ho="skip">이번에는 쓰지 않기</button></div></div>` : ''}
       ${d.on ? `<ul class="ui-rows ho-days">${steps.map(([day, text, sent]) => `<li class="ui-row wide"><div><b>${h(long(day))}</b><small>${text}${sent ? ' (보냄)' : ''}</small></div></li>`).join('')}</ul>` : '<p>해마다 보내는 알림을 꺼 두었습니다. [날짜 바꾸기]에서 켤 수 있습니다.</p>'}
       ${d.silent ? '<p class="ui-note bad">「사용할 기능」에서 기한 알림을 꺼 두어 선생님 PC에는 뜨지 않고 이 화면에만 보입니다.</p>' : ''}
       ${all.length ? `<div class="ui-bar"><span>다 적음 ${count('done') + count('taken')} · 적는 중 ${count('writing')} · 아직 ${count('asked')}</span>${list.late ? `<button type="button" data-ho="remind">마치지 않은 ${list.late}명에게 다시 알리기</button>` : ''}${list.untold && !d.asked ? `<button type="button" data-ho="tell">새 담당에게 지금 알리기 (${list.untold}개)</button>` : ''}</div>` : ''}
@@ -167,9 +171,9 @@ window.CampusHandover = (function () {
   window.addEventListener('beforeunload', e => { if (dirty) { flush().catch(() => { }); e.preventDefault(); } });
 
   // ---------------------------------------------------------------- 관리자: 날짜
-  function days() {
-    const d = list.days;
-    el('hoDays').innerHTML = `<form class="ui-form"><div class="ui-head"><div><h1 id="hdTitle">인수인계 날짜</h1><p>한 번 정해 두면 해마다 같은 날에 알립니다.</p></div></div>
+  function days(offer) {
+    const d = { ...list.days, ...offer };
+    el('hoDays').innerHTML = `<form class="ui-form"><div class="ui-head"><div><h1 id="hdTitle">인수인계 날짜</h1><p>${offer ? '가까운 날짜를 넣어 두었습니다. 학교에 맞게 고친 뒤 저장하세요. 저장하면 첫 날짜의 아침 8시에 업무를 맡은 모두에게 알립니다. 다음 해부터는 12월 15일에 알립니다.' : d.once ? '이번에 알린 뒤, 다음 해부터는 12월 15일에 알립니다.' : '한 번 정해 두면 해마다 같은 날에 알립니다.'}</p></div></div>
       <div class="ui-checks"><label><input type="checkbox" id="hdOn" ${d.on ? 'checked' : ''}>해마다 알리기</label></div>
       <label class="ui-field">적어 달라고 알릴 날${d.asked ? ' <small>올해는 이미 보냈습니다</small>' : ''}<input type="date" id="hdAsk" value="${d.ask}" ${d.asked ? 'disabled' : ''} required></label>
       <label class="ui-field">적기 마감 <small>사흘 전에 아직인 분께 다시 알립니다</small><input type="date" id="hdClose" value="${d.close}" required></label>
@@ -236,6 +240,8 @@ window.CampusHandover = (function () {
     else if (d.hoAsk) act(async () => { const out = take(await post('request', { staffId: d.hoAsk })); toast(out.told ? '인수인계 장을 적어 달라고 알렸습니다.' : '이미 다 적은 분이라 다시 알리지 않았습니다.'); });
     else if ('hoDuties' in d) window.CampusStaff.open('duties');
     else if (d.ho === 'days') days();
+    else if (d.ho === 'offer') days(list.days.offer);
+    else if (d.ho === 'skip') act(async () => { const { on, ask, close, give } = list.days; take(await post('days', { on, ask, close, give })); toast(`${long(ask)}에 처음 알립니다. [날짜 바꾸기]에서 언제든 당길 수 있습니다.`); });
     else if (d.ho === 'next') act(async () => { next = await get('next'); drawNext(''); el('hoNext').showModal(); });
     else if (d.ho === 'remind') act(async () => { const out = take(await post('remind')); toast(`${out.told}명에게 다시 알렸습니다.`); });
     else if (d.ho === 'tell' && confirm('담당이 바뀐 분들께 받을 인수인계 장이 있다고 지금 알릴까요?')) act(async () => { const out = take(await post('tell')); toast(`${out.told}명에게 알렸습니다.`); });
@@ -252,8 +258,10 @@ window.CampusHandover = (function () {
   });
   window.addEventListener('afterprint', endPrint);
 
+  let admin = body.classList.contains('is-admin');      // 관리자 로그인은 교직원 확인보다 늦게 끝날 수 있습니다
+  new MutationObserver(() => { const now = body.classList.contains('is-admin'); if (now !== admin) { admin = now; load(); } }).observe(body, { attributes: true, attributeFilter: ['class'] });
   window.addEventListener('campus-staff-session', load);
   window.addEventListener('campus-staff-changed', load);
   window.addEventListener('campus-staff-logout', () => { list = x = next = null; dirty = false; clearTimeout(timer); ['hoSheet', 'hoNext', 'hoDays'].forEach(id => el(id).open && el(id).close()); fill(); });
-  return { home, fill, reload: load };
+  return { home, fill, reload: load, first: () => (list?.days?.offer ? long(list.days.ask) : '') };
 })();
