@@ -48,8 +48,9 @@ _CTRL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
 
 GUIDE_CATEGORIES = ('사용법', '결재라인', '공문 양식', '학교 규정', '기타')
 ROOM_KINDS = ('일반교실', '특별실', '교무·행정', '지원시설', '체육·강당', '기타')
+WHO = ('new', 'homeroom', 'head')        # 새로 온 분, 담임, 부장교사; '' is everyone (newyear.py)
 TARGETS = ('staff', 'staff:extension', 'staff:shoe', 'staff:contacts', 'staff:training', 'duties',
-           'guides', 'guides:사용법', 'guides:결재라인', 'guides:공문 양식', 'accounts', 'school',
+           'guides', 'guides:사용법', 'guides:결재라인', 'guides:공문 양식', 'guides:학교 규정', 'courses', 'accounts', 'school',
            'rooms', 'calendar', 'seat', 'printer')
 
 # kind: (public fields, secret fields). A field is (name, type, limit, required).
@@ -72,11 +73,13 @@ KINDS = {
               ('floor', 'str', 10, False), ('use', 'str', 80, False), ('capacity', 'int', 999, False),
               ('managerId', 'staff', 0, False), ('note', 'str', 200, False)], []),
     'onboarding': ([('title', 'str', 80, True), ('detail', 'str', 300, False), ('target', TARGETS, 0, False),
-                    ('order', 'int', 9999, False)], []),
+                    ('who', WHO, 0, False), ('date', 'date', 0, False), ('order', 'int', 9999, False)], []),
+    'course': ([('title', 'str', 100, True), ('due', 'date', 0, True), ('hours', 'str', 20, False), ('place', 'str', 200, False),
+                ('who', WHO, 0, False), ('collection', 'collection', 0, False), ('order', 'int', 9999, False)], []),
 }
 KIND_LABEL = {'staff': '교직원', 'duty': '업무분장', 'guide': '업무 가이드', 'account': '공용 계정',
-              'event': '학사일정', 'room': '교실', 'onboarding': '체크리스트'}
-LIMITS = {'staff': 600, 'duty': 1500, 'guide': 500, 'account': 200, 'event': 1000, 'room': 500, 'onboarding': 60}
+              'event': '학사일정', 'room': '교실', 'onboarding': '체크리스트', 'course': '올해 연수'}
+LIMITS = {'staff': 600, 'duty': 1500, 'guide': 500, 'account': 200, 'event': 1000, 'room': 500, 'onboarding': 60, 'course': 60}
 
 
 def now():
@@ -132,6 +135,7 @@ def initialize(db, key_path, seed_path=None, blank=False):
         if blank:                  # a real school that starts empty keeps only the general 온보딩 list
             seed = {'onboarding': [x for x in seed.get('onboarding', []) if x.get('sample', True) is False]}
         load_seed(db, box, seed)
+        newyear.add_presets(db, '기본 항목')
     return box, problem
 
 
@@ -212,6 +216,10 @@ def _field(name, kind, limit, required, value, db):
             v = _text(value, 20)
             if v and (not STAFF_ID.fullmatch(v) or not db.execute('SELECT 1 FROM staff WHERE id=?', (v,)).fetchone()):
                 raise ValueError('등록된 교직원을 고르세요.')
+        elif kind == 'collection':
+            v = _text(value, 16)
+            if v and v not in [c['id'] for c in newyear.collections(db)]:
+                raise ValueError('이수증 취합을 다시 고르세요.')
         elif kind == 'training':
             items = value or []
             if not isinstance(items, list) or len(items) > limit:
@@ -241,7 +249,8 @@ FIELD_LABELS = {'name': '이름', 'dept': '부서', 'position': '직위', 'subje
                 'category': '분류', 'body': '내용', 'tags': '검색어', 'site': '사이트', 'url': '주소',
                 'username': '아이디', 'password': '비밀번호', 'start': '시작일', 'end': '종료일', 'kind': '종류',
                 'building': '건물', 'floor': '층', 'use': '용도', 'capacity': '정원', 'managerId': '관리 교사',
-                'detail': '설명', 'target': '바로 가기', 'active': '재직', 'rosterOrder': '명렬순서'}
+                'detail': '설명', 'target': '바로 가기', 'who': '받는 사람', 'date': '날짜', 'due': '기한', 'hours': '시간',
+                'place': '듣는 곳', 'collection': '이수증 취합', 'active': '재직', 'rosterOrder': '명렬순서'}
 
 
 def clean_staff(data, db=None):
@@ -391,6 +400,7 @@ def _unmarked(people, admin):
 def public_data(db, admin=True):
     return {'staff': _unmarked(staff_public(db), admin), 'duties': records(db, 'duty'), 'guides': records(db, 'guide'),
             'events': records(db, 'event'), 'rooms': records(db, 'room'), 'onboarding': records(db, 'onboarding'),
+            'courses': records(db, 'course'), 'guideGaps': newyear.gaps(db),
             'school': school(db), 'guideCategories': GUIDE_CATEGORIES, 'roomKinds': ROOM_KINDS, 'targets': TARGETS}
 
 
@@ -416,12 +426,12 @@ def get(handler, db, path):
         info = {'tier': tier, 'staff': None, 'csrfToken': None, 'initialPasswordSet': bool(initial)}
         if me:
             p = json.loads(me['payload'])
-            info.update(staff={'id': me['id'], 'name': p['name'], 'dept': p.get('dept', '')}, csrfToken=me['csrf'],
-                        done=[r['item_id'] for r in db.execute('SELECT item_id FROM staff_onboarding_done WHERE staff_id=?', (me['id'],))])
+            info.update(staff={'id': me['id'], 'name': p['name'], 'dept': p.get('dept', '')}, csrfToken=me['csrf'], **newyear.state(db, me['id'], p))
         if tier == 'admin':
             info['vaultProblem'] = handler.store.staff_vault_problem
             seeded = db.execute("SELECT value FROM settings WHERE key='staffSeeded'").fetchone()
             sample = json.loads(seeded['value']) if seeded else {}
+            info['collections'] = newyear.collections(db)
             info['leaving'], info['onLeave'] = leaving(db), on_leave(db)
             info['sampleCount'] = len(sample.get('staff', [])) + len(sample.get('records', []))
         return handler.reply(200, info)
@@ -454,6 +464,8 @@ def get(handler, db, path):
                 rows.append({'id': r['id'], 'name': p['name'], 'dept': p.get('dept', ''), 'active': p.get('active') is not False,
                              'registeredAt': r['registered_at'], 'signedIn': bool(last and last > time.time())})
             return handler.reply(200, {'registrations': rows})
+        if path == '/api/staff/admin/courses':
+            return handler.reply(200, {'courses': newyear.board(db)})
         if path == '/api/staff/admin/logs':
             return handler.reply(200, {
                 'access': [dict(r) for r in db.execute('SELECT at, who, action, detail, ip FROM staff_access_log ORDER BY seq DESC LIMIT 300')],
@@ -890,15 +902,10 @@ def mutate(handler, db, path, data):
             return handler.reply(200, {'ok': True}, cookie(handler, '', 0))
         if path == '/api/staff/progress':
             item, done = data.get('itemId'), data.get('done')
-            if not isinstance(item, str) or not isinstance(done, bool) or \
-                    not db.execute("SELECT 1 FROM staff_records WHERE kind='onboarding' AND id=?", (item,)).fetchone():
+            if not isinstance(item, str) or not isinstance(done, bool) or not newyear.mark(db, me['id'], item, done):
                 return handler.fail(400, '체크리스트 항목이 없습니다.')
-            if done:
-                db.execute('INSERT OR REPLACE INTO staff_onboarding_done VALUES(?,?,?)', (me['id'], item, now()))
-            else:
-                db.execute('DELETE FROM staff_onboarding_done WHERE staff_id=? AND item_id=?', (me['id'], item))
             db.commit()
-            return handler.reply(200, {'done': [r['item_id'] for r in db.execute('SELECT item_id FROM staff_onboarding_done WHERE staff_id=?', (me['id'],))]})
+            return handler.reply(200, newyear.state(db, me['id'], json.loads(me['payload'])))
         old, new = data.get('currentPassword'), data.get('newPassword')
         if not isinstance(old, str) or not isinstance(new, str) or not PASSWORD_MIN <= len(new) <= 128:
             return handler.fail(400, f'새 비밀번호는 {PASSWORD_MIN}자 이상으로 정하세요.')
@@ -924,6 +931,15 @@ def mutate(handler, db, path, data):
             return _save(handler, db, box, by, data)
         if path == '/api/staff/admin/delete':
             return _delete(handler, db, by, data)
+        if path == '/api/staff/admin/presets':
+            added = newyear.add_presets(db, by)
+            log_change(db, by, 'onboarding', '-', f'흔한 항목 {added}개 넣기', {}, {})
+            db.commit()
+            return handler.reply(200, {'added': added, **public_data(db)})
+        if path == '/api/staff/admin/guide-skip':
+            newyear.set_skip(db, data.get('ids'))
+            db.commit()
+            return handler.reply(200, public_data(db))
         if path == '/api/staff/admin/school':
             new = clean_school(data.get('school'))
             log_change(db, by, 'school', '-', '수정', school(db), new)
@@ -1060,7 +1076,7 @@ def mutate(handler, db, path, data):
     return handler.fail(404, '요청한 기능이 없습니다.')
 
 
-grants = bookings = loans = proctor = duties = timetable = reminders = handover = None        # set by server.py
+grants = bookings = loans = proctor = duties = timetable = reminders = handover = newyear = training = None        # set by server.py
 
 
 def forget_person(handler, db, by, sid):
@@ -1280,7 +1296,7 @@ def _delete(handler, db, by, data):
         if not old:
             return handler.fail(404, '항목이 없습니다.')
         db.execute('DELETE FROM staff_records WHERE kind=? AND id=?', (kind, rid))
-        if kind == 'onboarding':
+        if kind in ('onboarding', 'course'):
             db.execute('DELETE FROM staff_onboarding_done WHERE item_id=?', (rid,))
     else:
         return handler.fail(400, '알 수 없는 종류입니다.')

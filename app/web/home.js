@@ -293,14 +293,15 @@
   const clock = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
   // 제목 아래 한 줄: 학교 이름, 오늘 수업 수와 다음 수업, 답할 교체 요청.
   function renderNow() {
-    const t = today, out = [h((el('sceneSchoolName')?.textContent || '학교').trim())], swaps = window.CampusSwaps?.count?.() || 0;
+    const t = today, out = [h((el('sceneSchoolName')?.textContent || '학교').trim())], swaps = window.CampusSwaps?.count?.() || 0, ready = window.CampusStaff?.soon?.() || 0;
     if (on('timetable') && t?.state === 'ok' && t.schoolDay) {
       const next = t.rows.find(r => r.time && r.time > clock());
       out.push(t.rows.length ? `오늘 수업 ${t.rows.length}시간` : '오늘은 수업이 없습니다');
       if (over(t)) out[out.length - 1] += t.rows.length ? ' 마침' : '';
       if (next) out.push(`다음은 ${next.p}교시(${h(next.time)}) ${h(`${next.classes} ${next.subjects}`.trim())}`);
     }
-    const html = out.join(' · ') + (swaps ? `<span class="hm-sep"> · </span><button type="button" class="ui-link" data-hm-swaps>답하거나 승인할 교체 요청 ${swaps}건</button>` : '');
+    const html = out.join(' · ') + (swaps ? `<span class="hm-sep"> · </span><button type="button" class="ui-link" data-hm-swaps>답하거나 승인할 교체 요청 ${swaps}건</button>` : '')
+      + (ready ? `<span class="hm-sep"> · </span><button type="button" class="ui-link" data-hm-ready>챙길 준비와 연수 ${ready}건</button>` : '');
     if (el('hmNow').dataset.was !== html) { el('hmNow').dataset.was = html; el('hmNow').innerHTML = html; }
     // 시간표 띠에서 지난 교시는 흐리게, 지금 교시는 굵은 줄로. 끝나는 시각은 모르므로 다음 교시가 시작할 때 넘어갑니다.
     const times = t?.times || [], at = times.filter(x => x && x <= clock()).length;
@@ -336,6 +337,7 @@
   }
   el('homeView').addEventListener('click', e => {
     if (e.target.closest('[data-hm-week]')) window.CampusTimetable?.open();
+    else if (e.target.closest('[data-hm-ready]')) window.CampusStaff.open('onboarding');
     else if (e.target.closest('[data-hm-swaps]')) window.CampusTimetable?.open('swap');
   });
   // 어디서든 /를 누르면 찾기로 갑니다. 글을 쓰는 중이거나 창이 열려 있으면 그대로 둡니다.
@@ -343,6 +345,7 @@
     if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || view !== 'home' || window.CampusUI.current() || document.querySelector('dialog:modal') || e.target.closest?.('input,textarea,select,[contenteditable]')) return;
     e.preventDefault(); el('hmSearch').focus();
   });
+  window.addEventListener('campus-staff-marked', () => view === 'home' && renderNow());
   window.addEventListener('campus-staff-session', () => { if (view === 'home') renderHome(); renderToday(true); });
   window.addEventListener('campus-staff-logout', () => renderToday(true));
 
