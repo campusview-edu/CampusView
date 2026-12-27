@@ -166,6 +166,50 @@ class Handover(SwapBase):
         body = self.ok(b.get('/api/handover/sheet?id=' + again['id']))['body']
         self.assertEqual((body['left'], len(body['year'])), ([], 2))
 
+    def switched_on(self, day):
+        """A server that is switched on for the first time on that day."""
+        self.at(day)
+        self.sql("DELETE FROM settings WHERE key='handover'")
+        db = sqlite3.connect(self.db_path, timeout=10)
+        self.server_mod.handover.initialize(db)
+        db.commit()
+        db.close()
+        return self.ok(self.a.get('/api/handover/list'))['days']
+
+    def test_a_school_that_starts_in_the_winter_is_asked_for_days(self):
+        for day in (date(2027, 12, 15), date(2027, 3, 1), date(2027, 10, 4)):
+            self.assertIsNone(self.switched_on(day)['offer'], day)
+        self.sql('DELETE FROM rm_news')                                 # the first of them was the day itself
+        for day in [date(2027, 12, 16), date(2027, 12, 31), date(2028, 1, 14), date(2028, 2, 14), date(2028, 2, 29)]:
+            d = self.switched_on(day)
+            self.assertEqual(d['ask'], '2028-12-15')
+            self.assertLess(date.fromisoformat(d['offer']['ask']).weekday(), 5)
+            self.ok(self.do(self.a, 'days', on=True, **d['offer']))      # what is offered is always accepted
+        d = self.switched_on(date(2028, 1, 14))                                # a Friday
+        self.assertEqual(d['offer'], {'ask': '2028-01-17', 'close': '2028-01-31', 'give': '2028-02-20'})
+        self.at(date(2028, 1, 20))
+        self.a.get('/api/handover/list')
+        self.assertEqual(self.sql('SELECT * FROM rm_news'), [])          # nobody is told before the administrator agrees
+        d = self.ok(self.do(self.a, 'days', on=True, ask='2028-01-21', close='2028-02-04', give='2028-02-18'))['list']['days']
+        self.assertEqual((d['offer'], d['once']), (None, True))
+        self.at(date(2028, 1, 21))
+        self.a.get('/api/handover/list')
+        self.assertTrue(self.news('T001', 'ask'))
+        self.ok(self.do(self.a, 'days', on=True, ask='2028-01-21', close='2028-02-07', give='2028-02-18'))
+        self.at(date(2028, 2, 18))
+        d = self.ok(self.a.get('/api/handover/list'))['days']
+        self.assertEqual((d['ask'], d['close'], d['give'], d['once'], d['offer'], d['asked']), ('2028-12-15', '2029-01-31', '2029-02-20', False, None, False))
+
+    def test_a_school_may_leave_the_first_winter_out(self):
+        d = self.switched_on(date(2028, 1, 14))
+        d = self.ok(self.do(self.a, 'days', on=True, ask=d['ask'], close=d['close'], give=d['give']))['list']['days']
+        self.assertEqual((d['offer'], d['once'], d['ask']), (None, False, '2028-12-15'))
+        self.switched_on(date(2028, 1, 14))                                    # never answered: it is quiet again in spring
+        self.at(date(2028, 3, 2))
+        self.assertIsNone(self.ok(self.a.get('/api/handover/list'))['days']['offer'])
+        self.at(date(2028, 12, 10))
+        self.assertIsNone(self.ok(self.a.get('/api/handover/list'))['days']['offer'])
+
     def test_the_days_are_the_schools_own(self):
         for bad in ({'ask': '2027-11-01', 'close': '2028-01-10', 'give': '2028-02-20'}, {'ask': '2028-01-10', 'close': '2028-01-05', 'give': '2028-02-20'}, {'ask': '2027-12-10', 'close': '2028-01-10', 'give': '2029-01-10'},
                     {'ask': '어제', 'close': '2028-01-10', 'give': '2028-02-20'}, {'ask': '2027-12-10', 'close': '2027-12-10', 'give': '2027-12-10'}):

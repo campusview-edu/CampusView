@@ -586,6 +586,7 @@ body #staffDialog button.ho-link{display:block;min-height:0;margin:0;padding:0;t
 .ho-steps{margin:0;padding-left:var(--spacing-5)}.ho-steps>li{margin-bottom:var(--spacing-4)}
 .ho-change{align-items:start}.ho-from{display:flex;flex-wrap:wrap;align-items:center;gap:var(--spacing-1) var(--spacing-3)}body .ho-from small{margin:0}body .ho-from select{width:96px;margin:0}body .ho-change .ui-row-actions select{width:220px;max-width:100%;margin:0}
 .ho-was{display:inline-flex;align-items:center;gap:var(--spacing-1)}
+.ho-offer{margin-bottom:var(--spacing-5)}.ho-offer .ui-actions{margin-top:var(--spacing-3)}
 .ho-days{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--spacing-4)}body .ho-days .ui-row{display:block;padding:0;border:0}
 #pxPrint.ho-print section+section{break-before:auto}.ho-print h1{font-size:var(--font-size-lg)}.ho-print .ui-scroll{overflow:visible;max-height:none}.ho-print .ho-part{padding:var(--spacing-2) 0}
 body #stBody .st-check label{display:flex;align-items:center;gap:var(--spacing-2);margin:0;white-space:nowrap}body #stBody .st-check label input{margin:0}
