@@ -4,6 +4,7 @@ The fictional sample school's timetable is used, with the clock pinned to Monday
 starts on 2 March 2027). Standard library only:  python -m unittest discover -s tests -v
 """
 import base64
+import http.client
 import io
 import json
 import tempfile
@@ -74,7 +75,12 @@ class SwapBase(TimetableBase):
         return out
 
 
-class Requests(SwapBase):
+class Partners(SwapBase):
+    def officer_is(self, sid):
+        give = lambda rules: self.assertEqual(self.admin().post('/api/grants', {'cap': 'timetable', 'rules': rules})[0], 200)
+        give([{'type': 'person', 'who': sid}])
+        self.addCleanup(give, [])
+
     def first_partner(self, c, iso=MON, period=1, cls='1-1', teacher='T004', same_day=True):
         out = self.candidates(c, iso, period, cls, teacher)
         self.assertEqual(out['lesson']['teacherName'], '최라온')
@@ -82,6 +88,8 @@ class Requests(SwapBase):
         self.assertTrue(partners, out)
         return partners[0]
 
+
+class Requests(Partners):
     def test_the_week_names_its_days_off(self):
         friday = (date.fromisoformat(MON) + timedelta(days=4)).isoformat()
         boss = self.admin()
@@ -289,6 +297,135 @@ SECTION = ('<?xml version="1.0" encoding="UTF-8"?><hs:sec xmlns:hs="urn:s" xmlns
            '<hp:p><hp:run><hp:t>신청자: {{신청자}}</hp:t></hp:run></hp:p>'
            '<hp:p><hp:run><hp:t>{{날</hp:t></hp:run><hp:run><hp:t>짜1}} {{교시1}}교시 {{전1}} → {{후1}}</hp:t></hp:run></hp:p>'
            '<hp:p><hp:run><hp:t>{{모르는표시}} {{사유}}</hp:t></hp:run></hp:p></hs:sec>')
+
+
+class Notices(Partners):
+    """Who hears of a request, and when: the one asked, then the officer, then the one who asked."""
+    def news(self, who, about):
+        return [n for n in who.get('/api/reminders/me')[1]['alerts'] if n.get('about') == about]
+
+    def setUp(self):
+        super().setUp()
+        with self.httpd.store.connect() as db:
+            db.execute('DELETE FROM rm_news')
+            db.commit()
+        self.c = self.teacher('T004')
+        self.p = self.first_partner(self.c)
+        self.other = self.teacher(self.p['teacherId'])
+        self.boss = next(s for s in ('T016', 'T017', 'T018') if s != self.p['teacherId'])
+        self.officer = self.teacher(self.boss)
+
+    def ask(self):
+        out = self.add_swap(self.c, MON, 1, '1-1', 'T004', self.p)[1]
+        self.bid = out['bundle']['id']
+        self.item = out['bundle']['items'][0]['id']
+        self.assertEqual(self.news(self.other, 'swapask'), [])          # only a draft
+        status, out = self.c.post('/api/swaps/send', {'bundleId': self.bid, 'reason': '출장(가상)'})
+        self.assertEqual(status, 200, out)
+
+    def answer(self, yes):
+        status, out = self.other.post('/api/swaps/answer', {'bundleId': self.bid, 'itemId': self.item, 'answer': yes, 'comment': ''})
+        self.assertEqual(status, 200, out)
+
+    def test_each_step_tells_the_next_person_and_takes_back_what_is_settled(self):
+        self.officer_is(self.boss)
+        self.ask()
+        got = self.news(self.other, 'swapask')
+        self.assertEqual(len(got), 1)
+        self.assertIn('최라온 선생님이 수업 교체를 부탁했습니다', got[0]['title'])
+        self.assertIn('출장(가상)', got[0]['note'])
+        self.assertEqual((self.news(self.c, 'swapask'), self.news(self.officer, 'swapok')), ([], []))
+        self.answer('yes')
+        self.assertEqual((self.news(self.other, 'swapask'), len(self.news(self.officer, 'swapok'))), ([], 1))
+        self.assertEqual(self.admin().post('/api/swaps/approve', {'bundleIds': [self.bid]})[1]['results'][0]['ok'], True)
+        self.assertEqual(self.news(self.officer, 'swapok'), [])
+        self.assertEqual(len(self.news(self.c, 'swap')), 1)              # 시간표가 바뀌었습니다, as before
+
+    def test_a_refusal_goes_back_and_cancelling_leaves_nothing(self):
+        self.ask()
+        self.answer('no')
+        self.assertIn('거절', self.news(self.c, 'swapback')[0]['title'])
+        self.assertEqual(self.c.post('/api/swaps/cancel', {'bundleId': self.bid})[0], 200)
+        self.assertEqual(self.news(self.c, 'swapback'), [])
+        self.ask()
+        self.assertEqual(self.c.post('/api/swaps/cancel', {'bundleId': self.bid})[0], 200)
+        self.assertEqual(self.news(self.other, 'swapask'), [])
+
+    def test_a_rejected_or_expired_request_is_told_to_its_owner(self):
+        self.ask()
+        self.assertEqual(self.admin().post('/api/swaps/reject', {'bundleId': self.bid, 'note': '행사와 겹침'})[0], 200)
+        got = self.news(self.c, 'swapback')
+        self.assertIn('반려', got[0]['title'])
+        self.assertIn('행사와 겹침', got[0]['note'])
+        self.assertEqual(self.news(self.other, 'swapask'), [])
+        self.ask()
+        self.server_mod.swaps.NOW = datetime(2027, 3, 8, 8, 41)
+        self.week()
+        self.assertEqual([n['title'] for n in self.news(self.c, 'swapback')][0], '교체 요청이 승인 전에 끝났습니다')
+        self.assertEqual(self.news(self.other, 'swapask'), [])
+
+
+class Orbit(Partners):
+    """업무데스크 오르빗 asks and answers over /api/agent/swaps/* as the teacher who connected it."""
+    def agent(self, sid):
+        code = self.teacher(sid).post('/api/reminders/code', {})[1]['code']
+        self.httpd.store.attempts = {}
+        token = self.call('POST', 'connect', {'code': code, 'name': 'PC'})[1]['token']
+        return lambda method, route, body=None: self.call(method, 'swaps/' + route, body, token)
+
+    def call(self, method, route, body=None, token=''):
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=20)
+        try:
+            conn.request(method, '/api/agent/' + route, json.dumps(body) if body is not None else None,
+                         {'Content-Type': 'application/json', 'Origin': f'http://127.0.0.1:{self.port}', **({'Authorization': 'Bearer ' + token} if token else {})})
+            r = conn.getresponse()
+            return r.status, json.loads(r.read())
+        finally:
+            conn.close()
+
+    def test_asking_and_answering(self):
+        me = self.agent('T004')
+        status, out = me('GET', f'candidates?date={MON}&period=1&cls=1-1&teacher=T004')
+        self.assertEqual(status, 200, out)
+        p = next(x for x in out['swaps'] if x['teacherId'] and x['sameDay'])
+        item = {'type': 'swap', 'date': MON, 'period': 1, 'cls': '1-1', 'teacher': 'T004', 'date2': p['date'], 'period2': p['period'], 'teacher2': p['teacher']}
+        status, out = me('POST', 'item/add', {'item': item})
+        self.assertEqual(status, 200, out)
+        bid = out['bundle']['id']
+        status, out = me('POST', 'send', {'bundleId': bid, 'reason': '출장(가상)'})
+        self.assertEqual((status, out['bundle']['status']), (200, 'asked'))
+        self.assertEqual(self.teacher('T004').get('/api/swaps/me')[1]['mine'][0]['id'], bid)      # one list, wherever it was sent from
+        them = self.agent(p['teacherId'])
+        status, out = them('GET', 'me')
+        self.assertEqual((status, out['waiting'], out['canManage']), (200, 1, False))
+        self.assertEqual(them('POST', 'cancel', {'bundleId': bid})[0], 404)            # not theirs
+        status, out = them('POST', 'answer', {'bundleId': bid, 'itemId': out['inbox'][0]['items'][0]['id'], 'answer': 'yes', 'comment': ''})
+        self.assertEqual((status, out['bundle']['status']), (200, 'agreed'))
+        self.assertEqual(self.week()['changes'], [])                                   # the officer still approves
+        self.assertEqual(me('POST', 'cancel', {'bundleId': bid})[1]['bundle']['status'], 'cancelled')
+
+    def test_a_connected_computer_never_gets_the_officers_rights(self):
+        self.officer_is('T004')
+        self.assertTrue(self.teacher('T004').get('/api/swaps/me')[1]['canManage'])
+        me = self.agent('T004')
+        self.assertFalse(me('GET', 'me')[1]['canManage'])
+        for route in ('manage', 'week', 'bundle?id=1', 'form.xlsx?id=1', '../reminders/me', 'settings'):
+            self.assertEqual(me('GET', route)[0], 404, route)
+        for route in ('approve', 'reject', 'revoke', 'publish', 'settings', 'template'):
+            self.assertEqual(me('POST', route, {'bundleIds': [1], 'bundleId': 1})[0], 404, route)
+        other = {'type': 'cover', 'date': MON, 'period': 1, 'cls': '1-1', 'teacher': 'T004', 'cover': 'T017'}
+        self.assertEqual(me('POST', 'item/add', {'direct': True, 'item': other})[0], 403)
+
+    def test_without_a_token_or_the_timetable_there_is_nothing(self):
+        self.assertEqual(self.call('GET', 'swaps/me')[0], 401)
+        self.assertEqual(self.call('POST', 'swaps/answer', {}, 'x' * 43)[0], 401)
+        me, a = self.agent('T004'), self.admin()
+        old = a.get('/api/features')[1]['features']
+        self.assertEqual(a.post('/api/features', {'features': {**old, 'timetable': 'off'}})[0], 200)
+        try:
+            self.assertEqual(me('GET', 'me')[0], 404)
+        finally:
+            self.assertEqual(a.post('/api/features', {'features': old})[0], 200)
 
 
 class Forms(SwapBase):

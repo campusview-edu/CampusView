@@ -882,7 +882,7 @@
     const q = el('slSearch').value.trim(), dup = {};
     for (const s of roster) dup[s.name] = (dup[s.name] || 0) + 1;
     const hits = q ? roster.filter(s => s.name.includes(q)).sort((a, b) => ko(a.name, b.name)).slice(0, 30) : [];
-    el('slPick').innerHTML = hits.map(s => `<button type="button" data-pick="${h(s.id)}" class="${picked?.id === s.id ? 'on' : ''}">${h(s.name)} <span class="st-muted">${h([s.subject, s.dept].filter(Boolean).join(' · '))}${dup[s.name] > 1 ? ' · 동명이인' : ''}${s.registered ? '' : ' · 처음 등록'}</span></button>`).join('') || (q ? '<p class="st-muted" style="padding:8px 12px">찾는 이름이 없습니다. 관리자에게 명렬 등록을 요청하세요.</p>' : '');
+    el('slPick').innerHTML = hits.map(s => `<button type="button" data-pick="${h(s.id)}" class="${picked?.id === s.id ? 'on' : ''}">${h(s.name)} <span class="st-muted">${h([s.subject, s.dept].filter(Boolean).join(' · '))}${dup[s.name] > 1 ? ' · 동명이인' : ''}</span></button>`).join('') || (q ? '<p class="st-muted" style="padding:8px 12px">찾는 이름이 없습니다. 관리자에게 명렬 등록을 요청하세요.</p>' : '');
   }
   el('slSearch').oninput = () => { picked = null; drawPick(); };
   el('slPick').onclick = e => { const b = e.target.closest('[data-pick]'); if (!b) return; picked = roster.find(s => s.id === b.dataset.pick); el('slNew').hidden = true; drawPick(); el('slPassword').focus(); };
