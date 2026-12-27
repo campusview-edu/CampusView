@@ -160,6 +160,8 @@
         <button type="button" id="nsKeySave">인증키 저장</button>${n.hasKey ? '<button type="button" id="nsKeyDel">인증키 지우기</button>' : ''}</div>
       ${school ? `<div class="tt-bar"><label>가져올 기간<input type="date" id="nsFrom" value="${h(n.yearFrom)}"></label><label>까지<input type="date" id="nsTo" value="${h(n.yearTo)}"></label>
         <button type="button" class="primary" id="nsPreview">NEIS에서 가져와 확인하기</button></div><div id="nsSum"></div>` : ''}
+      ${school ? `<p class="tt-note">연결한 업무데스크 오르빗은 학교 정보, 학사일정, 급식을 이 서버에서 받으므로 선생님마다 인증키를 넣지 않아도 됩니다.
+        ${n.feed ? n.feed.at ? `급식은 ${h(campusTime(n.feed.at))}에 받았습니다.` : '' : '급식은 오르빗이 처음 연결하면 받아 옵니다.'}</p>${n.feed?.error ? `<p class="st-error">급식을 받지 못했습니다. ${h(n.feed.error)}</p>` : ''}` : ''}
       <p id="nsMsg" class="tt-note"></p>`;
     const msg = (text, bad) => { const m = box.querySelector('#nsMsg'); m.textContent = text; m.classList.toggle('st-error', !!bad); };
     const busy = async (btn, fn) => { btn.disabled = true; try { await fn(); } catch (e) { msg(e.message, true); } finally { btn.disabled = false; } };

@@ -75,6 +75,9 @@ hours.bind(timetable, staff, swaps)
 bell = _module('bell')
 bell.bind(timetable, swaps, hours, features)
 reminders.bell = bell          # a teacher's notices also hold the lesson about to start
+schoolfeed = _module('schoolfeed')
+schoolfeed.bind(alerts, staff, timetable, bell, features)
+reminders.schoolfeed = alerts.schoolfeed = schoolfeed
 bookings = _module('bookings')
 bookings.bind(timetable, staff, swaps, reminders, features)
 bookings.hours = swaps.hours = hours

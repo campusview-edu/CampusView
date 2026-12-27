@@ -29,7 +29,7 @@ import secrets
 import time
 from datetime import date, datetime, timedelta, timezone
 
-staff = loans = bell = duties = None      # set by server.py
+staff = loans = bell = duties = schoolfeed = None      # set by server.py
 NOW = None            # tests pin the local clock
 
 DAY_HOUR = 8
@@ -413,6 +413,8 @@ def agent_get(handler, db, path):
         return handler.fail(401, AGENT_OUT)
     if path == '/api/agent/timetable':          # 오르빗: only the lessons of this teacher
         return handler.reply(200, bell.my_weeks(db, d['staff_id'], local_now().date()))
+    if path.startswith('/api/agent/school'):    # 오르빗: 학교 정보, 학사일정, 급식, 학급 시간표
+        return schoolfeed.agent_get(handler, db, path)
     if path != '/api/agent/me':
         return handler.fail(404, '요청한 기능이 없습니다.')
     if d['seen_at'][:15] != stamp()[:15]:       # at most one write every ten minutes per computer
