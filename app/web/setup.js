@@ -78,7 +78,7 @@
   // 해마다 다시 하는 일. 단계 수에는 넣지 않습니다. k 이 단계를 쓰는 학교에서만, t 제목, d 설명, b 단추 글(없으면 「열기」), go 여는 일
   const YEAR = [
     { k: 'staff', t: '명렬 바꾸기', d: '새 명렬을 올리면 부서가 바뀐 분, 새로 온 분, 파일에 없는 분을 나눠 보여 줍니다. 떠나는 분은 날짜를 적어 두면 그날까지 로그인할 수 있고 그날 저절로 빠집니다. 부서와 담임은 올린 날 바로 바뀝니다.', go: STEPS.staff.open[1] },
-    { k: 'staff', y: false, t: '업무분장', d: '퇴직·전출했거나 떠날 예정인 분의 업무를 모아 보고 새 담당자로 바꿉니다.', go: () => window.CampusStaff.open('duties') },
+    { k: 'staff', y: false, t: '업무분장', d: '[다음 업무분장]에 새 표를 올려 바뀐 것만 확인하거나, 떠난 분의 업무를 모아 새 담당자로 바꿉니다. 인수인계 장이 함께 갑니다.', go: () => window.CampusStaff.open('duties') },
     { k: 'password', t: '새로 온 분께 첫 비밀번호', d: '첫 비밀번호는 새로 온 분만 씁니다. 계시던 분은 쓰던 비밀번호 그대로입니다.', go: STEPS.password.open[1] },
     { k: 'classes', t: '학년과 학급', d: '학급 수와 학생 수를 고칩니다.', go: STEPS.classes.open[1] },
     { k: 'calendar', t: '학사일정', d: 'NEIS에서 새 학년도 일정을 가져옵니다.', go: STEPS.calendar.open[1] },

@@ -559,12 +559,13 @@
     const q = (el('stSearch')?.value || '').trim().toLowerCase(), focus = document.activeElement?.id === 'stSearch';
     const rows = data.duties.filter(d => !q || [d.title, d.team, staffById(d.staffId)?.name, d.note, left(staffById(d.staffId)) ? '퇴직·전출 휴직' : ''].join(' ').toLowerCase().includes(q));
     const teams = [...new Set(rows.map(d => d.team || '기타'))].sort(ko), open = isAdmin() ? data.duties.filter(d => left(staffById(d.staffId))).length : 0;
-    el('stBody').innerHTML = `<div class="st-bar"><input id="stSearch" type="search" placeholder="업무·부서·담당자 검색" value="${h(q)}"><span style="flex:1"></span>${addBtn('duty', '업무 추가')}</div>
+    el('stBody').innerHTML = `<div id="hoTop"></div><div class="st-bar"><input id="stSearch" type="search" placeholder="업무·부서·담당자 검색" value="${h(q)}"><span style="flex:1"></span>${addBtn('duty', '업무 추가')}</div>
      <p class="st-muted">담당자가 정해지지 않은 업무는 「미정」으로 표시됩니다. 담당자 이름을 누르면 그 선생님의 카드가 보입니다.</p>${open ? `<div class="ui-bar"><span><b>쉬거나 떠난 분, 곧 그럴 분이 맡고 있는 업무가 ${open}개 있습니다.</b> 새 담당자로 바꿔 주세요.</span><button type="button" id="stLeftDuty">${q === '퇴직·전출' ? '전체 보기' : '그 업무만 보기'}</button></div>` : ''}<div id="stCardBox"></div>
      <div class="st-scroll"><table><thead><tr><th>업무</th><th>담당자</th><th>내선</th><th>학년도</th><th>메모</th><th></th></tr></thead><tbody>
-     ${teams.map(t => `<tr><td colspan="6" style="background:#f5f7fb">${h(t)}</td></tr>` + rows.filter(d => (d.team || '기타') === t).map(d => { const s = staffById(d.staffId); return `<tr><td>${h(d.title)}</td><td>${s ? `<a href="#" data-card="${h(s.id)}">${h(staffLabel(s))}</a>${leftTag(s)}` : '<span class="st-muted">미정</span>'}</td><td>${h(s?.extension)}</td><td>${h(d.year)}</td><td>${h(d.note)}</td><td>${editBtn('duty', d.id)}</td></tr>`; }).join('')).join('') || '<tr><td colspan="6" class="st-muted">등록된 업무가 없습니다.</td></tr>'}
+     ${teams.map(t => `<tr><td colspan="6" style="background:#f5f7fb">${h(t)}</td></tr>` + rows.filter(d => (d.team || '기타') === t).map(d => { const s = staffById(d.staffId); return `<tr><td>${h(d.title)}<span data-ho-duty="${h(d.id)}"></span></td><td>${s ? `<a href="#" data-card="${h(s.id)}">${h(staffLabel(s))}</a>${leftTag(s)}` : '<span class="st-muted">미정</span>'}</td><td>${h(s?.extension)}</td><td>${h(d.year)}</td><td>${h(d.note)}</td><td>${editBtn('duty', d.id)}</td></tr>`; }).join('')).join('') || '<tr><td colspan="6" class="st-muted">등록된 업무가 없습니다.</td></tr>'}
      </tbody></table></div>`;
     if (focus) el('stSearch').focus();
+    window.CampusHandover?.fill();
   }
 
   // ---------------------------------------------------------------- guides
@@ -723,7 +724,7 @@
       ${r.parts.length ? `<p class="st-muted">${r.day ? `저장해 두면 ${dayText(r.day)}에 저절로 바뀝니다. 그 전까지는 관리자에게만 보입니다.` : '저장하면 바로 바뀝니다.'} 이어받은 분께는 바뀔 때 알립니다.</p>
       ${r.parts.length > 1 ? `<label><span>한 분께 모두</span><select id="stHandAll">${who('').replace('그대로 두기', '일마다 따로 고르기')}</select></label>` : ''}
       ${r.parts.map((x, i) => `<label><span>${h(x.title)}</span><select data-hand="${i}" data-what="${x.what}" data-id="${h(x.id)}">${who(planned(x), x.what === 'homeroom')}</select></label>`).join('')}` : ''}
-      <div class="st-bar">${r.parts.length ? `<button type="button" class="primary" id="stHandSave">${r.day ? `${dayText(r.day)}에 넘기기` : '지금 넘기기'}</button>` : ''}<button type="button" id="stHandClose">닫기</button></div></fieldset>`);
+      <div class="st-bar">${r.parts.length ? `<button type="button" class="primary" id="stHandSave">${r.day ? `${dayText(r.day)}에 넘기기` : '지금 넘기기'}</button>` : ''}${r.parts.some(x => x.what === 'duty') ? `<button type="button" data-ho-ask="${h(id)}">인수인계 장 부탁하기</button>` : ''}<button type="button" id="stHandClose">닫기</button></div></fieldset>`);
     el('stHandBox').scrollIntoView({ block: 'nearest' });
   }
   function handSave() {
@@ -935,7 +936,7 @@
     if (pick) pick.onchange = () => { seat.staffId = pick.value || undefined; const x = staffById(pick.value); if (x) seat.name = x.name; markDirty(); };
   }
 
-  window.CampusStaff = { open, seatPanel, reload: load };
+  window.CampusStaff = { open, seatPanel, reload: load, duty: id => data?.duties.find(d => d.id === id)?.title };
   loadSession();
   load().catch(() => {});
 })();
