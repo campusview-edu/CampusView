@@ -239,7 +239,23 @@ def fill(store, ask, data):
         _proctor(store, ask, x, today)
     for x in data.get('duties', []):
         _duties(store, ask, x)
+    if data.get('handover'):
+        _handover(store, ask, data['handover'])
     return data['roles']
+
+
+def _handover(store, ask, wanted):
+    """One teacher is asked to write, and a colleague has written a sheet for a part of their work that goes to that teacher."""
+    with store.connect() as db:
+        duty = {json.loads(r['payload'])['title']: r['id'] for r in db.execute("SELECT id, payload FROM staff_records WHERE kind='duty'")}
+    for sid in wanted['ask']:
+        ask(store, 'admin', '/api/handover/request', {'staffId': sid})
+    for w in wanted['sheets']:
+        x = ask(store, w['by'], '/api/handover/add', {'duty': duty[w['duty']], 'title': w['title']})['sheet']
+        x = ask(store, w['by'], '/api/handover/save', {'id': x['id'], 'rev': x['rev'], 'body': w['body'], 'done': True})['sheet']
+        if w.get('to'):
+            ask(store, w['by'], '/api/handover/move', {'id': x['id'], 'rev': x['rev'], 'to': duty[w['to']]})
+    ask(store, 'admin', '/api/handover/tell', {})
 
 
 def _asset(store, mgmt):

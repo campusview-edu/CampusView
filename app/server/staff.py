@@ -712,9 +712,9 @@ def _hand_now(db, by, sid, parts):
             new = {**old, field: x['to']}
             db.execute('UPDATE staff_records SET payload=?, updated_at=?, updated_by=? WHERE kind=? AND id=?', (_dump(new), now(), by, x['what'], x['id']))
             log_change(db, by, x['what'], x['id'], '담당 넘기기', old, new)
-        got.setdefault(x['to'], []).append(title)
-    for code, titles in got.items() if reminders else ():
-        reminders.notify(db, code, f'hand:{sid}', '새로 맡은 일이 있습니다', f'{person(sid)["name"]} 선생님이 맡던 일입니다: {", ".join(titles)}')
+        got.setdefault(x['to'], []).append((title, x['id'] if x['what'] == 'duty' else ''))
+    for code, items in got.items() if reminders else ():
+        reminders.notify(db, code, f'hand:{sid}', '새로 맡은 일이 있습니다', f'{person(sid)["name"]} 선생님이 맡던 일입니다: {", ".join(t for t, _ in items)}' + handover.passed(db, [i for _, i in items if i]))
     return sum(map(len, got.values()))
 
 
@@ -1055,7 +1055,7 @@ def mutate(handler, db, path, data):
     return handler.fail(404, '요청한 기능이 없습니다.')
 
 
-grants = bookings = loans = proctor = duties = timetable = reminders = None        # set by server.py
+grants = bookings = loans = proctor = duties = timetable = reminders = handover = None        # set by server.py
 
 
 def forget_person(handler, db, by, sid):
@@ -1097,6 +1097,8 @@ def release(db, sid, name=None):
     proctor.release(db, sid, kept)
     # 당번표: 지난 당번은 이름만 남기고, 앞으로의 당번은 빈자리가 됩니다.
     duties.release(db, sid, kept)
+    # 인수인계 장: 학교의 업무 자료라 적은 분 이름과 함께 남깁니다.
+    handover.release(db, sid, kept)
     # 고장 신고는 학교 기록이라 이름만 남깁니다.
     db.execute('UPDATE fx_tickets SET by_id=? WHERE by_id=?', (kept, sid))
     # 자료 취합: 이수증처럼 낸 답과 파일은 이름과 함께 남고(정한 날에 지워짐), 만든 취합은 관리자만 봅니다. 「개인」으로 고른 것은 풉니다.

@@ -46,7 +46,8 @@
   // 프로그램이 알려 주는 소식(시간표가 바뀜 등): 끝낼 일이 아니라 읽으면 그만입니다.
   const news = () => info.alerts.filter(a => a.news && !a.acked);
   // 홈에서는 제목과 첫 줄만 보이고 누르면 펼칩니다. 낼 자료와 당번 바꾸기 부탁은 그 칸에 바로 나오므로 되풀이하지 않습니다.
-  const homeNews = () => news().filter(a => { const box = el({ collect: 'hmCollect', dutyask: 'hmDuties' }[a.about]); return !box || box.matches('[hidden],.hm-off'); });
+  const homeNews = () => news().filter(a => { if (a.about in { hoask: 1, hogive: 1 } && sheets()) return false; const box = el({ collect: 'hmCollect', dutyask: 'hmDuties' }[a.about]); return !box || box.matches('[hidden],.hm-off'); });
+  const sheets = () => window.CampusHandover?.home() || '';     // 적거나 받을 인수인계 장
   const opened = new Set();
   const homeNewsRows = () => homeNews().length ? `<ul class="ui-rows">${homeNews().slice(0, 4).map(a => { const [first, ...more] = a.note.split('\n').filter(Boolean); return `<li class="ui-row new" data-id="${h(a.id)}"><span class="ui-pill">${h(a.dateText)}</span>
       <div>${more.length ? `<details ${opened.has(a.id) ? 'open' : ''}><summary><b>${h(a.title)}</b><small>${h(first)}</small></summary><p>${h(more.join('\n'))}</p></details>` : `<b>${h(a.title)}</b><small>${h(first || '')}</small>`}</div>
@@ -62,7 +63,7 @@
     box.innerHTML = `<h2>할 일${n ? `<small>새 알림 ${n}건</small>` : ''}<span class="ui-fill"></span>
         ${n > 1 ? '<button type="button" data-rm="ackall">모두 확인</button>' : ''}${info.signedIn ? '<button type="button" data-rm="new">새 기한</button>' : ''}</h2>
       ${failed ? `<p class="ui-empty">${h(failed)}</p>` : !info.signedIn ? '<p class="ui-empty">교직원 로그인을 하면 받은 기한이 보이고, 새 기한도 만들 수 있습니다.</p><button type="button" data-hm-login>교직원 로그인</button>'
-        : homeNewsRows() + (said && !shown.length ? '' : rows(shown, '지금 해야 할 기한이 없습니다.', true)) + (list.length > shown.length ? `<button type="button" class="ui-link" data-rm="all">모두 보기 (${list.length}개)</button>` : '')}`;
+        : homeNewsRows() + sheets() + ((said || sheets()) && !shown.length ? '' : rows(shown, '지금 해야 할 기한이 없습니다.', true)) + (list.length > shown.length ? `<button type="button" class="ui-link" data-rm="all">모두 보기 (${list.length}개)</button>` : '')}`;
   }
   function paint() {
     const tip = info.count ? `확인할 기한 알림 ${info.count}건` : '';
