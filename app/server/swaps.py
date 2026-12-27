@@ -31,6 +31,7 @@ from urllib.parse import parse_qs, urlsplit
 KEY = 'swaps'
 tt = None
 reminders = None
+features = None
 bookings = None          # set by server.py
 hours = None             # set by server.py: the semester's first and last day
 staff = None
@@ -557,6 +558,7 @@ def sweep(db):
     for r in rows:
         db.execute("UPDATE sw_bundles SET status='expired', updated_at=? WHERE id=?", (stamp(), r['id']))
         tt.log(db, '(자동)', '교체 만료', f'#{r["id"]} {r["owner_name"]} · 승인 전에 첫 수업 시각이 지남')
+        tell_step(db, r['id'], 'agreed')
     if rows:
         db.commit()
 
@@ -622,6 +624,41 @@ def tell_moved(db, before):
     return len(lost)
 
 
+def tell_step(db, bid, was, note=''):
+    """After a bundle moved on from status `was`: tell whoever has to do something next, and take back what is settled."""
+    b = bundle(db, bid)
+    if not reminders or not b or b['direct']:
+        return
+    status, items, ans = b['status'], items_of(b), answers_of(db, bid)
+    left = {}
+    for i in items if status in ('asked', 'fix') else ():
+        for p in parties(i, b['owner']):
+            if (i['id'], p['id']) not in ans:
+                left.setdefault(p['id'], []).append(describe_item(i))
+    until = max(dates_of(items), default='')
+    ask, ok, back = (f'{k}:{bid}' for k in ('swapask', 'swapok', 'swapback'))
+    for r in db.execute('SELECT DISTINCT staff_id FROM rm_news WHERE tag=? AND acked=0', (ask,)).fetchall():
+        if r['staff_id'] not in left:
+            db.execute('DELETE FROM rm_news WHERE tag=? AND staff_id=? AND acked=0', (ask, r['staff_id']))
+    if status != 'agreed':
+        db.execute('DELETE FROM rm_news WHERE tag=? AND acked=0', (ok,))
+    if status in ('asked', 'cancelled', 'approved'):
+        db.execute('DELETE FROM rm_news WHERE tag=? AND acked=0', (back,))
+    if status == was:
+        return
+    if status == 'asked':
+        for uid, mine in left.items():
+            reminders.notify(db, uid, ask, f'{b["owner_name"]} 선생님이 수업 교체를 부탁했습니다',
+                             '\n'.join(mine[:4]) + (f'\n외 {len(mine) - 4}건' if len(mine) > 4 else '') + f'\n사유: {b["reason"]}\n「시간표」의 「교체」에서 답해 주세요.', until)
+    elif status == 'agreed':
+        for p in tt.grants.holders(db, 'timetable'):
+            reminders.notify(db, p['id'], ok, f'승인할 수업 교체가 있습니다: {b["owner_name"]} 선생님', f'{len(items)}건, 모두 수락했습니다.\n「시간표」의 「교체」에서 승인해 주세요.', until)
+    elif status in ('fix', 'rejected', 'expired'):
+        title = {'fix': '교체를 거절한 선생님이 있습니다', 'rejected': '교체 요청이 반려되었습니다', 'expired': '교체 요청이 승인 전에 끝났습니다'}[status]
+        text = [describe_item(i) for i in items if status != 'fix' or any(a['answer'] == 'no' for (iid, _), a in ans.items() if iid == i['id'])]
+        reminders.notify(db, b['owner'], back, title, '\n'.join(text[:4]) + (f'\n{note}' if note else ''), until)
+
+
 def tell(db, bid, changes, undone=False):
     """One notice per teacher whose lessons changed, for the dates still to come."""
     if not reminders:
@@ -669,9 +706,9 @@ def public_settings(s):
     return dict(s)
 
 
-def get(handler, db, path):
+def get(handler, db, path, ctx=None):
     sweep(db)
-    ctx = context(handler, db)
+    ctx = ctx or context(handler, db)
     s = settings(db)
     q = parse_qs(urlsplit(handler.path).query)
     one = lambda k: q.get(k, [''])[0]
@@ -816,13 +853,40 @@ def candidates(handler, db, ctx, q, s):
                                'term': {'fromText': fmt(term['from']), 'toText': fmt(term['to']), 'inside': term['from'] <= iso <= term['to']}})
 
 
+# ------------------------------------------------------------------ 업무데스크 오르빗 (/api/agent/swaps/*, bearer token)
+# What the connected teacher may do for themselves on the web, by the same rules. Approving, 바로 반영, the settings and the
+# forms stay on the web, for a timetable officer too: a computer that is only connected never gets those rights.
+AGENT_GET = ('me', 'candidates')
+AGENT_POST = ('item/add', 'item/remove', 'send', 'discard', 'cancel', 'answer')
+
+
+def _agent(handler, db, path, allowed):
+    d = reminders._agent(handler, db)
+    if not d:
+        return handler.fail(401, reminders.AGENT_OUT)
+    if features.load(db)['timetable'] == 'off' or path.removeprefix('/api/agent/swaps/') not in allowed:
+        return handler.fail(404, '요청한 기능이 없습니다.')
+    name = json.loads(d['payload'])['name']
+    return {'tier': 'staff', 'uid': d['staff_id'], 'name': name, 'label': f'{name}({d["staff_id"]})', 'me': None, 'manage': False}
+
+
+def agent_get(handler, db, path):
+    ctx = _agent(handler, db, path, AGENT_GET)
+    return ctx and get(handler, db, path.replace('/agent/', '/', 1), ctx)
+
+
+def agent_post(handler, db, path, data):
+    ctx = _agent(handler, db, path, AGENT_POST)
+    return ctx and mutate(handler, db, path.replace('/agent/', '/', 1), data, ctx)
+
+
 # ------------------------------------------------------------------ writes
-def mutate(handler, db, path, data):
+def mutate(handler, db, path, data, agent=None):
     sweep(db)
-    ctx = context(handler, db)
+    ctx = agent or context(handler, db)
     if ctx['tier'] == 'public':
         return handler.fail(401, '교직원 로그인이 필요합니다.')
-    if not _csrf(handler, db, ctx):
+    if not agent and not _csrf(handler, db, ctx):
         return handler.fail(403, '요청 인증을 확인할 수 없습니다. 다시 로그인하세요.')
     s = settings(db)
     tts = tt.settings(db)
@@ -914,7 +978,9 @@ def mutate(handler, db, path, data):
             db.execute("UPDATE sw_bundles SET status='asked', sent_at=?, first_at=? WHERE id=?",
                        (stamp(), first_lesson(db, changes, s['expire']), b['id']))
             tt.log(db, ctx['label'], '교체 요청', f'#{b["id"]} {len(keep)}건 · {reason[:60]}')
+            was = b['status']
             b = settle(db, b, s, tts)
+            tell_step(db, b['id'], was)
             db.commit()
             return handler.reply(200, {'bundle': describe(db, b, ctx)})
         if path == '/api/swaps/discard':
@@ -930,6 +996,7 @@ def mutate(handler, db, path, data):
                 return handler.fail(404, '취소할 수 있는 요청이 아닙니다.')
             db.execute("UPDATE sw_bundles SET status='cancelled', updated_at=? WHERE id=?", (stamp(), b['id']))
             tt.log(db, ctx['label'], '교체 요청 취소', f'#{b["id"]}')
+            tell_step(db, b['id'], b['status'])
             db.commit()
             return handler.reply(200, {'bundle': describe(db, bundle(db, b['id']), ctx)})
         if path == '/api/swaps/answer':
@@ -942,6 +1009,7 @@ def mutate(handler, db, path, data):
                 return handler.fail(403, '선생님께 온 교체만 답할 수 있습니다.')
             if answer not in ('yes', 'no') or not isinstance(comment, str) or len(comment) > MAX_TEXT:
                 return handler.fail(400, '수락 또는 거절을 고르세요.')
+            was = b['status']
             db.execute('BEGIN IMMEDIATE')
             db.execute('INSERT OR REPLACE INTO sw_answers VALUES(?,?,?,?,?,?)',
                        (b['id'], iid, ctx['uid'], answer, _CTRL.sub('', comment).strip(), stamp()))
@@ -953,6 +1021,7 @@ def mutate(handler, db, path, data):
                 db.execute("UPDATE sw_bundles SET status='agreed', updated_at=? WHERE id=?", (stamp(), b['id']))
                 tt.log(db, '(자동)', '바로 반영 못 함', f'#{b["id"]} {e}'[:200])
                 b = bundle(db, b['id'])
+            tell_step(db, b['id'], was)
             db.commit()
             return handler.reply(200, {'bundle': describe(db, b, ctx)})
         if path == '/api/swaps/approve':
@@ -970,6 +1039,7 @@ def mutate(handler, db, path, data):
                 try:
                     db.execute('BEGIN IMMEDIATE')
                     approve(db, b, ctx['label'], tts)
+                    tell_step(db, bid, 'agreed')
                     db.commit()
                     results.append({'id': bid, 'ok': True})
                 except ValueError as e:
@@ -995,6 +1065,8 @@ def mutate(handler, db, path, data):
             db.execute('DELETE FROM sw_changes WHERE bundle_id=?', (b['id'],))
             db.execute('UPDATE sw_bundles SET status=?, note=?, decided_at=?, decided_by=?, updated_at=? WHERE id=?',
                        (status, _CTRL.sub('', note).strip(), stamp(), ctx['label'], stamp(), b['id']))
+            if status == 'rejected':
+                tell_step(db, b['id'], b['status'], _CTRL.sub('', note).strip())
             if bookings:
                 bookings.refresh(db)
             tt.log(db, ctx['label'], '교체 반려' if status == 'rejected' else '교체 승인 취소', f'#{b["id"]} {b["owner_name"]} {note[:80]}')

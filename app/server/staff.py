@@ -383,8 +383,13 @@ def school(db):
     return json.loads(row['value']) if row else {'address': '', 'phone': '', 'fax': '', 'level': '', 'note': '', 'grades': []}
 
 
-def public_data(db):
-    return {'staff': staff_public(db), 'duties': records(db, 'duty'), 'guides': records(db, 'guide'),
+def _unmarked(people, admin):
+    """Who has not registered yet is for the administrator only: whoever knows the common first password could take such an account."""
+    return people if admin else [{k: v for k, v in p.items() if k != 'registered'} for p in people]
+
+
+def public_data(db, admin=True):
+    return {'staff': _unmarked(staff_public(db), admin), 'duties': records(db, 'duty'), 'guides': records(db, 'guide'),
             'events': records(db, 'event'), 'rooms': records(db, 'room'), 'onboarding': records(db, 'onboarding'),
             'school': school(db), 'guideCategories': GUIDE_CATEGORIES, 'roomKinds': ROOM_KINDS, 'targets': TARGETS}
 
@@ -421,10 +426,10 @@ def get(handler, db, path):
             info['sampleCount'] = len(sample.get('staff', [])) + len(sample.get('records', []))
         return handler.reply(200, info)
     if path == '/api/staff/names':
-        return handler.reply(200, {'staff': [{k: s.get(k, '') for k in ('id', 'name', 'dept', 'subject', 'registered')}
-                                             for s in staff_public(db) if s.get('active') is not False]})
+        keys = ('id', 'name', 'dept', 'subject') + (('registered',) if tier == 'admin' else ())
+        return handler.reply(200, {'staff': [{k: s.get(k, '') for k in keys} for s in staff_public(db) if s.get('active') is not False]})
     if path == '/api/staff/data':
-        return handler.reply(200, public_data(db))
+        return handler.reply(200, public_data(db, tier == 'admin'))
     if path == '/api/staff/private':
         part = parse_qs(urlsplit(handler.path).query).get('part', [''])[0]
         if part not in ('contacts', 'accounts'):

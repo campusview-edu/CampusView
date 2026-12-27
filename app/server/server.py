@@ -68,6 +68,7 @@ def _module(name):
 server_names = _module('names')
 reminders = _module('reminders')
 reminders.bind(staff)
+swaps.features = features
 swaps.reminders = timetable.reminders = reminders      # timetable changes are told through the teachers' notices
 hours = _module('hours')
 hours.bind(timetable, staff, swaps)
@@ -178,6 +179,8 @@ def upgrade_state(data):
     return out
 
 MAX_BODY = 48 * 1024 * 1024
+MAX_OUTSIDE = 64 * 1024        # 로그인하지 않은 쪽이 보내는 것(로그인·연결 번호)은 몇백 바이트다
+HEADER_WAIT = 20                # 연결만 해 두고 요청을 보내지 않는 쪽을 끊기까지(초)
 SESSION_SECONDS = 8 * 3600
 HASH_ROUNDS = 600_000
 COOKIE = 'campus_session'
@@ -640,6 +643,14 @@ class Store:
 class Handler(BaseHTTPRequestHandler):
     server_version = 'CampusView'
     devices = devices   # shared xlsx helpers for staff.py
+    timeout = HEADER_WAIT
+
+    def parse_request(self):
+        """Only the headers are hurried: an answer may take a slow phone longer than that to receive."""
+        try:
+            return super().parse_request()
+        finally:
+            self.connection.settimeout(None)
 
     def log_message(self, fmt, *args):
         # Never log credentials, cookies, or request bodies.
@@ -776,7 +787,10 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError('크기가 올바르지 않습니다.')
         self.connection.settimeout(timeout)
         raw = self.rfile.read(length) if deadline is None else b''.join(self.incoming(length, timeout, time.monotonic() + deadline))
-        body = json.loads(raw, parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Invalid number')))
+        try:
+            body = json.loads(raw, parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Invalid number')))
+        except RecursionError:
+            raise ValueError('너무 여러 겹입니다.') from None
         if not isinstance(body, dict):
             raise ValueError('JSON 객체가 필요합니다.')
         return body
@@ -975,6 +989,8 @@ class Handler(BaseHTTPRequestHandler):
                     return training.agent_get(self, db, path)
                 if path == '/api/agent/pc':
                     return pcs.agent_get(self, db)
+                if path.startswith('/api/agent/swaps/'):
+                    return swaps.agent_get(self, db, path)
                 if path.startswith('/api/agent/'):
                     return reminders.agent_get(self, db, path)      # the tray program: its own token, not a cookie
                 if path not in OPEN_PATHS and not self.can_view(db):
@@ -1134,10 +1150,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.trial_post(path)
         if not self.enter_trial(path):
             return
+        if not re.fullmatch(r'[0-9]{0,12}', self.headers.get('Content-Length') or ''):
+            return self.fail(400, '요청 형식 또는 크기가 올바르지 않습니다.')
         if self.trial and int(self.headers.get('Content-Length') or 0) > 4096 and self.server.trials.full(self.trial):
             return self.refuse_unread(507, '체험 학교에 넣을 수 있는 양을 다 썼습니다. 위쪽 [처음으로 되돌리기]를 눌러 주세요.')
         gate = next((m for m in (training, collect) if path in m.UPLOAD_PATHS), None)
         if not gate:
+            if int(self.headers.get('Content-Length') or 0) > MAX_OUTSIDE and not self.known_sender(path):
+                return self.refuse_unread(401, '로그인한 뒤에 보낼 수 있습니다. 화면을 새로 열어 로그인해 주세요.')
             return self.accept(path, False)
         # The large limit and the long wait are only for a signed-in sender, known from the headers alone.
         with self.store.connect() as db:
@@ -1150,6 +1170,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.accept(path, True)
         finally:
             self.server.upload_slots.release()
+
+    def known_sender(self, path):
+        """Signed in, from the headers alone: anyone else has nothing large to send."""
+        with self.store.connect() as db:
+            if path.startswith('/api/agent/'):
+                return reminders._agent(self, db) is not None
+            return bool(self.session(db)) or staff.current(self, db) is not None
 
     def accept(self, path, upload):
         try:
@@ -1238,6 +1265,9 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith('/api/agent/training/') and self.command == 'POST':
             with self.store.connect() as db:
                 return training.agent_post(self, db, path, data)
+        if path.startswith('/api/agent/swaps/') and self.command == 'POST':
+            with self.store.connect() as db:
+                return swaps.agent_post(self, db, path, data)
         if path == '/api/agent/pc' and self.command == 'POST':
             with self.store.connect() as db:
                 return pcs.agent_post(self, db, data)
@@ -1460,7 +1490,8 @@ def main():
     if args.cert:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(args.cert, args.key)
-        server.socket = context.wrap_socket(server.socket, server_side=True); server.tls = True
+        # The handshake waits in each sender's own thread: in the one that accepts, a single silent sender would stop the whole server.
+        server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False); server.tls = True
     print(f'CampusView {version}: {"https" if server.tls else "http"}://localhost:{server.server_port} (bind={args.host})', flush=True)
     print('First administrator: open the administrator menu on this server via localhost.', flush=True)
     threading.Thread(target=backups.run_daily, args=(server.store.path, backups.folder_for(server.store.path, ROOT)), daemon=True).start()

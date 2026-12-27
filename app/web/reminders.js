@@ -45,8 +45,8 @@
   }
   // 프로그램이 알려 주는 소식(시간표가 바뀜 등): 끝낼 일이 아니라 읽으면 그만입니다.
   const news = () => info.alerts.filter(a => a.news && !a.acked);
-  // 홈에서는 제목과 첫 줄만 보이고 누르면 펼칩니다. 낼 자료와 당번 바꾸기 부탁은 그 칸에 바로 나오므로 되풀이하지 않습니다.
-  const homeNews = () => news().filter(a => { if (a.about in { hoask: 1, hogive: 1 } && sheets()) return false; const box = el({ collect: 'hmCollect', dutyask: 'hmDuties' }[a.about]); return !box || box.matches('[hidden],.hm-off'); });
+  // 홈에서는 제목과 첫 줄만 보이고 누르면 펼칩니다. 낼 자료, 당번 바꾸기 부탁, 답할 교체 요청은 홈의 다른 곳에 바로 나오므로 되풀이하지 않습니다.
+  const homeNews = () => news().filter(a => { if (a.about in { hoask: 1, hogive: 1 } && sheets() || a.about in { swapask: 1, swapok: 1 } && window.CampusSwaps?.count()) return false; const box = el({ collect: 'hmCollect', dutyask: 'hmDuties' }[a.about]); return !box || box.matches('[hidden],.hm-off'); });
   const sheets = () => window.CampusHandover?.home() || '';     // 적거나 받을 인수인계 장
   const opened = new Set();
   const homeNewsRows = () => homeNews().length ? `<ul class="ui-rows">${homeNews().slice(0, 4).map(a => { const [first, ...more] = a.note.split('\n').filter(Boolean); return `<li class="ui-row new" data-id="${h(a.id)}"><span class="ui-pill">${h(a.dateText)}</span>
