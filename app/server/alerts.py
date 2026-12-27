@@ -32,6 +32,7 @@ from urllib.parse import urlsplit, parse_qs
 
 tt = None
 staff = None
+schoolfeed = None     # set by server.py
 TODAY = None          # tests pin the date
 
 KEY = 'calendarAlerts'
@@ -425,6 +426,7 @@ def neis_info(db, box):
     imported = _setting(db, NEIS_IMPORTED, {}) or {}
     return {'school': _setting(db, NEIS_SCHOOL), 'hasKey': bool(_setting(db, NEIS_KEY)),
             'keyReadable': neis_key(db, box) is not None if _setting(db, NEIS_KEY) else None,
+            'feed': schoolfeed.state(db),
             'lastImport': imported.get('at'), 'lastRange': imported.get('range'), 'importedCount': len(imported.get('ids', {})),
             'yearFrom': school_year()[0].isoformat(), 'yearTo': school_year()[1].isoformat()}
 

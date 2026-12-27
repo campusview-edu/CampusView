@@ -62,6 +62,7 @@ app/
   server/timetable.py  시간표: NEIS 엑셀 가져오기(4가지 모양)·확인·확정, 학교별 시간표 설정, 엑셀 내보내기·표준 목록
   server/swaps.py      날짜별 교체: 요청·수락·승인, 신청서
   server/alerts.py     학사일정 알림 규칙, NEIS 학사일정 가져오기
+  server/schoolfeed.py 연결한 오르빗에 보내는 학교 정보·학사일정·급식·학급 시간표
   server/reminders.py  기한 알림과 트레이 프로그램 연결
   server/pcs.py        선생님 PC 등록: 트레이 프로그램이 보낸 PC 정보를 정보화기기에 반영
   server/backups.py    서버 전체 백업(이수증 PDF 포함, 하루 한 번 자동)과 되돌리기
