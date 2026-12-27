@@ -57,6 +57,7 @@ app/
   server/devices.py    프린터·정보화기기·자리 API, 네트워크 찾기(SNMP/IPP), 연결 스크립트
   server/updates.py    새 버전 확인(GitHub 최신 릴리스, 하루 한 번)
   server/staff.py      학교 생활 안내: 교직원 마스터·업무분장·가이드·공용 계정·학사일정·교실·체크리스트, 교직원 로그인
+  server/newyear.py    새 학년 안내: 받는 사람별 체크리스트, 올해 연수, 아직 없는 안내
   server/features.py   학교별 「사용할 기능」 설정(화면 표시만 정함)
   server/timetable.py  시간표: NEIS 엑셀 가져오기(4가지 모양)·확인·확정, 학교별 시간표 설정, 엑셀 내보내기·표준 목록
   server/swaps.py      날짜별 교체: 요청·수락·승인, 신청서

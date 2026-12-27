@@ -444,7 +444,7 @@ class ClearSample(Base):
         self.assertEqual(status, 200)
         self.assertFalse(any(s['id'].startswith('T0') for s in out['staff']))
         self.assertFalse(out['duties'] or out['guides'] or out['events'])
-        self.assertEqual(len(out['onboarding']), 6)
+        self.assertEqual(len(out['onboarding']), 6 + len(self.server_mod.staff.newyear.PRESETS))
 
 
 class Encryption(Base):

@@ -183,7 +183,7 @@
   const activeStaff = () => data.staff.filter(s => s.active !== false);
 
   // ---------------------------------------------------------------- tabs
-  const TABS = [['onboarding', '첫 주 체크리스트'], ['staff', '교직원'], ['roster', '명렬 출력'], ['duties', '업무분장'], ['guides', '업무 가이드'],
+  const TABS = [['onboarding', '첫 주 체크리스트'], ['courses', '올해 연수'], ['staff', '교직원'], ['roster', '명렬 출력'], ['duties', '업무분장'], ['guides', '업무 가이드'],
     ['accounts', '공용 계정'], ['school', '학교 정보·교실'], ['calendar', '학사일정'], ['admin', '관리']];
   function renderTabs() {
     el('staffDialog').querySelector('.st-tabs').innerHTML = TABS.filter(([k]) => k !== 'admin' || isAdmin()).map(([k, t]) =>
@@ -205,7 +205,7 @@
     if (!data) return;
     if (tab === 'admin' && !isAdmin()) tab = 'onboarding';
     renderTabs(); say('');
-    const body = { onboarding: renderOnboarding, staff: renderStaff, roster: renderRoster, duties: renderDuties, guides: renderGuides, accounts: renderAccounts, school: renderSchool, calendar: renderCalendar, admin: renderAdmin }[tab];
+    const body = { onboarding: renderOnboarding, courses: renderCourses, staff: renderStaff, roster: renderRoster, duties: renderDuties, guides: renderGuides, accounts: renderAccounts, school: renderSchool, calendar: renderCalendar, admin: renderAdmin }[tab];
     return body().catch(e => say(e.message, true));
   }
   const addBtn = (kind, text) => isAdmin() ? `<button data-new="${kind}">${text}</button>` : '';
@@ -232,17 +232,14 @@
     else if (TABS.some(([k]) => k === t)) tab = t;
     editing = null; render();
   }
-  async function renderOnboarding() {
-    const items = data.onboarding, done = new Set(me.done), n = items.filter(i => done.has(i.id)).length;
-    el('stBody').innerHTML = `
-      <p>학교에 처음 오셨다면 위에서부터 차례로 확인하세요. 항목의 [바로 가기]를 누르면 해당 화면이 열립니다.
-       ${me.staff ? '확인한 항목은 체크해 두면 다음에도 남아 있습니다.' : isAdmin() ? '' : '교직원 로그인을 하면 확인한 항목을 체크해 둘 수 있습니다.'}</p>
-      ${me.staff ? `<div class="st-muted">${n} / ${items.length} 확인</div><div class="st-progress"><i style="width:${items.length ? n / items.length * 100 : 0}%"></i></div>` : ''}
-      ${isAdmin() ? `<div class="st-bar">${addBtn('onboarding', '항목 추가')}</div>` : ''}
-      <div class="st-list">${items.map((i, k) => `<div class="st-check ${done.has(i.id) ? 'done' : ''}">
-        ${!me.staff && isAdmin() ? '' : `<input type="checkbox" data-done="${h(i.id)}" ${done.has(i.id) ? 'checked' : ''} ${me.staff ? '' : 'disabled'} aria-label="${h(i.title)} 확인">`}
-        <div><b>${k + 1}. ${h(i.title)}</b><div class="st-muted">${h(i.detail)}</div></div>
-        <div>${i.target ? `<button data-go="${h(i.target)}">바로 가기</button>` : ''} ${editBtn('onboarding', i.id)}</div></div>`).join('') || '<p class="st-muted">체크리스트 항목이 없습니다.</p>'}</div>`;
+  // 안쪽은 newyear.js가 그립니다.
+  const nyCtx = () => ({ data, me, admin: isAdmin(), person: me.staff && staffById(me.staff.id), addBtn, editBtn, adminApi, act, afterSave, openForm, render, say, mark });
+  const mark = (itemId, done) => act(async () => { Object.assign(me, await staffApi('/progress', { itemId, done })); await render(); window.dispatchEvent(new Event('campus-staff-marked')); });
+  async function renderOnboarding() { el('stBody').innerHTML = window.CampusNewyear.checklist(nyCtx()); }
+  async function renderCourses() {
+    const c = nyCtx();
+    await window.CampusNewyear.loadBoard(c);
+    if (tab === 'courses') el('stBody').innerHTML = window.CampusNewyear.courses(c);
   }
 
   // ---------------------------------------------------------------- staff master views
@@ -574,7 +571,7 @@
     const rows = data.guides.filter(g => (!guideCat || g.category === guideCat) && (!q || [g.title, g.body, g.tags, g.category].join(' ').toLowerCase().includes(q)));
     el('stBody').innerHTML = `<div class="st-bar"><button class="st-chip ${guideCat ? '' : 'on'}" data-cat="">전체</button>${data.guideCategories.map(c => `<button class="st-chip ${c === guideCat ? 'on' : ''}" data-cat="${h(c)}">${h(c)}</button>`).join('')}</div>
      <div class="st-bar"><input id="stSearch" type="search" placeholder="예: 연가, 출장, 프린터, 들여쓰기" value="${h(q)}"><span class="st-muted">${rows.length}개</span><span style="flex:1"></span>${addBtn('guide', '가이드 추가')}</div>
-     <div class="st-list">${rows.map(g => `<div class="st-item"><details ${rows.length <= 2 || q ? 'open' : ''}><summary>${h(g.title)} <span class="st-muted">${h(g.category)}</span></summary><pre>${h(g.body)}</pre></details>${editBtn('guide', g.id)}</div>`).join('') || '<p class="st-muted">조건에 맞는 가이드가 없습니다.</p>'}</div>`;
+     <div class="st-list">${rows.map(g => `<div class="st-item"><details ${rows.length <= 2 || q ? 'open' : ''}><summary>${h(g.title)} <span class="st-muted">${h(g.category)}</span></summary><pre>${h(g.body)}</pre></details>${editBtn('guide', g.id)}</div>`).join('') || '<p class="st-muted">조건에 맞는 가이드가 없습니다.</p>'}</div>${q ? '' : window.CampusNewyear.gaps(nyCtx(), guideCat)}`;
     if (focus) { const i = el('stSearch'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
   }
 
@@ -652,11 +649,11 @@
       ${logs.changes.map(l => `<tr><td>${h(campusTime(l.at, 19))}</td><td>${h(l.by)}</td><td>${h(KIND[l.kind] || l.kind)}</td><td>${h(l.action)}</td><td>${h(Object.entries(l.changes).filter(([, v]) => !Array.isArray(v) || fmt(v[0]) !== fmt(v[1])).map(([k, v]) => `${LABEL[k] || k}${Array.isArray(v) ? `: ${fmt(v[0])} → ${fmt(v[1])}` : ' ' + v}`).join(', '))}</td></tr>`).join('') || '<tr><td colspan="5" class="st-muted">기록이 없습니다.</td></tr>'}</tbody></table></div></fieldset>`;
   }
   const fmt = v => v === null || v === undefined || v === '' ? '(빈칸)' : v === true ? '예' : v === false ? '아니요' : typeof v === 'object' ? JSON.stringify(v) : String(v);
-  const KIND = { staff: '교직원', duty: '업무분장', guide: '업무 가이드', account: '공용 계정', event: '학사일정', room: '교실', onboarding: '체크리스트', school: '학교 정보', setting: '설정', grants: '권한', sample: '샘플' };
+  const KIND = { staff: '교직원', duty: '업무분장', guide: '업무 가이드', account: '공용 계정', event: '학사일정', room: '교실', onboarding: '체크리스트', course: '올해 연수', school: '학교 정보', setting: '설정', grants: '권한', sample: '샘플' };
 
   // ---------------------------------------------------------------- admin edit forms
-  const LABEL = { id: '교직원코드', name: '이름', dept: '부서', position: '직위', subject: '담당 과목', homeroom: '담임 학급', extension: '내선번호', shoe: '신발장 번호', workplace: '근무 장소', active: '재직 중', mobile: '휴대전화', birthDate: '생년월일', emergency: '비상 연락 메모', training: '연수 기록', title: '제목', team: '부서·팀', staffId: '담당자', year: '학년도', note: '메모', order: '순서(작을수록 위)', category: '분류', body: '내용', tags: '검색어', site: '사이트', url: '주소', username: '아이디', password: '비밀번호', start: '시작일', end: '종료일', kind: '종류', rosterOrder: '명렬순서', deptOrder: '부서 순서', pinned: '맨 위 직위', groups: '직군', fallback: '기본 직군', building: '건물', floor: '층', use: '용도', capacity: '정원', managerId: '관리 교사', detail: '설명', target: '바로 가기' };
-  const TARGET_LABEL = { staff: '교직원 명렬', 'staff:extension': '내선번호', 'staff:shoe': '신발장 배부', 'staff:contacts': '비상연락망', 'staff:training': '연수등록부', duties: '업무분장', guides: '업무 가이드', 'guides:사용법': '사용법', 'guides:결재라인': '결재라인', 'guides:공문 양식': '공문 양식', accounts: '공용 계정', school: '학교 정보', rooms: '교실 현황', calendar: '학사일정', seat: '내 자리(지도)', printer: '프린터 연결' };
+  const LABEL = { id: '교직원코드', name: '이름', dept: '부서', position: '직위', subject: '담당 과목', homeroom: '담임 학급', extension: '내선번호', shoe: '신발장 번호', workplace: '근무 장소', active: '재직 중', mobile: '휴대전화', birthDate: '생년월일', emergency: '비상 연락 메모', training: '연수 기록', title: '제목', team: '부서·팀', staffId: '담당자', year: '학년도', note: '메모', order: '순서(작을수록 위)', category: '분류', body: '내용', tags: '검색어', site: '사이트', url: '주소', username: '아이디', password: '비밀번호', start: '시작일', end: '종료일', kind: '종류', rosterOrder: '명렬순서', deptOrder: '부서 순서', pinned: '맨 위 직위', groups: '직군', fallback: '기본 직군', building: '건물', floor: '층', use: '용도', capacity: '정원', managerId: '관리 교사', detail: '설명', target: '바로 가기', who: '받는 사람', date: '날짜', due: '기한', hours: '시간', place: '듣는 곳', collection: '이수증 취합' };
+  const TARGET_LABEL = { staff: '교직원 명렬', 'staff:extension': '내선번호', 'staff:shoe': '신발장 배부', 'staff:contacts': '비상연락망', 'staff:training': '연수등록부', duties: '업무분장', guides: '업무 가이드', 'guides:사용법': '사용법', 'guides:결재라인': '결재라인', 'guides:공문 양식': '공문 양식', 'guides:학교 규정': '학교 규정', courses: '올해 연수', accounts: '공용 계정', school: '학교 정보', rooms: '교실 현황', calendar: '학사일정', seat: '내 자리(지도)', printer: '프린터 연결' };
   const FORMS = {
     staff: [['id', 'text', '비우면 자동'], ['name', 'text'], ['dept', 'text'], ['position', 'text'], ['subject', 'text'], ['homeroom', 'text', '예: 2-3'], ['extension', 'text'], ['shoe', 'text'], ['workplace', 'text', '예: 2층 교무실'], ['rosterOrder', 'number', '부서별 명렬에서 작은 번호가 위'], ['active', 'check'], ['mobile', 'secret'], ['birthDate', 'secretDate'], ['emergency', 'secret', '예: 배우자 010-0000-0000'], ['training', 'training']],
     duty: [['title', 'text'], ['team', 'text', '예: 교무기획부, 행정실'], ['staffId', 'staff'], ['year', 'text', '2026'], ['note', 'text'], ['order', 'number']],
@@ -664,14 +661,15 @@
     account: [['site', 'text'], ['url', 'text'], ['username', 'secret'], ['password', 'secret', '비워 두면 기존 값 유지'], ['note', 'text'], ['order', 'number']],
     event: [['start', 'date'], ['end', 'date'], ['title', 'text'], ['category', 'eventCats', '예: 시험, 행사, 방학'], ['note', 'text']],
     room: [['name', 'text'], ['kind', 'roomKinds'], ['building', 'text'], ['floor', 'text'], ['use', 'text'], ['capacity', 'number'], ['managerId', 'staff'], ['note', 'text']],
-    onboarding: [['title', 'text'], ['detail', 'text'], ['target', 'targets'], ['order', 'number']]
+    onboarding: [['title', 'text'], ['who', 'who'], ['date', 'date'], ['detail', 'text', '예: 오전 9시, 시청각실'], ['target', 'targets'], ['order', 'number']],
+    course: [['title', 'text'], ['due', 'date'], ['hours', 'text', '예: 2시간'], ['place', 'text', '예: 연수원 이름이나 https:// 주소'], ['who', 'who'], ['collection', 'collections']]
   };
-  async function openForm(kind, id) {
-    let item = {};
+  async function openForm(kind, id, start) {
+    let item = { ...start };
     if (id) {
       if (kind === 'staff') { item = { ...staffById(id) }; const c = (await loadPrivate('contacts') || {})[id] || {}; if (c.unavailable) return say('이 교직원의 개인정보를 열 수 없어 수정할 수 없습니다. 암호화 키를 확인하세요.', true); Object.assign(item, c); }
       else if (kind === 'account') item = { ...(await loadPrivate('accounts') || []).find(a => a.id === id) };
-      else item = { ...data[{ duty: 'duties', guide: 'guides', event: 'events', room: 'rooms', onboarding: 'onboarding' }[kind]].find(x => x.id === id) };
+      else item = { ...data[{ duty: 'duties', guide: 'guides', event: 'events', room: 'rooms', onboarding: 'onboarding', course: 'courses' }[kind]].find(x => x.id === id) };
     }
     editing = { kind, id };
     const staffOpts = sel => `<option value="">(미정)</option>` + activeStaff().sort((a, b) => ko(a.name, b.name)).map(s => `<option value="${h(s.id)}" ${s.id === sel ? 'selected' : ''}>${h(staffLabel(s))}</option>`).join('');
@@ -687,6 +685,8 @@
       if (type === 'roomKinds') return `<label><span>${lab}</span><select data-f="${k}">${opts(data.roomKinds, v)}</select></label>`;
       // 학사일정 분류: 학사일정 알림 규칙이 찾는 낱말을 고르기 쉽게 목록을 붙입니다(직접 적어도 됩니다).
       if (type === 'eventCats') return `<label><span>${lab}</span><input data-f="${k}" list="stEventCats" maxlength="20" value="${h(v)}" placeholder="${h(hint || '')}"><datalist id="stEventCats">${['시험', '수능', '모의고사', '방학', '휴업일', '공휴일', '행사', '기타'].map(c => `<option value="${c}">`).join('')}</datalist></label>`;
+      if (type === 'who') return `<label><span>${lab}</span><select data-f="${k}">${Object.entries(window.CampusNewyear.WHO).map(([x, t]) => `<option value="${x}" ${x === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
+      if (type === 'collections') return `<label><span>${lab}</span><select data-f="${k}"><option value="">직접 표시만 받기</option>${(me.collections || []).map(x => `<option value="${h(x.id)}" ${x.id === v ? 'selected' : ''}>${h(x.title)}</option>`).join('')}</select></label>`;
       if (type === 'targets') return `<label><span>${lab}</span><select data-f="${k}">${opts(data.targets, v, TARGET_LABEL)}</select></label>`;
       const t = { date: 'date', secretDate: 'date', number: 'number' }[type] || 'text';
       return `<label><span>${lab}</span><input data-f="${k}" type="${t}" ${k === 'extension' ? 'inputmode="tel"' : t === 'number' ? 'inputmode="numeric"' : ''} value="${h(k === 'password' ? '' : v)}" placeholder="${h(hint || '')}" ${k === 'id' && id ? 'disabled' : ''}></label>`;
@@ -797,12 +797,14 @@
     if (e.target.id === 'stHandAll') { for (const x of el('stHandBox').querySelectorAll('[data-hand]')) if (!e.target.value || [...x.options].some(o => o.value === e.target.value)) x.value = e.target.value; return; }
     if (e.target.id === 'stInitialShow') return void (el('stInitial').type = e.target.checked ? 'text' : 'password');
     if (e.target.id === 'stSort') { sort = e.target.value; render(); }
-    if (e.target.dataset.done) act(async () => { me.done = (await staffApi('/progress', { itemId: e.target.dataset.done, done: e.target.checked })).done; render(); });
+    if (e.target.dataset.done) return mark(e.target.dataset.done, e.target.checked);
+    if (e.target.type === 'checkbox') window.CampusNewyear.change(e.target, nyCtx());
     if (e.target.id === 'stXlsx' && e.target.files[0]) importXlsx(e.target.files[0]);
   });
   el('stBody').addEventListener('click', e => {
     const t = e.target.closest('button,a,[data-card]'); if (!t) return;
     if (Object.keys(t.dataset).some(k => k.startsWith('ro'))) return rosterClick(t);
+    if (t.dataset.ny) return window.CampusNewyear.click(t, nyCtx());
     if (t.dataset.view) { view = t.dataset.view; return render(); }
     if (t.dataset.cat !== undefined) { guideCat = t.dataset.cat; return render(); }
     if (t.dataset.go) return go(t.dataset.go);
@@ -936,7 +938,7 @@
     if (pick) pick.onchange = () => { seat.staffId = pick.value || undefined; const x = staffById(pick.value); if (x) seat.name = x.name; markDirty(); };
   }
 
-  window.CampusStaff = { open, seatPanel, reload: load, duty: id => data?.duties.find(d => d.id === id)?.title };
+  window.CampusStaff = { open, seatPanel, reload: load, soon: () => (me.staff && me.soon) || 0, duty: id => data?.duties.find(d => d.id === id)?.title };
   loadSession();
   load().catch(() => {});
 })();

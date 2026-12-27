@@ -239,9 +239,23 @@ def fill(store, ask, data):
         _proctor(store, ask, x, today)
     for x in data.get('duties', []):
         _duties(store, ask, x)
+    if data.get('newyear'):
+        _newyear(store, ask, data['newyear'])
     if data.get('handover'):
         _handover(store, ask, data['handover'])
     return data['roles']
+
+
+def _newyear(store, ask, wanted):
+    for i in wanted['items']:
+        ask(store, 'admin', '/api/staff/admin/save', {'kind': 'onboarding', 'item': {'title': i['title'], 'detail': i['detail'], 'who': i['who'], 'date': _shift(i['in'])}})
+    with store.connect() as db:
+        box = db.execute('SELECT id FROM tr_collections').fetchone()
+    for c in wanted['courses']:
+        out = ask(store, 'admin', '/api/staff/admin/save', {'kind': 'course', 'item': {
+            **{k: c[k] for k in ('title', 'hours', 'place', 'who')}, 'due': _shift(c['in']), 'collection': box['id'] if box and not c['who'] else ''}})
+        for sid in wanted['done'] if not c['who'] else []:
+            ask(store, sid, '/api/staff/progress', {'itemId': out['id'], 'done': True})
 
 
 def _handover(store, ask, wanted):
