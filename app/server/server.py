@@ -284,6 +284,15 @@ def validate_structure(structure):
             # 1층 바닥 높이(z, m)와 트인 주차장(park)은 건물의 선택 항목이다.
             if 'z' in b and (key != 'buildings' or not number(b['z']) or not 0 <= b['z'] <= 36) or 'park' in b and (key != 'buildings' or type(b['park']) is not bool):
                 return None
+            # 건물 조각(pieces)은 건물 사각형 안의 %이고 서로 겹치지 않아야 한다(건물만).
+            if 'pieces' in b:
+                ps = b['pieces']
+                if (key != 'buildings' or not isinstance(ps, list) or not 0 < len(ps) <= 64
+                        or not all(isinstance(p, dict) and all(number(p.get(k)) for k in ('x', 'y', 'w', 'd'))
+                                   and p['x'] >= 0 and p['y'] >= 0 and p['w'] > 0 and p['d'] > 0 and p['x'] + p['w'] <= 100.001 and p['y'] + p['d'] <= 100.001 for p in ps)
+                        or any(min(p['x'] + p['w'], q['x'] + q['w']) - max(p['x'], q['x']) >= .001 and min(p['y'] + p['d'], q['y'] + q['d']) - max(p['y'], q['y']) >= .001
+                               for i, p in enumerate(ps) for q in ps[i + 1:])):
+                    return None
             if key == 'connections':
                 if not part_id_ok(b.get('id')) or b['id'] in building_ids:
                     return None

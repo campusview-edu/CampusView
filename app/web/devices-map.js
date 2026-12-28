@@ -66,11 +66,13 @@
     return { x: (dx * cy - dy * cx) / det, y: (ax * dy - ay * dx) / det };
   }
   const inside = (r, x, y) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.d;
+  // 여러 조각으로 된 건물은 칠한 자리만 건물 안입니다.
+  const insidePart = (p, x, y) => p.pieces ? footprint(p).some(r => inside(r, x, y)) : inside(p, x, y);
   function roomRect(part, room) { return { x: part.x + part.w * room.x / 100, y: part.y + part.d * room.y / 100, w: part.w * room.w / 100, d: part.d * room.d / 100 }; }
   function rooms(part, f) { try { return roomsFor(interiorPartId(part), f).filter(r => r.type !== 'door'); } catch { return []; } }
   function hitTest(x, y, f) {
     if (f === 0) return { b: 'outside' };
-    const hits = parts().filter(p => inside(p, x, y) && (f === ROOF || f < 0 && bfOf(p) >= -f || p.fs.includes(f))).sort((a, b) => !!a.fill === !!b.fill ? 0 : a.fill ? -1 : 1);
+    const hits = parts().filter(p => insidePart(p, x, y) && (f === ROOF || f < 0 && bfOf(p) >= -f || p.fs.includes(f))).sort((a, b) => !!a.fill === !!b.fill ? 0 : a.fill ? -1 : 1);
     for (const p of hits) {
       const room = rooms(p, f).find(r => inside(roomRect(p, r), x, y));
       if (room) return { b: p.id, roomId: room.id, room: room.name };
@@ -209,7 +211,7 @@
     const f = +floor, sp = screenPoint(e);
     let pt = unproject(sp.x, sp.y, z('', f, 2));
     // 옥상 높이는 건물마다 다르므로, 건물별 옥상 높이로 역투영해 발자국 안에 떨어지는 가장 높은 건물을 고릅니다.
-    if (f === ROOF) { const c = parts().map(p => ({ p, q: unproject(sp.x, sp.y, z(p.id, f, 2)) })).filter(c => inside(c.p, c.q.x, c.q.y)).sort((a, b) => Math.max(...b.p.fs) - Math.max(...a.p.fs))[0]; if (c) pt = c.q; }
+    if (f === ROOF) { const c = parts().map(p => ({ p, q: unproject(sp.x, sp.y, z(p.id, f, 2)) })).filter(c => insidePart(c.p, c.q.x, c.q.y)).sort((a, b) => Math.max(...b.p.fs) - Math.max(...a.p.fs))[0]; if (c) pt = c.q; }
     const hit = hitTest(pt.x, pt.y, f);
     endPick({ f, x: Math.round(pt.x * 100) / 100, y: Math.round(pt.y * 100) / 100, ...hit });
   }

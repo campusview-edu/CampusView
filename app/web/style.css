@@ -85,3 +85,4 @@ body.booting>*{visibility:hidden;animation:boot-show 0s 1.2s forwards}@keyframes
 .terrain-fields{display:contents}.terrain-fields[hidden],.terrain-fields label[hidden]{display:none}
 :is(#solidShape,#layoutPanel) label.check{display:flex;flex-direction:row;align-items:center;gap:8px}:is(#solidShape,#layoutPanel) label.check input{width:auto;min-width:0;min-height:0;flex:none}
 #solidShape label:not(.check){display:flex;flex-wrap:wrap;gap:6px;align-items:center}#solidShape small{flex:1 0 100%;font-size:11px;color:#4b6578}
+#shapeGrid{display:block;width:100%;max-height:52vh;margin-top:12px;touch-action:none;cursor:crosshair;user-select:none}#shapeGrid rect{fill:#f1f5f9;stroke:#b6c4d6;stroke-width:1px;vector-effect:non-scaling-stroke}#shapeGrid rect.on{fill:#7aa7f0}#shapeGrid rect.blocked{fill:#cbd5e1;cursor:not-allowed;opacity:.6;stroke-dasharray:4 3}#shapeGrid circle{fill:#1e3a5f;pointer-events:none}#shapeError{color:#b54f3e;min-height:1.6em}

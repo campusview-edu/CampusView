@@ -30,7 +30,7 @@ vm.runInThisContext([
   line(/^function validSite\(.*$/m), line(/^function validFacilities\(.*$/m),
   line(/^const ROOM_TYPES=.*$/m), pick('function attachedDoor', 'function moveAttachedDoor'),
   line(/^const PART_ID_RE=.*$/m), line(/^const partIdOk=.*$/m), line(/^function validInteriorKey\(.*$/m), line(/^function validInteriors\(.*$/m),
-  line(/^function validRoom\(.*$/m), line(/^function validPart\(.*$/m), line(/^function validStructure\(.*$/m),
+  line(/^function validRoom\(.*$/m), line(/^function validPieces\(.*$/m), line(/^function validPart\(.*$/m), line(/^function validStructure\(.*$/m),
   line(/^function structure\(.*$/m), line(/^function setStructure\(.*$/m), line(/^function inferConnEnds.*$/m),
   line(/^function interiorPartId\(.*$/m), line(/^function roomKey\(.*$/m), line(/^const clone=.*$/m),
   pick('// ---------------------------------------------------------------- 건물 모양과 높이', 'function setInteriors'), line(/^function setInteriors\(.*$/m),
@@ -136,6 +136,18 @@ class Validators(unittest.TestCase):
             ('다른 시설은 그대로', one(land('road')), True),
         ])
 
+    def test_building_pieces_are_optional_and_must_not_overlap(self):
+        ps = [{'x': 0, 'y': 0, 'w': 100, 'd': 50}, {'x': 60, 'y': 50, 'w': 40, 'd': 50}]
+        one = lambda pieces: state([building(pieces=pieces)])
+        self.check([
+            ('ㄱ자', one(ps), True),
+            ('겹침', one([ps[0], {'x': 0, 'y': 40, 'w': 40, 'd': 60}]), False),
+            ('밖으로 나감', one([ps[0], {'x': 80, 'y': 50, 'w': 40, 'd': 50}]), False),
+            ('빈 목록', one([]), False),
+            ('값 빠짐', one([{'x': 0, 'y': 0, 'w': 100}]), False),
+            ('통로에는 없음', state([building()], connections=[building('link', fs=(1,), pieces=ps, **{'from': 'main', 'to': 'main'})]), False),
+        ])
+
 
 GROUND = r"""
 setStructure({ buildings: [{ id: 'main', x: 40, y: 20, w: 30, d: 14, fs: [1, 2], z: 3.6, bf: 1, park: true }, { id: 'old', x: 10, y: 60, w: 30, d: 14, fs: [1, 2], z: 0 }], connections: [],
@@ -181,6 +193,80 @@ class GroundHeight(unittest.TestCase):
     def test_the_ground_is_drawn_in_steps_with_a_ramp(self):
         self.assertEqual(self.out['terrace'], [True, 0, 0])
         self.assertTrue(self.out['ramp'])
+
+
+L_SHAPE = r"""
+vm.runInThisContext(pick('const OPPOSITE_SIDE', 'function solidPick'));
+vm.runInThisContext([line(/^function reshapeBuilding\([\s\S]*?\n}\n/m), line(/^function cellRects\([\s\S]*?\n}\n/m)].join('\n'));
+globalThis.cameras = [];
+globalThis.confirm = () => true;
+const L = [{ x: 20, y: 20, w: 40, d: 12 }, { x: 44, y: 32, w: 16, d: 20 }];
+setStructure({ buildings: [{ id: 'main', x: 20, y: 20, w: 40, d: 12, fs: [1, 2] }, { id: 'hall', x: 76, y: 20, w: 16, d: 30, fs: [1, 2] }], connections: [] });
+setInteriors({ 'main:1': [{ id: 'a', name: '1-1반', type: 'classroom', x: 0, y: 0, w: 50, d: 60 }, attachedDoor({ id: 'd', name: '현관', type: 'door', wall: 's', offset: 20, span: 10 })] });
+const out = {}, abs = () => { const r = INTERIORS['main:1'][0]; return Object.values(rectIn(BLDGS[0], r)).map(v => Math.round(v * 100) / 100); };
+const before = abs();
+out.apart = typeof reshapeBuilding(BLDGS[0], [L[0], { x: 62, y: 40, w: 4, d: 4 }]);
+out.roomLost = reshapeBuilding(BLDGS[0], [{ x: 40, y: 20, w: 20, d: 12 }]);
+out.done = reshapeBuilding(BLDGS[0], L);
+const b = BLDGS[0];
+out.shape = [b.x, b.y, b.w, b.d, b.pieces.length, footprint(b)];
+out.kept = [before, abs()];
+const door = INTERIORS['main:1'][1];
+out.door = [doorEdge(b, door), Math.round((b.x + b.w * door.offset / 100) * 100) / 100];
+out.doorDrawn = Math.round((b.y + b.d * (doorRect(b, door).y + doorRect(b, door).d) / 100) * 100) / 100;
+out.valid = validStructure(structure()) && validInteriors(INTERIORS, structure());
+out.outside = tallConflict(b, 1, { type: 'other', x: 0, y: 60, w: 20, d: 20 });
+out.inside = tallConflict(b, 1, { type: 'other', x: 70, y: 60, w: 20, d: 20 });
+// 통로: 오른쪽 건물의 왼쪽 벽과 ㄱ자 아래 날개의 오른쪽 벽
+const plan = solidLinkPlan({ id: 'main', side: 'e', x: 60, z: 42 }, { id: 'hall', side: 'w', x: 76, z: 42 });
+out.link = plan.rects;
+const M = load3d(), S = M.stride, g = M.partGeo(b, false);
+const deck = g.floors[1].base.a, y = M.floorY(2);
+const has = (x, z) => tops(deck, S, x, z).some(v => v > y - .01 && v < y + .1);
+out.floor = [has(25, 25), has(50, 45), has(30, 45)];
+out.roof = [tops(g.roof.a, S, 50.1, 45.1).length > 0, tops(g.roof.a, S, 30, 45).length];
+out.walls = g.floors[0].walls.length;
+out.back = reshapeBuilding(BLDGS[0], cellRects([{ x: 20, y: 20, w: 20, d: 12, i: 0, j: 0, on: true }, { x: 40, y: 20, w: 20, d: 12, i: 1, j: 0, on: true }]));
+out.plain = Object.keys(BLDGS[0]).includes('pieces');
+console.log(JSON.stringify(out));
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 여러 조각 건물 시험을 건너뜁니다.')
+class MultiPiece(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.out = run_node(L_SHAPE)
+
+    def test_painting_keeps_rooms_and_doors_where_they_were(self):
+        o = self.out
+        self.assertIs(o['done'], True)
+        self.assertEqual(o['shape'][:5], [20, 20, 40, 32, 2])
+        self.assertEqual(o['shape'][5], [{'x': 20, 'y': 20, 'w': 40, 'd': 12}, {'x': 44, 'y': 32, 'w': 16, 'd': 20}])
+        self.assertEqual(o['kept'][0], o['kept'][1])
+        self.assertEqual(o['door'], [32, 28])
+        self.assertEqual(o['doorDrawn'], 32)   # 문턱은 건물 사각형 가장자리(52)가 아니라 실제 벽에
+        self.assertTrue(o['valid'])
+
+    def test_it_refuses_shapes_that_would_lose_rooms(self):
+        o = self.out
+        self.assertEqual(o['apart'], 'string')
+        self.assertIn('1-1반', o['roomLost'])
+        self.assertIn('모양 밖', o['outside'])
+        self.assertEqual(o['inside'], '')
+
+    def test_floors_roof_and_walls_follow_the_shape(self):
+        o = self.out
+        self.assertEqual(o['floor'], [True, True, False])
+        self.assertEqual(o['roof'], [True, 0])
+        self.assertEqual(o['walls'], 6)
+
+    def test_a_link_starts_from_the_wall_that_was_touched(self):
+        self.assertEqual(self.out['link'], [{'x': 60, 'y': 40.5, 'w': 16, 'd': 3}])
+
+    def test_painting_back_a_rectangle_removes_the_pieces(self):
+        self.assertIs(self.out['back'], True)
+        self.assertFalse(self.out['plain'])
 
 
 HALL = r"""

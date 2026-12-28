@@ -151,8 +151,8 @@
   // 이미 놓은 CCTV는 붙이는 곳을 바꾸면 같은 실 안에서 바로 옮겨 붙입니다.
   function remount() {
     const c = cameras.find(c => c.id === S.sel); if (!c || c.x === null || c.f === 0 || c.f === ROOF || S.how === 'auto') return; const at = D().hitTest(c.x, c.y, c.f), part = [...BLDGS, ...CONNS].find(b => b.id === at.b && !b.deleted && c.x >= b.x && c.x <= b.x + b.w && c.y >= b.y && c.y <= b.y + b.d); if (!part) return;
-    const r = roomsFor(interiorPartId(part), c.f).find(r => r.id === at.roomId), q = r ? { x: part.x + part.w * r.x / 100, z: part.y + part.d * r.y / 100, w: part.w * r.w / 100, d: part.d * r.d / 100 } : { x: part.x, z: part.y, w: part.w, d: part.d };
-    const outer = s => ({ n: q.z - part.y, s: part.y + part.d - q.z - q.d, w: q.x - part.x, e: part.x + part.w - q.x - q.w })[s.side] < .25; remember(); putCam(c.id, { f: c.f, ...M().snapMount(q, { x: c.x, z: c.y }, S.how, outer) }); say(`${MOUNTS[S.how]}으로 옮겨 붙였습니다.`);
+    const h = part.pieces ? pieceAt(part, c.x, c.y) : part, r = roomsFor(interiorPartId(part), c.f).find(r => r.id === at.roomId), q = r ? { x: part.x + part.w * r.x / 100, z: part.y + part.d * r.y / 100, w: part.w * r.w / 100, d: part.d * r.d / 100 } : { x: h.x, z: h.y, w: h.w, d: h.d };
+    const outer = s => ({ n: q.z - h.y, s: h.y + h.d - q.z - q.d, w: q.x - h.x, e: h.x + h.w - q.x - q.w })[s.side] < .25; remember(); putCam(c.id, { f: c.f, ...M().snapMount(q, { x: c.x, z: c.y }, S.how, outer) }); say(`${MOUNTS[S.how]}으로 옮겨 붙였습니다.`);
   }
   let sliding = false;
   panel.addEventListener('input', e => { const k = e.target.dataset?.plSet; if (!k) return; if (!sliding) { remember(); sliding = true; } const i = cameras.findIndex(c => c.id === S.sel); if (i < 0) return; cameras[i] = { ...cameras[i], [k]: +e.target.value, updatedAt: new Date().toISOString() }; e.target.nextElementSibling.textContent = e.target.value + (k === 'range' ? '' : '°'); M().redraw(); paintFoot(); });
