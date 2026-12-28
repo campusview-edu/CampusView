@@ -127,12 +127,12 @@ def other_servers():
     """CampusView servers on this PC other than this one: the installer's PrepareToInstall would end them too."""
     if os.name != 'nt':
         return 0
-    script = ("$ErrorActionPreference = 'Stop'; "
+    script = ("$ErrorActionPreference = 'Stop'; $env:PSModulePath = \"$PSHOME\\Modules\"; "
               "@(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'python.exe' -and $_.ProcessId -ne " + str(os.getpid()) +
               " -and $_.CommandLine -match 'server[\\\\/]+server\\.py' -and $_.ExecutablePath -and "
               "[IO.File]::Exists([IO.Path]::Combine([IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($_.ExecutablePath)), 'PACKAGE-INFO.json')) }).Count")
     try:
-        done = subprocess.run([powershell(), '-NoProfile', '-NonInteractive', '-Command', script], capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+        done = subprocess.run([powershell(), '-NoProfile', '-NonInteractive', '-Command', script], capture_output=True, timeout=60, stdin=subprocess.DEVNULL, env=powershell_env())
     except (OSError, subprocess.TimeoutExpired):
         raise Failed('others_unknown') from None
     # A question that could not be answered is not the answer "none".
@@ -151,6 +151,12 @@ def named_files(argv, cwd):
             if value:
                 found.append(str((Path(cwd) / value).resolve()))
     return found
+
+
+def powershell_env():
+    """Without PSModulePath, Windows PowerShell 5.1 builds its own. One inherited from a PowerShell 7 parent makes it
+    pick 7's modules, which it cannot load (Get-FileHash, Get-CimInstance 'not recognized')."""
+    return {k: v for k, v in os.environ.items() if k.upper() != 'PSMODULEPATH'}
 
 
 def powershell():
@@ -287,7 +293,7 @@ def launch_helper(folder, plan):
     write_json(folder / 'plan.json', plan)
     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
     command = [powershell(), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', str(script), '-Plan', str(folder / 'plan.json')]
-    return subprocess.Popen(command, cwd=folder, creationflags=flags, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return subprocess.Popen(command, cwd=folder, env=powershell_env(), creationflags=flags, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 class Updater:

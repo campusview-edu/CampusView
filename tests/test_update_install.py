@@ -334,6 +334,17 @@ class Addresses(unittest.TestCase):
                 self.u.download('https://github.com/x', Path(tmp) / 'f')
 
 
+def pwsh7_modules(folder):
+    """What Windows PowerShell 5.1 inherits from a PowerShell 7 parent (the CI): first on PSModulePath, newer modules
+    of the same names that only PowerShell 7 can load."""
+    utility = "'Get-FileHash','ConvertFrom-Json','ConvertTo-Json','Get-Date','Start-Sleep','New-Object'"     # as 7's manifest lists them
+    for name, commands in (('Microsoft.PowerShell.Utility', utility), ('CimCmdlets', "'Get-CimInstance'")):
+        (folder / name).mkdir(parents=True)
+        (folder / name / f'{name}.psd1').write_text("@{ ModuleVersion = '7.0.0.0'; CompatiblePSEditions = @('Core'); PowerShellVersion = '7.0'; "
+                                                    f"CmdletsToExport = @({commands}); RootModule = 'none.dll' }}")
+    return mock.patch.dict(os.environ, {'PSModulePath': str(folder) + os.pathsep + os.environ.get('PSModulePath', '')})
+
+
 class OtherServers(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -346,6 +357,11 @@ class OtherServers(unittest.TestCase):
                 self.u.other_servers()
         with mock.patch.object(self.u.subprocess, 'run', return_value=mock.Mock(returncode=0, stdout=b'0\r\n')):
             self.assertEqual(self.u.other_servers(), 0)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows only')
+    def test_started_from_powershell_7(self):
+        with tempfile.TemporaryDirectory() as tmp, pwsh7_modules(Path(tmp)):
+            self.assertGreaterEqual(self.u.other_servers(), 0)
 
     @unittest.skipUnless(os.name == 'nt', 'Windows only')
     def test_both_slashes_and_brackets_in_the_folder(self):
@@ -474,10 +490,11 @@ class HelperAlone(unittest.TestCase):
         for _, pid in self.pids():
             subprocess.run(['taskkill', '/T', '/F', '/PID', pid], capture_output=True)
         subprocess.run(['powershell', '-NoProfile', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='setup.exe'\" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('" +
-                        self.tmp.name.replace("'", "''") + "') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"], capture_output=True)
+                        self.tmp.name.replace("'", "''") + "') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"], capture_output=True,
+                       env={k: v for k, v in os.environ.items() if k.upper() != 'PSMODULEPATH'})
         time.sleep(1)
 
-    def run_helper(self, mode='ok', new='ok', **more):
+    def run_helper(self, mode='ok', new='ok', direct=False, **more):
         (self.root / 'mode.txt').write_text(mode)
         (self.root / 'behaviour.json').write_text(json.dumps({NEW: new}))
         installer = self.work / NAME
@@ -489,7 +506,14 @@ class HelperAlone(unittest.TestCase):
                 'arguments': 'fake_server.py', 'cwd': str(self.root), 'backup': str(self.base / 'campus-1.sqlite3'),
                 'keep': [str(self.root / 'named-by-option.txt')], 'setupSeconds': 900, 'startSeconds': 25, **more}
         (self.work / 'go').write_text('go')
-        helper = self.u.launch_helper(self.work, plan)
+        if direct:          # without what launch_helper does for it
+            shutil.copy(REPO / 'app/server/update_helper.ps1', self.work)
+            (self.work / 'plan.json').write_text(json.dumps(plan))
+            helper = subprocess.Popen([self.u.powershell(), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
+                                       str(self.work / 'update_helper.ps1'), '-Plan', str(self.work / 'plan.json')],
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            helper = self.u.launch_helper(self.work, plan)
         try:
             helper.wait(150)
         finally:
@@ -529,6 +553,14 @@ class HelperAlone(unittest.TestCase):
                 break
             time.sleep(.1)
         self.assert_untouched()
+
+    def test_started_from_powershell_7(self):
+        with pwsh7_modules(self.base / 'ps7'):
+            self.assertEqual(self.run_helper()[:2], ('done', ''), self.log)
+
+    def test_the_helper_alone_needs_no_module_from_the_parent(self):
+        with pwsh7_modules(self.base / 'ps7'):
+            self.assertEqual(self.run_helper(direct=True)[:2], ('done', ''), self.log)
 
     def test_started_file_half_written(self):
         self.assertEqual(self.run_helper(new='half')[:2], ('done', ''), self.log)

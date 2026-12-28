@@ -3,6 +3,8 @@
 # back if anything fails. Keep this file ASCII-only: Windows PowerShell 5.1 reads BOM-less scripts as ANSI.
 param([Parameter(Mandatory = $true)][string]$Plan)
 $ErrorActionPreference = 'Stop'
+# Before any command: a PSModulePath inherited from a PowerShell 7 parent makes 5.1 pick modules it cannot load.
+$env:PSModulePath = "$PSHOME\Modules"
 $p = Get-Content -LiteralPath $Plan -Raw -Encoding UTF8 | ConvertFrom-Json
 $work = $p.work
 $previous = Join-Path $work 'previous'
@@ -212,7 +214,10 @@ try {
     exit 1
   }
 
-  $hash = (Get-FileHash -LiteralPath $p.installer -Algorithm SHA256).Hash.ToLower()
+  # .NET rather than Get-FileHash, which is a script in a module and not always there.
+  $stream = [IO.File]::OpenRead($p.installer)
+  try { $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($stream)).Replace('-', '').ToLower() }
+  finally { $stream.Dispose() }
   if ($hash -ne $p.sha256) { Undo-Update 'checksum' $false; exit 1 }
 
   $changed = $true
