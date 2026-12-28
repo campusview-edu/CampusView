@@ -314,9 +314,41 @@ window.Map3D = (() => {
   // 한 층의 실: base는 늘 보이는 바닥·가구, full은 외관용 높은 칸막이, low는 단면용 낮은 칸막이(1.1m).
   // 옥상(ROOF)의 실은 지붕 위에 놓고 full에서는 지붕을 덮은 옥탑으로, low에서는 낮은 칸막이로 그립니다.
   const PARTITION = 2.9, LOW = 1.1, PENTHOUSE = 2.6;
+  const hasFloor = (b, f) => f < 0 ? Number.isInteger(b.bf) && f >= -b.bf : b.fs.includes(f);
+  // 두 층 높이 실이 있는 층의 바로 위층에서, 바닥을 뚫을 자리(바깥벽 두께는 남깁니다).
+  function voidsOf(b, f) {
+    if (f === ROOF) return [];
+    const low = f === 1 ? -1 : f - 1, tall = roomsFor(partId(b), low).filter(r => r.tall);
+    if (!tall.length || !hasFloor(b, f) || !hasFloor(b, low)) return [];
+    return tall.map(r => { const q = rectOf(b, r), x = Math.max(q.x, b.x + WALL), y = Math.max(q.z, b.y + WALL); return { x, y, w: Math.min(q.x + q.w, b.x + b.w - WALL) - x, d: Math.min(q.z + q.d, b.y + b.d - WALL) - y }; }).filter(h => h.w > 0 && h.d > 0);
+  }
+  // 위층이 있어야 두 층 높이로 그립니다.
+  const isHigh = (b, f, r, conn) => !!r.tall && !conn && f !== ROOF && hasFloor(b, f === -1 ? 1 : f + 1);
+  // 실 안의 계단식 스탠드. 두 층 높이 실이면 위층 높이의 발코니(기둥·난간), 아니면 바닥에서 올라가는 세 단입니다.
+  const standDepth = (q, side) => Math.min(4, (side === 'n' || side === 's' ? q.d : q.w) * .3);
+  function standGeo(g, q, side, y, high) {
+    const across = side === 'n' || side === 's', len = across ? q.w : q.d, deep = standDepth(q, side), step = deep / 3, deck = high ? y + FH : y;
+    // u: 벽을 따라, v: 벽에서 떨어진 거리
+    const put = (u, v, du, dv, at, h, c) => { const x = across ? q.x + u : side === 'w' ? q.x + v : q.x + q.w - v, z = across ? (side === 'n' ? q.z + v : q.z + q.d - v) : q.z + u; g.box(x, at, z, across ? du : dv, h, across ? dv : du, c); };
+    if (high) {
+      put(len / 2, deep / 2, len, deep, deck - .25, .25, C.trim);
+      const n = Math.max(1, Math.round(len / 5));
+      for (let i = 0; i <= n; i++) put(.2 + (len - .4) * i / n, deep - .2, .25, .25, y, FH - .25, C.stone);
+      put(len / 2, deep - .05, len, .06, deck + .95, .08, C.metal);
+      for (let i = 0; i <= n * 2; i++) put(.1 + (len - .2) * i / (n * 2), deep - .05, .07, .06, deck, .95, C.metal);
+    }
+    for (let i = 0; i < 3; i++) { const v = step * (2 - i) + step / 2, h = .35 * (i + (high ? 0 : 1)); if (h > 0) put(len / 2, v, len, step, deck, h, i % 2 ? C.curb : C.stand); put(len / 2, v, len - .5, step * .45, deck + h, .08, C.seat); }
+  }
   function floorGeo(b, f, conn, only) {
     const base = new Geo(), full = new Geo(), low = new Geo(), roof = f === ROOF, y = roof ? floorY(Math.max(...b.fs) + 1) + .21 : floorY(f), cx = b.x + b.w / 2, cz = b.y + b.d / 2;
-    if (!roof) base.box(cx, y - .35, cz, b.w + .3, .35, b.d + .3, conn ? C.conn : C.trim);
+    const holes = conn ? [] : voidsOf(b, f);
+    if (!roof && !holes.length) base.box(cx, y - .35, cz, b.w + .3, .35, b.d + .3, conn ? C.conn : C.trim);
+    else if (!roof) {
+      for (const s of cutRects([{ x: b.x - .15, y: b.y - .15, w: b.w + .3, d: b.d + .3 }], holes)) base.box(s.x + s.w / 2, y - .35, s.y + s.d / 2, s.w, .35, s.d, C.trim);
+      // 트인 자리 둘레의 난간
+      for (const h of holes) for (const [x, z, w, d] of [[h.x + h.w / 2, h.y, h.w, .08], [h.x + h.w / 2, h.y + h.d, h.w, .08], [h.x, h.y + h.d / 2, .08, h.d], [h.x + h.w, h.y + h.d / 2, .08, h.d]])
+        if (x > b.x + .5 && x < b.x + b.w - .5 && z > b.y + .5 && z < b.y + b.d - .5) base.box(x, y, z, w, 1, d, C.metal);
+    }
     // 바깥벽에 닿는 칸막이·계단은 벽 안쪽에 머물게 해 창과 겹치지 않게 합니다.
     const inset = roof ? 0 : WALL - .02;
     const inner = q => { const x = Math.max(q.x, b.x + inset), z = Math.max(q.z, b.y + inset); return { x, z, w: Math.min(q.x + q.w, b.x + b.w - inset) - x, d: Math.min(q.z + q.d, b.y + b.d - inset) - z }; };
@@ -330,24 +362,32 @@ window.Map3D = (() => {
         if (roof) { full.box(x, y, z, w, 2.2, d, rgb(t.color)); low.box(x, y, z, w, LOW, d, rgb(t.color)); } else base.box(x, y, z, w, .07, d, rgb(t.color));
         continue;
       }
-      const fl = FLOOR_TEX[r.type], m = inner(q);
+      const fl = FLOOR_TEX[r.type], m = inner(q), high = isHigh(b, f, r, conn), tallH = high ? FH + PARTITION : PARTITION;
       base.box(q.x + q.w / 2, y, q.z + q.d / 2, q.w, .05, q.d, rgb(t.color), fl ? { top: LAYER[fl[0]], k: fl[1] } : NOTEX);
       if (r.type !== 'corridor') {
         // 층에서는 건물 바깥선에 있는 변을 바깥벽이 대신합니다.
         // [바깥선에 닿지 않는가, 동서 방향인가, 놓는 자리]. 벽 두께 안에 다 들어가는 좁은 실은 그 방향의 칸막이를 만들지 않습니다.
         const sides = [[roof || q.z > b.y + .25, true, q.z], [roof || q.z + q.d < b.y + b.d - .25, true, q.z + q.d], [roof || q.x > b.x + .25, false, q.x], [roof || q.x + q.w < b.x + b.w - .25, false, q.x + q.w]];
         for (const [used, ew, at] of sides) {
-          const len = ew ? m.w : m.d; if (!used || len <= .01) continue;
+          const len = ew ? m.w : m.d; if (len <= .01) continue;
           const x = ew ? m.x + len / 2 : at, z = ew ? at : m.z + len / 2, pw = ew ? len : .14, pd = ew ? .14 : len;
-          full.box(x, y, z, pw, roof ? PENTHOUSE : PARTITION, pd, roof ? C.wall : C.wallIn, PAINT);
+          // 두 층 높이 실을 들여다볼 때는 위층 바깥벽이 안 보이므로 그 높이를 대신 세웁니다.
+          if (!used) { if (high && only !== undefined) full.box(ew ? x : at < cx ? b.x + inset : b.x + b.w - inset, y + FH - .35, ew ? (at < cz ? b.y + inset : b.y + b.d - inset) : z, pw, PARTITION + .35, pd, C.wallIn, PAINT); continue; }
+          full.box(x, y, z, pw, roof ? PENTHOUSE : tallH, pd, roof ? C.wall : C.wallIn, PAINT);
           low.box(x, y, z, pw, LOW, pd, C.wallIn, PAINT);
         }
         if (roof && q.w > .1 && q.d > .1) full.box(q.x + q.w / 2, y + PENTHOUSE, q.z + q.d / 2, q.w - .1, .15, q.d - .1, rgb(t.color));
       }
       const placedFurniture = furnitureIn(b, f, r);
+      // 바닥에서 올라가는 스탠드 자리에는 자동 가구를 놓지 않습니다.
+      const free = { x: q.x, z: q.z, w: q.w, d: q.d };
+      if (r.stand && !roof) {
+        standGeo(base, m, r.stand, y + .05, high);
+        if (!high) { const cut = standDepth(m, r.stand); if (r.stand === 'n') free.z += cut; if (r.stand === 'w') free.x += cut; if (r.stand === 'n' || r.stand === 's') free.d -= cut; else free.w -= cut; }
+      }
       if (placedFurniture.length) { for (const it of placedFurniture) putFurniture(base, it, q, y + .05); }
       else if (r.type === 'stairs') { if (m.w <= .01 || m.d <= .01) continue; const g = roof ? low : base, along = m.w >= m.d, n = 8; for (let i = 0; i < n; i++) { const h = .38 * (i + 1); along ? g.box(m.x + m.w * (i + .5) / n, y, m.z + m.d / 2, m.w / n, h, m.d * .8, C.slab) : g.box(m.x + m.w / 2, y, m.z + m.d * (i + .5) / n, m.w * .8, h, m.d / n, C.slab); } }
-      else furnish(base, roomKind(r), q.x + .2, q.z + .2, q.w - .4, q.d - .4, y, full);
+      else furnish(base, roomKind(r), free.x + .2, free.z + .2, free.w - .4, free.d - .4, y, full);
     }
     return { base, full, low };
   }
@@ -534,7 +574,7 @@ window.Map3D = (() => {
     const [pid, f, rid] = String(key).split('|');
     for (const p of parts) {
       if (partId(p.b) !== pid || !p.floors.some(x => String(x.f) === f)) continue;
-      const r = roomsFor(pid, +f).find(x => String(x.id) === rid && x.type !== 'door'); if (r) return { key, b: p.b, conn: p.conn, f: +f, r, q: rectOf(p.b, r) };
+      const r = roomsFor(pid, +f).find(x => String(x.id) === rid && x.type !== 'door'); if (r) return { key, b: p.b, conn: p.conn, f: +f, r, q: rectOf(p.b, r), high: isHigh(p.b, +f, r, p.conn) };
     }
     return null;
   }
@@ -548,7 +588,7 @@ window.Map3D = (() => {
     return sides.reduce((a, s) => score(s) > score(a) ? s : a)[0];
   }
   function roomView(o, asp, from) {
-    const yaw = roomYaw(o, from), side = Math.abs(Math.sin(yaw)) > .5, w = side ? o.q.d : o.q.w, d = side ? o.q.w : o.q.d, t = Math.tan(FOV), h = PARTITION;
+    const yaw = roomYaw(o, from), side = Math.abs(Math.sin(yaw)) > .5, w = side ? o.q.d : o.q.w, d = side ? o.q.w : o.q.d, t = Math.tan(FOV), h = o.high ? FH + PARTITION : PARTITION;
     return { yaw: yaw + Math.round((from - yaw) / (2 * Math.PI)) * 2 * Math.PI, pitch: .4, dist: Math.max((w + .7) / 2 / (t * asp), (h + 1.6) / 2 / t) + d / 2, tx: o.q.x + o.q.w / 2, ty: floorY(o.f) + h * .32, tz: o.q.z + o.q.d / 2 };
   }
   // 카메라 쪽을 향한 면의 바깥을 지우는 값. 바깥벽에 닿은 면은 벽 두께까지, 칸막이는 그 두께까지 지웁니다.
@@ -558,7 +598,7 @@ window.Map3D = (() => {
       if (!wallHidden(s.n, yaw, true)) continue; const i = s.n[0] ? 0 : 2, k = s.n[0] || s.n[1], at = i ? (k > 0 ? q.z + q.d : q.z) : (k > 0 ? q.x + q.w : q.x), edge = i ? (k > 0 ? b.y + b.d : b.y) : (k > 0 ? b.x + b.w : b.x);
       out[i] = k; out[i + 1] = k * at - (Math.abs(edge - at) < .3 ? WALL + .02 : .09);
     }
-    return { Q: out, B: [q.x - .2, q.z - .2, q.x + q.w + .2, q.z + q.d + .2], W: [y + .055 + (1 - p) * FH, .5 * p, y - .02, y + FH] };
+    return { Q: out, B: [q.x - .2, q.z - .2, q.x + q.w + .2, q.z + q.d + .2], W: [y + .055 + (1 - p) * (o.high ? 2 : 1) * FH, .5 * p, y - .02, y + (o.high ? 2 : 1) * FH] };
   }
   const NOCUT = { Q: [0, 1, 0, 1], B: [0, 0, 0, 0], W: [1e4, 0, 0, 0] };
   function setCutUniforms(u, c) { for (const k of ['Q', 'B', 'W']) if (u[k]) gl.uniform4fv(u[k], c[k]); }
@@ -581,7 +621,7 @@ window.Map3D = (() => {
     const { b, f, r } = room, n = (window.CampusDeviceMap?.badgeGroups?.() || []).filter(g => inRoom(g.x, g.y, g.f)).reduce((s, g) => s + g.parts.reduce((t, it) => t + it.n, 0), 0);
     const own = furnitureIn(b, f, r).length, demo = roomKind(r) !== 'empty', plain = r.type === 'stairs' || r.type === 'corridor';
     document.getElementById('room3dName').textContent = r.name;
-    document.getElementById('room3dInfo').textContent = [`${NAMES[b.id] || b.id} ${f < 0 ? `지하 ${-f}` : f}층`, n ? `기기 ${n}대` : '', own ? '가구: 실 배치도' : plain ? '' : demo ? '가구: 기본 모습(예시)' : '가구 자료 없음'].filter(Boolean).join(' · ');
+    document.getElementById('room3dInfo').textContent = [`${NAMES[b.id] || b.id} ${f < 0 ? `지하 ${-f}` : f}층`, room.high ? '두 층 높이' : '', n ? `기기 ${n}대` : '', own ? '가구: 실 배치도' : plain ? '' : demo ? '가구: 기본 모습(예시)' : '가구 자료 없음'].filter(Boolean).join(' · ');
     document.getElementById('room3dPlan').hidden = !window.CampusDeviceMap?.openRoom || !document.getElementById('seatLayerToggle')?.checked;
   }
   // 화면 좌표(-1~1)의 시선이 처음 닿는 층 바닥의 실. 단면이거나 층을 벌렸을 때만 고릅니다.

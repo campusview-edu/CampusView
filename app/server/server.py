@@ -349,6 +349,9 @@ def validate_state(data):
         for r in rooms:
             if not geometry(r, .001) or not text(r.get('id'), 99, True) or r['id'] in room_ids or not text(r.get('name'), 60, True) or r.get('type') not in TYPES:
                 return False
+            # 두 층 높이(tall)·스탠드(stand)는 선택 항목이고 출입문에는 없다.
+            if 'tall' in r and type(r['tall']) is not bool or 'stand' in r and r['stand'] not in ('n', 's', 'e', 'w') or r['type'] == 'door' and (r.get('tall') or 'stand' in r):
+                return False
             if 'wall' in r:
                 wall, span, offset = r['wall'], r.get('span'), r.get('offset')
                 if r['type'] != 'door' or wall not in ('n', 's', 'e', 'w') or not number(span) or not number(offset) or not 1 <= span <= 100 or not span/2 <= offset <= 100-span/2:
