@@ -98,10 +98,12 @@ def _facts(info):
     return {k: v for k, v in {'host': info['name'], 'model': f'{info["maker"]} {info["model"]}'.strip(), 'serial': info['serial'], 'os': info['os'], 'ip': info['ip']}.items() if v}
 
 
-def _update(db, asset, info, who, place=None, owner=''):
+def _update(db, asset, info, who, place=None, owner='', kind=None):
     """The latest facts go in; what people wrote (name, status, note, 규격 …) stays."""
     old = {k: v for k, v in asset.items() if k in devices.ASSET_KEYS}
     new = {**old, **_facts(info)}
+    if kind and old.get('kind') not in PC_KINDS:    # accepted onto a record of something else: it is a computer now
+        new['kind'] = kind
     if place:
         if any(place[k] != old.get(k) for k in ('b', 'f', 'room')):
             new.update(place, x=None, y=None, roomId='')         # the old map point belongs to the old place
@@ -184,8 +186,8 @@ def agent_post(handler, db, data):
             asset = _asset(db, row['asset_id']) if row and row['state'] == 'linked' else None
             if row and row['state'] == 'wait' or asset:
                 db.execute('UPDATE pc_devices SET info=?, at=? WHERE device_id=?', (json.dumps(info, ensure_ascii=False), devices.now(), d['id']))
-            # Not over a record that is no computer, or that now holds another computer's serial.
-            if asset and asset.get('kind') in PC_KINDS and not (asset.get('serial') and info['serial'] and not _same(asset['serial'], info['serial'])):
+            # Not over a record that is no computer, stands for several, or now holds another computer's serial.
+            if asset and asset.get('kind') in PC_KINDS and asset.get('qty', 1) == 1 and not (asset.get('serial') and info['serial'] and not _same(asset['serial'], info['serial'])):
                 _update(db, asset, info, who)
         else:
             mgmt_no = data['mgmtNo']
@@ -248,7 +250,7 @@ def admin_post(handler, db, path, data, user):
             if same:
                 aid = same[0]['id']
                 db.execute("DELETE FROM pc_devices WHERE asset_id=? AND state='linked'", (aid,))
-                _update(db, same[0], info, user, place, owner)
+                _update(db, same[0], info, user, place, owner, kind)
             else:
                 if db.execute('SELECT COUNT(*) FROM assets').fetchone()[0] >= 5000:
                     raise ValueError('기기 기록은 5000개까지 저장할 수 있습니다.')

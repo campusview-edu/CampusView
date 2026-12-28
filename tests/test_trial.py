@@ -132,6 +132,15 @@ class SharedLimits(Base):
         self.assertEqual(answers.count(b'reading'), self.mod.TRIAL_UPLOAD_SLOTS, answers)
         self.assertEqual(answers.count(b'503'), real + 2 - self.mod.TRIAL_UPLOAD_SLOTS, answers)
 
+    def test_preparing_a_trial_school_does_not_wake_the_real_sender(self):
+        b = self.browser()
+        b.enter('admin')
+        copy = self.server.trials.find(b.cookies['campusview_trial'])
+        self.mod.faults.WAKE.clear()
+        self.mod.ask_inside(copy['store'], 'admin', '/api/faults/tech',
+                            {'do': 'save', 'name': '가상 기사', 'email': 'tech@example.com', 'kinds': [self.mod.faults.kinds()[0]]})
+        self.assertFalse(self.mod.faults.WAKE.is_set())
+
     def test_a_trial_fault_report_does_not_wake_the_real_sender(self):
         wake = self.mod.faults.WAKE
         b = self.browser()

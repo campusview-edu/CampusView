@@ -94,6 +94,36 @@ class Registering(PcBase):
         self.assertEqual(self.send(token, {**INFO, 'serial': ''})[1]['pc']['state'], 'linked')
         self.assertEqual(self.assets()[0]['host'], 'T-ROOM-01')
 
+    def test_a_matching_serial_registers_and_another_serial_is_not_refreshed_over_it(self):
+        aid = self.asset(serial=' sn-aaa-1 ')
+        token = self.connect(self.teacher('T001'))
+        self.assertEqual(self.send(token)[1]['pc']['state'], 'linked')
+        self.assertEqual(self.assets()[0]['host'], 'T-ROOM-01')
+        self.asset(id=aid, serial='SN-NEW-OWNER', host='NEW-HOST')
+        self.send(token, mgmt=None)
+        self.assertEqual((self.assets()[0]['serial'], self.assets()[0]['host']), ('SN-NEW-OWNER', 'NEW-HOST'))
+
+    def test_daily_refresh_leaves_a_record_that_now_stands_for_several(self):
+        aid = self.asset()
+        token = self.connect(self.teacher('T001'))
+        self.assertEqual(self.send(token)[1]['pc']['state'], 'linked')
+        self.asset(id=aid, qty=5, host='', os='')
+        self.send(token, mgmt=None)
+        self.assertEqual((self.assets()[0]['host'], self.assets()[0]['os']), ('', ''))
+
+    def test_accepting_onto_a_record_that_is_no_computer_gives_it_the_chosen_kind(self):
+        aid = self.asset(kind='네트워크 장비', name='복도 스위치')
+        token = self.connect(self.teacher('T001'))
+        self.assertEqual(self.send(token)[1]['pc']['state'], 'wait')
+        [w] = self.waiting()
+        ask = {'id': w['id'], 'mgmtNo': 'PC-2023-01', 'kind': '노트북'}
+        status, out = self.boss.post('/api/devices/pcs/accept', ask)
+        self.assertEqual((status, out['asset']['kind']), (409, '네트워크 장비'))
+        status, out = self.boss.post('/api/devices/pcs/accept', {**ask, 'replace': True})
+        self.assertEqual((status, out['assets'][0]['id'], out['assets'][0]['kind']), (200, aid, '노트북'), out)
+        self.send(token, {**INFO, 'os': 'Windows 11 Pro 25H2 (26200)'}, None)
+        self.assertEqual(self.assets()[0]['os'], 'Windows 11 Pro 25H2 (26200)', 'it is a computer now, so it is refreshed')
+
     def test_daily_refresh_changes_facts_only_and_quietly_for_an_unregistered_pc(self):
         self.asset(owner='최라온')
         token = self.connect(self.teacher('T001'))

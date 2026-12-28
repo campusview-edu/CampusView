@@ -15,7 +15,7 @@
   }
   const toneOf = status => ({ '고장': 'bad', '점검 필요': 'warn' }[status] || '');
   const badgeHref = b => `/props/icons/device/${b}.svg`;
-  let printers = [], assets = [], kinds = [], statuses = [], seatRooms = {}, furnRooms = {}, furnKinds = {}, furnHidden = true, asked = 0, applied = 0, busy = false, editing = null, focusKey = null, picking = null, down = null;
+  let printers = [], assets = [], kinds = [], statuses = [], seatRooms = {}, furnRooms = {}, furnKinds = {}, furnHidden = true, asked = 0, applied = 0, outdated = 0, busy = false, editing = null, focusKey = null, picking = null, down = null;
   const admin = () => typeof authState !== 'undefined' && !!authState.authenticated;
   const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const el = id => document.getElementById(id);
@@ -46,6 +46,7 @@
   async function load() {
     const turn = ++asked;
     const [p, a, s, f] = await Promise.all([api('/printers'), api('/assets'), api('/seats'), api('/furniture')]);
+    if (turn <= outdated) return load();   // 저장하기 전에 보낸 요청이면 다시 받습니다
     if (turn < applied) return;   // 로그인 전에 보낸 요청의 답이 늦게 와서 새 자료를 덮지 않게
     applied = turn; furnHidden = f.camerasHidden;
     printers = p.printers; assets = a.assets; kinds = a.kinds; statuses = a.statuses; seatRooms = s.rooms; furnRooms = f.rooms; furnKinds = f.kinds;
@@ -404,7 +405,8 @@
       }
       const mgmtNo = row.querySelector('input').value.trim(), kind = row.querySelector('select').value;
       const same = assets.find(a => a.mgmtNo && a.mgmtNo.replace(/\s/g, '').toLowerCase() === mgmtNo.replace(/\s/g, '').toLowerCase());
-      if (same && !confirm(`관리번호 ${mgmtNo}의 기록이 이미 있습니다.\n\n지금 기록: ${[same.name, same.model, same.serial, same.owner, where(same)].filter(Boolean).join(' · ')}\n\n이 기록의 모델·일련번호·위치를 새 PC 정보로 바꿀까요?`)) return;
+      const turns = same && !['데스크톱', '노트북'].includes(same.kind) ? `\n종류도 ${same.kind}에서 ${kind}(으)로 바뀝니다.` : '';
+      if (same && !confirm(`관리번호 ${mgmtNo}의 기록이 이미 있습니다.\n\n지금 기록: ${[same.kind, same.name, same.model, same.serial, same.owner, where(same)].filter(Boolean).join(' · ')}\n\n이 기록의 모델·일련번호·위치를 새 PC 정보로 바꿀까요?${turns}`)) return;
       const out = await api('/pcs/accept', { id: w.id, mgmtNo, kind, replace: !!same });
       waiting = out.waiting; assets = out.assets; drawWaiting(); drawAssets(); redraw(); say(dlg, '관리대장에 등록했습니다.');
     });
@@ -796,11 +798,11 @@
   el('rpSave').onclick = () => act(el('roomPlanDialog'), async () => {
     // cameras: 이 창을 열 때 CCTV를 받았는지. 받지 못한 채 저장하면 서버가 원래 CCTV를 남깁니다.
     const saved = await api('/furniture', { room: rp.key, cameras: rp.camerasHidden ? 'hidden' : 'full', items: rp.furn.map(({ id, kind, x, y, w, d, rot }) => ({ id, kind, x, y, w, d, rot })) });
-    furnRooms = saved.rooms; furnHidden = saved.camerasHidden;
+    furnRooms = saved.rooms; furnHidden = saved.camerasHidden; outdated = asked;
     // 가려진 채 열었던 창은 남겨진 CCTV를 받아 둡니다.
     if (rp.camerasHidden && !saved.camerasHidden) { rp.furn = JSON.parse(JSON.stringify(furnRooms[rp.key] || [])); rp.camerasHidden = false; drawRoom(); }
     seatRooms = (await api('/seats', { room: rp.key, seats: rp.seats.map(({ id, name, note, x, y, w, d, staffId }) => ({ id, name: name.trim(), note: note.trim(), x, y, w, d, ...(staffId ? { staffId } : {}) })) })).rooms;
-    rp.dirty = false; fillSeatNames(); redraw(); share(); say(el('roomPlanDialog'), '자리와 가구 배치를 저장했습니다.');
+    outdated = asked; rp.dirty = false; fillSeatNames(); redraw(); share(); say(el('roomPlanDialog'), '자리와 가구 배치를 저장했습니다.');
   });
   el('roomPlanDialog').querySelector('.close').onclick = () => { if (rp?.dirty && admin() && !confirm('저장하지 않은 자리 변경이 있습니다. 닫을까요?')) return; el('roomPlanDialog').close(); };
   el('roomPlanDialog').addEventListener('cancel', e => { if (rp?.dirty && admin() && !confirm('저장하지 않은 자리 변경이 있습니다. 닫을까요?')) e.preventDefault(); });

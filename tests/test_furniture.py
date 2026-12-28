@@ -45,7 +45,7 @@ SCREEN_NODE = r"""
 const fs = require('fs'), vm = require('vm');
 const stub = () => { const own = {}; return new Proxy(function () {}, { get: (t, k) => k === 'then' ? undefined : k === Symbol.toPrimitive ? () => '' : k in own ? own[k] : (own[k] = stub()), set: (t, k, v) => (own[k] = v, true), apply: () => stub() }); };
 const elements = {}, el = id => elements[id] ||= stub(), classes = new Set(), sent = [];
-let watch = () => {}, visible = false, fetched = 0;
+let watch = () => {}, visible = false, fetched = 0, holding = null;
 const desk = { id: 'f1', kind: 'desk_student', x: 1, y: 1, w: 9, d: 9, rot: 0 }, camera = { ...desk, id: 'cam1', kind: 'cctv' };
 const document = stub();
 document.getElementById = el;
@@ -60,7 +60,9 @@ const fetch = (url, init) => {
   }
   if (!url.endsWith('/furniture')) return reply({ printers: [], assets: [], kinds: [], statuses: [], rooms: {} });
   fetched++;
-  return reply({ rooms: { 'B|1|room-1': visible ? [desk, camera] : [desk] }, camerasHidden: !visible, kinds: {} });
+  const body = { rooms: { 'B|1|room-1': visible ? [desk, camera] : [desk] }, camerasHidden: !visible, kinds: {} };
+  if (holding) return new Promise(done => holding.push(() => done({ ok: true, json: () => Promise.resolve(body) })));
+  return reply(body);
 };
 const context = { document, fetch, console, setTimeout, clearTimeout, confirm: () => true, alert: () => {}, crypto: require('crypto').webcrypto,
   MutationObserver: class { constructor(f) { watch = f; } observe() {} },
@@ -84,6 +86,13 @@ const sign = async (name, on) => { visible = on; context.authState.authenticated
   out.shown = context.CampusFurniture.rooms['B|1|room-1'].length;
   await sign('has-staff', true); out.staff = fetched;
   watch(); await settle(); out.unrelated = fetched;
+  // A load sent before a save answers only after it, with what was there before.
+  visible = false; holding = [];
+  const late = context.CampusDeviceMap.reload(); await settle();
+  const answers = holding; holding = null; visible = true;
+  await el('rpSave').onclick();
+  answers.forEach(f => f()); await late; await settle();
+  out.late = context.CampusFurniture.rooms['B|1|room-1'].length;
   console.log(JSON.stringify(out));
 })();
 """
@@ -95,7 +104,7 @@ class Screen(unittest.TestCase):
         done = subprocess.run(['node', '-e', SCREEN_NODE, str(REPO / 'app/web/devices-map.js')], capture_output=True, text=True, encoding='utf-8', timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(json.loads(done.stdout), {'first': 1, 'login': 2, 'saves': [['hidden', ['f1']], ['full', ['f1', 'cam1']]],
-                                                    'logout': 3, 'shown': 1, 'staff': 4, 'unrelated': 4})
+                                                    'logout': 3, 'shown': 1, 'staff': 4, 'unrelated': 4, 'late': 2})
 
 
 class Api(Base):
@@ -134,6 +143,21 @@ class Api(Base):
         self.assertEqual(save([ITEM, {**camera, 'id': 'cam2'}], cameras='hidden'), ['f1', 'cam2', 'cam1'])
         # Who saw the cameras can still take them away.
         self.assertEqual(save([ITEM], cameras='full'), ['f1'])
+
+    def test_kept_cameras_count_toward_the_limit_and_a_refused_save_changes_nothing(self):
+        admin = self.admin()
+        def save(items, cameras):
+            return admin.post('/api/devices/furniture', {'room': ROOM, 'items': items, 'cameras': cameras})
+        self.addCleanup(save, [], 'full')
+        desks = [{**ITEM, 'id': f'd{n}'} for n in range(300)]
+        self.assertEqual(save(desks[:299] + [{**ITEM, 'id': 'cam1', 'kind': 'cctv'}], 'full')[0], 200)
+        stored = lambda: admin.get('/api/devices/furniture')[1]['rooms'][ROOM]
+        before = stored()
+        status, out = save(desks, 'hidden')
+        self.assertEqual(status, 400, out)
+        self.assertEqual(stored(), before)
+        self.assertEqual(save(desks[:299], 'hidden')[0], 200, 'nothing is left locked')
+        self.assertIn('cam1', [i['id'] for i in stored()])
 
     def test_the_font_is_kept_by_the_browser(self):
         with urllib.request.urlopen(f'http://127.0.0.1:{self.port}/fonts/SUIT-Variable.woff2?v=2') as r:

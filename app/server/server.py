@@ -886,6 +886,10 @@ class Handler(BaseHTTPRequestHandler):
         except backups.BackupError:
             pass            # written to status.json, which the screen reads
 
+    def wakes_sender(self):
+        """Whether what this request changes may start the round that sends to the outside (faults.py)."""
+        return not self.trial
+
     def sees_cameras(self, db):
         tier, _, me = staff.viewer_tier(self, db)
         return features.may_see_cameras(db, tier, me)
@@ -1441,6 +1445,9 @@ class Inside(Handler):
                 db.execute('DELETE FROM sessions'); db.execute('DELETE FROM staff_sessions'); db.commit()
 
     store = property(lambda self: self.made)
+
+    def wakes_sender(self):     # a trial school being prepared; self.trial stays unset, it would change the cookie names
+        return False
 
     def reply(self, status, data=None, cookie=None):
         if status != 200:

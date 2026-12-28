@@ -888,9 +888,11 @@ def mutate(handler, db, path, data, session):
                 sent = {i['id'] for i in items}
                 items += [i for i in furniture_rooms(db).get(room, []) if i.get('kind') == 'cctv' and i['id'] not in sent]
                 if len(items) > FURNITURE_LIMIT:
-                    raise ValueError(f'가구는 한 실에 {FURNITURE_LIMIT}개까지 둘 수 있습니다.')
+                    db.rollback()
+                    return handler.fail(400, f'가구는 한 실에 {FURNITURE_LIMIT}개까지 둘 수 있습니다.')
             if items:
                 if db.execute('SELECT COUNT(*) FROM furniture WHERE room<>?', (room,)).fetchone()[0] >= 1000:
+                    db.rollback()
                     return handler.fail(400, '가구 배치는 1000개 실까지 저장할 수 있습니다.')
                 db.execute('INSERT OR REPLACE INTO furniture VALUES(?,?,?,?)', (room, json.dumps(items, ensure_ascii=False), now(), user))
             else:
