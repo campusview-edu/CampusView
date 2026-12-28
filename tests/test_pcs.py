@@ -60,6 +60,40 @@ class Registering(PcBase):
         history = self.boss.get(f'/api/devices/assets/{aid}/history')[1]['history']
         self.assertTrue(any('알림 프로그램' in h['by'] for h in history), history)
 
+    def test_a_pc_without_a_serial_does_not_take_over_a_record_that_has_one(self):
+        self.asset(serial='SN-LEDGER', host='OLD-HOST')
+        token = self.connect(self.teacher('T001'))
+        for serial in ('', 'To be filled by O.E.M.'):
+            out = self.send(token, {**INFO, 'serial': serial})[1]
+            self.assertEqual(out['pc']['state'], 'wait', out)
+            self.assertIn('일련번호', out['pc']['reason'])
+        [a] = self.assets()
+        self.assertEqual((a['serial'], a['host'], a['room']), ('SN-LEDGER', 'OLD-HOST', ''))
+        self.assertEqual(len(self.waiting()), 1)
+
+    def test_a_record_that_is_not_a_pc_is_never_written_over(self):
+        aid = self.asset(kind='네트워크 장비', name='복도 스위치', ip='192.0.2.9')
+        token = self.connect(self.teacher('T001'))
+        out = self.send(token)[1]
+        self.assertEqual(out['pc']['state'], 'wait', out)
+        self.assertIn('컴퓨터가 아닌', out['pc']['reason'])
+        [a] = self.assets()
+        self.assertEqual((a['ip'], a['host'], a['serial'], a['room']), ('192.0.2.9', '', '', ''))
+        # A record linked by mistake before this check: the daily refresh leaves it alone too.
+        [w] = self.waiting()
+        db = sqlite3.connect(self.db_path)
+        db.execute("UPDATE pc_devices SET state='linked', asset_id=? WHERE device_id=?", (aid, w['id']))
+        db.commit()
+        db.close()
+        self.send(token, mgmt=None)
+        self.assertEqual((self.assets()[0]['host'], self.assets()[0]['ip']), ('', '192.0.2.9'))
+
+    def test_a_handwritten_pc_record_without_a_serial_is_still_updated(self):
+        self.asset(kind='노트북')
+        token = self.connect(self.teacher('T001'))
+        self.assertEqual(self.send(token, {**INFO, 'serial': ''})[1]['pc']['state'], 'linked')
+        self.assertEqual(self.assets()[0]['host'], 'T-ROOM-01')
+
     def test_daily_refresh_changes_facts_only_and_quietly_for_an_unregistered_pc(self):
         self.asset(owner='최라온')
         token = self.connect(self.teacher('T001'))

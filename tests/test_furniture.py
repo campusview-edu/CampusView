@@ -1,5 +1,8 @@
 """실 내부 구조도(가구 배치): 저장 검증, 관리자 전용 저장, 그림 파일 제공. 가상의 샘플 학교만 쓴다."""
+import json
 import re
+import shutil
+import subprocess
 import sys
 import unittest
 import urllib.request
@@ -37,6 +40,64 @@ class Validation(unittest.TestCase):
         self.assertEqual(drawn, set(self.dev.FURNITURE))
 
 
+# devices-map.js를 그대로 돌리고 화면(DOM)과 서버는 흉내 낸다. 로그인 전에 연 배치도를 로그인 뒤에 저장하는 순서.
+SCREEN_NODE = r"""
+const fs = require('fs'), vm = require('vm');
+const stub = () => { const own = {}; return new Proxy(function () {}, { get: (t, k) => k === 'then' ? undefined : k === Symbol.toPrimitive ? () => '' : k in own ? own[k] : (own[k] = stub()), set: (t, k, v) => (own[k] = v, true), apply: () => stub() }); };
+const elements = {}, el = id => elements[id] ||= stub(), classes = new Set(), sent = [];
+let watch = () => {}, visible = false, fetched = 0;
+const desk = { id: 'f1', kind: 'desk_student', x: 1, y: 1, w: 9, d: 9, rot: 0 }, camera = { ...desk, id: 'cam1', kind: 'cctv' };
+const document = stub();
+document.getElementById = el;
+document.querySelector = () => stub();
+document.body.classList = { contains: c => classes.has(c), add: () => {}, remove: () => {} };
+const reply = body => Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+const fetch = (url, init) => {
+  if (init.method === 'POST') {
+    if (!url.endsWith('/furniture')) return reply({ rooms: {} });
+    sent.push(JSON.parse(init.body));
+    return reply({ rooms: { 'B|1|room-1': [desk, camera] }, camerasHidden: false });
+  }
+  if (!url.endsWith('/furniture')) return reply({ printers: [], assets: [], kinds: [], statuses: [], rooms: {} });
+  fetched++;
+  return reply({ rooms: { 'B|1|room-1': visible ? [desk, camera] : [desk] }, camerasHidden: !visible, kinds: {} });
+};
+const context = { document, fetch, console, setTimeout, clearTimeout, confirm: () => true, alert: () => {}, crypto: require('crypto').webcrypto,
+  MutationObserver: class { constructor(f) { watch = f; } observe() {} },
+  authState: { authenticated: false, csrfToken: 't' }, draft: null, layoutSession: null, interiorSession: null, siteSession: null,
+  BLDGS: [], CONNS: [], NAMES: {}, floor: 'all', mode: 3, isFloorValue: () => false, floorName: f => f + '층', floorOptionsHtml: () => '', floorFromText: () => null,
+  interiorPartId: p => p.id, interiorPart: () => ({ id: 'B', x: 0, y: 0, w: 50, d: 50 }), roomsFor: () => [{ id: 'room-1', name: '가상 교실', x: 0, y: 0, w: 50, d: 50 }] };
+context.window = context;
+context.addEventListener = () => {};
+context.draw = () => {};
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), context);
+const settle = () => new Promise(r => setTimeout(r, 20));
+const sign = async (name, on) => { visible = on; context.authState.authenticated = on; on ? classes.add(name) : classes.delete(name); watch(); await settle(); };
+(async () => {
+  await settle();
+  const out = { first: fetched };
+  context.CampusDeviceMap.openRoom('B|1|room-1');
+  await sign('is-admin', true); out.login = fetched;
+  await el('rpSave').onclick(); await el('rpSave').onclick();
+  out.saves = sent.map(b => [b.cameras, b.items.map(i => i.id)]);
+  await sign('is-admin', false); out.logout = fetched;
+  out.shown = context.CampusFurniture.rooms['B|1|room-1'].length;
+  await sign('has-staff', true); out.staff = fetched;
+  watch(); await settle(); out.unrelated = fetched;
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+class Screen(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 화면 시험을 건너뜁니다.')
+    def test_signing_in_or_out_reloads_and_a_plan_opened_before_says_it_had_no_cameras(self):
+        done = subprocess.run(['node', '-e', SCREEN_NODE, str(REPO / 'app/web/devices-map.js')], capture_output=True, text=True, encoding='utf-8', timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout), {'first': 1, 'login': 2, 'saves': [['hidden', ['f1']], ['full', ['f1', 'cam1']]],
+                                                    'logout': 3, 'shown': 1, 'staff': 4, 'unrelated': 4})
+
+
 class Api(Base):
     def test_save_is_admin_only_and_public_can_read(self):
         public = self.client()
@@ -53,6 +114,26 @@ class Api(Base):
         self.assertEqual(admin.post('/api/devices/furniture', {'room': 'bad room', 'items': []})[0], 400)
         status, out = admin.post('/api/devices/furniture', {'room': ROOM, 'items': []})
         self.assertNotIn(ROOM, out['rooms'])
+
+    def test_a_save_made_without_seeing_cameras_keeps_them(self):
+        camera = {**ITEM, 'id': 'cam1', 'kind': 'cctv'}
+        admin = self.admin()
+        def save(items, **more):
+            status, out = admin.post('/api/devices/furniture', {'room': ROOM, 'items': items, **more})
+            self.assertEqual(status, 200, out)
+            return [i['id'] for i in out['rooms'].get(ROOM, [])]
+        self.addCleanup(lambda: save([], cameras='full'))
+        save([ITEM, camera], cameras='full')
+        status, out = self.client().get('/api/devices/furniture')
+        self.assertEqual((out['camerasHidden'], [i['id'] for i in out['rooms'][ROOM]]), (True, ['f1']))
+        self.assertFalse(admin.get('/api/devices/furniture')[1]['camerasHidden'])
+        # The screen was loaded before the sign-in: it never had the camera, so leaving it out means nothing.
+        self.assertEqual(save(out['rooms'][ROOM], cameras='hidden'), ['f1', 'cam1'])
+        self.assertEqual(save([], cameras='hidden'), ['cam1'])
+        self.assertEqual(save([ITEM]), ['f1', 'cam1'], 'an old page that does not say what it saw')
+        self.assertEqual(save([ITEM, {**camera, 'id': 'cam2'}], cameras='hidden'), ['f1', 'cam2', 'cam1'])
+        # Who saw the cameras can still take them away.
+        self.assertEqual(save([ITEM], cameras='full'), ['f1'])
 
     def test_the_font_is_kept_by_the_browser(self):
         with urllib.request.urlopen(f'http://127.0.0.1:{self.port}/fonts/SUIT-Variable.woff2?v=2') as r:

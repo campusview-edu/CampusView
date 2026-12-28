@@ -302,7 +302,8 @@ def mutate(handler, db, path, data):
 
 def done(handler, db, ctx, box):
     db.commit()
-    WAKE.set()
+    if not handler.trial:           # a trial sends nothing outside, so it must not start the real school's round
+        WAKE.set()
     return handler.reply(200, listing(db, ctx, box))
 
 
@@ -392,7 +393,8 @@ def configure(handler, db, box, action, data):
     db.commit()
     if action == 'link':
         sync(handler.store)
-    WAKE.set()
+    if not handler.trial:
+        WAKE.set()
     return handler.reply(200, {**settings_view(db, box, bool(handler.trial)), 'leftThere': left_there})
 
 

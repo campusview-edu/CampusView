@@ -186,6 +186,7 @@ def upgrade_state(data):
 
 MAX_BODY = 48 * 1024 * 1024
 MAX_OUTSIDE = 64 * 1024        # 로그인하지 않은 쪽이 보내는 것(로그인·연결 번호)은 몇백 바이트다
+TRIAL_UPLOAD_SLOTS = 2       # 체험 학교가 한꺼번에 올릴 수 있는 수. 실제 학교의 자리(training.UPLOAD_SLOTS)와 따로 셉니다
 HEADER_WAIT = 20                # 연결만 해 두고 요청을 보내지 않는 쪽을 끊기까지(초)
 SESSION_SECONDS = 8 * 3600
 HASH_ROUNDS = 600_000
@@ -1170,12 +1171,13 @@ class Handler(BaseHTTPRequestHandler):
             refusal = gate.upload_refusal(self, db, path)
         if refusal:
             return self.refuse_unread(*refusal)
-        if not self.server.upload_slots.acquire(timeout=training.UPLOAD_WAIT):
+        slots = self.server.trial_upload_slots if self.trial else self.server.upload_slots   # 체험이 몰려도 학교 자리는 그대로
+        if not slots.acquire(timeout=training.UPLOAD_WAIT):
             return self.refuse_unread(503, '지금 올리는 사람이 많습니다. 잠시 뒤 다시 올려 주세요.')
         try:
             return self.accept(path, True)
         finally:
-            self.server.upload_slots.release()
+            slots.release()
 
     def known_sender(self, path):
         """Signed in, from the headers alone: anyone else has nothing large to send."""
@@ -1467,6 +1469,7 @@ def make_server(host, port, db_path):
     server.store = Store(db_path)
     server.trials = demo.Trials(Path(db_path).parent / 'demo', ROOT / 'demo', lambda path: Store(path, ROOT / 'demo'), ask_inside)
     server.upload_slots = threading.BoundedSemaphore(training.UPLOAD_SLOTS)
+    server.trial_upload_slots = threading.BoundedSemaphore(TRIAL_UPLOAD_SLOTS)
     server.tls = False
     server.daemon_threads = True
     return server
