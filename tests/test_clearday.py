@@ -297,5 +297,110 @@ class Monthly(DayBase):
             self.assertEqual(self.a.get('/api/swaps/covers.xlsx?' + bad)[0], 400)
 
 
+class Several(DayBase):
+    def officer(self, sid='T021'):
+        self.assertEqual(self.a.post('/api/grants', {'cap': 'timetable', 'rules': [{'type': 'person', 'who': sid}]})[0], 200)
+        self.addCleanup(self.a.post, '/api/grants', {'cap': 'timetable', 'rules': []})
+        return self.teacher(sid)
+
+    def test_a_school_trip(self):
+        away = ['T004', 'T005', 'T007', 'T014']
+        c = self.officer()
+        out = self.day(c, direct=1, teacher='&teacher='.join(away))
+        self.assertEqual({(r['lesson']['teacher'], r['lesson']['period']) for r in out['rows']},
+                         {(s['teacher_id'], s['period']) for s in self.base_slots(day=1) if s['teacher_id'] in away and s['kind'] in ('수업', '블록')})
+        for r in out['rows']:
+            self.assertFalse({x['key'] for x in r['covers']} & set(away), 'nobody on the trip covers')
+            self.assertFalse({x['teacher'] for x in r['swaps']} & set(away), 'nor teaches then by an exchange')
+            self.assertFalse([x for x in r['swaps'] + r['groups'] if x['date'] == TUE], 'the whole day is empty')
+        items = self.wishes(out)
+        self.assertGreater(len(items), 8)
+        got = c.post('/api/swaps/day/add', {'direct': True, 'items': items})
+        self.assertEqual(got[0], 200, got[1])
+        done = c.post('/api/swaps/publish', {'bundleId': got[1]['bundle']['id'], 'reason': '체험학습 인솔(가상)'})
+        self.assertEqual((done[0], done[1]['bundle']['status']), (200, 'approved'), done[1])
+        left = [r for r in self.day(c, direct=1, teacher='&teacher='.join(away))['rows']]
+        self.assertEqual(len(left), len(out['rows']) - len(items))
+        many = '&teacher='.join(f'X{n}' for n in range(31))
+        self.assertEqual(self.a.get(f'/api/swaps/day?date={TUE}&direct=1&teacher={many}')[0], 400)
+        self.assertEqual(self.day(c, direct=1)['rows'], [], 'nobody chosen')
+
+    def test_the_daily_officer_makes_the_timetable_and_changes_lessons(self):
+        c = self.officer()
+        me = c.get('/api/swaps/me')[1]
+        self.assertTrue(me['canManage'])
+        for path in ('manage', 'presence', 'history'):
+            self.assertEqual(c.get('/api/swaps/' + path)[0], 200, path)
+        data = c.get('/api/timetable/data')[1]
+        self.assertEqual((data['canManage'], data['canMake']), (True, True))
+        t = self.teacher('T004')
+        self.assertEqual((t.get('/api/swaps/history')[0], t.get('/api/swaps/history.xlsx')[0]), (403, 403))
+        self.assertFalse(t.get('/api/swaps/me')[1]['canManage'])
+
+    def test_a_lesson_that_is_over_is_not_proposed_for_an_exchange(self):
+        out = self.day(self.a, THU, direct=1, first='swap', teacher='&teacher='.join(['T004', 'T005', 'T006', 'T008', 'T010']))
+        self.assertTrue([x for r in out['rows'] for x in r['swaps'] if x['date'] < TUE], 'the officer may still write down what was done')
+        self.server_mod.swaps.TODAY = date(2027, 3, 10)
+        self.addCleanup(setattr, self.server_mod.swaps, 'TODAY', date(2027, 3, 8))
+        out = self.day(self.a, THU, direct=1, first='swap', teacher='&teacher='.join(['T004', 'T005', 'T006', 'T008', 'T010']))
+        picks = [r['swaps'][r['pick']['at']]['date'] for r in out['rows'] if r['pick'] and r['pick']['type'] == 'swap']
+        self.assertTrue(picks)
+        self.assertGreaterEqual(min(picks), '2027-03-10')
+
+    def test_the_daily_officer_is_told_and_approves(self):
+        c, t = self.officer(), self.teacher('T004')
+        x = self.day(t, MON)['rows'][0]
+        cover = next(v for v in x['covers'] if v['key'].startswith('T') and v['key'] not in ('T021',))
+        got = t.post('/api/swaps/item/add', {'item': {'type': 'cover', **{k: x['lesson'][k] for k in ('date', 'period', 'cls', 'teacher')}, 'cover': cover['key']}})[1]['bundle']
+        self.assertEqual(t.post('/api/swaps/send', {'bundleId': got['id'], 'reason': '연수(가상)'})[0], 200)
+        self.assertEqual(self.teacher(cover['key']).post('/api/swaps/answer', {'bundleId': got['id'], 'itemId': got['items'][0]['id'], 'answer': 'yes'})[0], 200)
+        self.assertTrue(self.news('T021'))
+        self.assertTrue(c.post('/api/swaps/approve', {'bundleIds': [got['id']]})[1]['results'][0]['ok'])
+
+    def test_the_month_shows_every_step(self):
+        def put(*items):
+            for i in items:
+                status, out = self.a.post('/api/swaps/item/add', {'direct': True, 'item': i})
+                self.assertEqual(status, 200, out)
+            status, done = self.a.post('/api/swaps/publish', {'bundleId': out['bundle']['id'], 'reason': '병가 비밀(가상)'})
+            self.assertEqual(status, 200, done)
+            return out['bundle']['id']
+        cell = {'date': MON, 'period': 1, 'cls': '1-1'}
+        two = [x['key'] for x in self.a.get(f'/api/swaps/candidates?date={MON}&period=1&cls=1-1&teacher=T004&direct=1')[1]['covers']][:2]
+        month = lambda m='2027-03': self.a.get('/api/swaps/history?month=' + m)[1]
+        first = put({'type': 'cover', **cell, 'teacher': 'T004', 'cover': two[0]})
+        second = put({'type': 'cover', **cell, 'teacher': two[0], 'cover': two[1]})
+        rows = month()['rows']
+        self.assertEqual([(r['date'], r['period'], r['cls'], [s['bundle'] for s in r['steps']], r['back']) for r in rows], [(MON, 1, ['1-1'], [first, second], False)])
+        name = {p['id']: p['name'] for p in self.a.get('/api/swaps/presence')[1]['people']}
+        self.assertEqual([p['name'] for p in rows[0]['path']], [name['T004'], name[two[0]], name[two[1]]], 'A → B → C')
+        put({'type': 'cover', **cell, 'teacher': two[1], 'cover': 'T004'})
+        rows = month()['rows']
+        self.assertEqual((len(rows), len(rows[0]['steps']), rows[0]['back']), (1, 3, True), 'back where it began, and still told')
+        q = self.a.get(f"/api/swaps/candidates?date={TUE}&period=3&cls=3-1&teacher=T007&direct=1")[1]['groups'][0]
+        moved = put({'type': 'group', **GROUP, 'date2': q['date'], 'period2': q['period']})
+        rows = month()['rows'][1:]
+        self.assertEqual({c for r in rows for c in r['cls']}, {'3-1', '3-2', '3-3'})
+        status, blob = self.a.get('/api/swaps/history.xlsx?month=2027-03')
+        self.assertEqual(status, 200)
+        sheet = sheets_of(blob)[0]['rows']
+        self.assertIn('2027년 3월 바뀐 수업', sheet[0][0])
+        self.assertIn('선택군 A', str(sheet))
+        self.assertEqual(sheet[1][4:8], ['1번째 변경', '2번째 변경', '3번째 변경', '마지막 수업'])
+        self.assertIn('제자리로 돌아옴', str(sheet[2]))
+        self.assertNotIn('병가', str(sheet) + json.dumps(month(), ensure_ascii=False))
+        self.assertEqual(month('2027-04')['rows'], [])
+        self.assertEqual(self.a.post('/api/swaps/revoke', {'bundleId': moved, 'note': ''})[0], 200)
+        self.assertEqual((len(month()['rows']), [u['bundle'] for u in month()['undone']]), (1, [moved]))
+        self.assertIn('선택군 A', str(sheets_of(self.a.get('/api/swaps/history.xlsx?month=2027-03')[1])[1]['rows']))
+        lines = [next(x['key'] for x in self.a.get(f"/api/swaps/candidates?date={TUE}&period=3&cls=3-1&teacher={t}&direct=1")[1]['covers'][k:]) for k, t in enumerate(('T007', 'T014'))]
+        put({'type': 'cover', **GROUP, 'cover': lines[0]}, {'type': 'cover', **GROUP, 'teacher': 'T014', 'cover': lines[1]})
+        group = [r for r in month()['rows'] if r['date'] == TUE]
+        self.assertEqual({r['path'][0]['name'] for r in group}, {name['T007'], name['T014']}, 'two lines of one 선택군 are two stories')
+        self.assertEqual({(len(r['cls']) > 1, len(r['steps'])) for r in group}, {(True, 1)})
+        for bad in ('x', '2027-13', '2027-3'):
+            self.assertEqual(self.a.get('/api/swaps/history?month=' + bad)[0], 400, bad)
+
+
 if __name__ == '__main__':
     unittest.main()

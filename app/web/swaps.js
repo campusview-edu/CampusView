@@ -19,7 +19,7 @@
   let me = null, mgr = null, count = 0, box = null, ctx = null;
   // 작성 상태: mode 'ask'(선생님 요청) 또는 'direct'(담당 바로 반영), 고르는 날짜·학급, 고른 수업, 고치는 묶음.
   const ui = { mode: 'ask', date: '', cls: '', lesson: null, cand: null, target: null, until: '',
-    whole: false, who: '', from: 1, to: 0, first: 'same', day: null };          // whole: 하루 비우기(하루 수업을 한꺼번에)
+    whole: false, who: [], from: 1, to: 0, first: 'same', day: null };          // whole: 하루 비우기(하루 수업을 한꺼번에)
 
   document.head.insertAdjacentHTML('beforeend', `<style>
   .sw-sec{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:10px 0;background:#fbfcfe}
@@ -36,9 +36,9 @@
   .sw-order{list-style:none;margin:6px 0;padding:0;max-width:420px}
   .sw-order li{display:flex;gap:6px;align-items:center;padding:3px 0;border-top:1px solid #e5ebf3}.sw-order li:first-child{border-top:0}
   .sw-order label{display:flex;flex:1;gap:8px;align-items:center;margin:0;font-size:14px}.sw-order input{width:16px;height:16px;margin:0}
-  .sw-day td:last-child{width:56%}.sw-day select{width:100%;margin:0}.sw-day small{display:block;color:var(--muted)}
+  .sw-day td:last-child{width:56%}.sw-day .who th{display:table-cell;text-align:left;background:#f2f5fa}.ui-people label[hidden]{display:none}.sw-hist{overflow-x:auto}.sw-hist td{white-space:nowrap}.sw-day select{width:100%;margin:0}.sw-day small{display:block;color:var(--muted)}
   .sw-pres select,.sw-pres input{width:auto;margin:0;padding:4px 6px}.sw-pres td{white-space:nowrap}.sw-pres input{width:56px;display:inline-block}.sw-pres .part{display:flex;gap:4px;align-items:center;margin-top:4px}
-  @media(max-width:600px){.sw-day,.sw-day tbody,.sw-day tr,.sw-day td{display:block;width:auto!important}.sw-day thead{display:none}.sw-day td{border-top:0}.sw-day tr{border-top:1px solid #e5ebf3;padding:6px 0}}
+  @media(max-width:600px){.sw-day .who th{display:block}.sw-day,.sw-day tbody,.sw-day tr,.sw-day td{display:block;width:auto!important}.sw-day thead{display:none}.sw-day td{border-top:0}.sw-day tr{border-top:1px solid #e5ebf3;padding:6px 0}}
   .sw-ans{font-size:12px;color:var(--muted)}.sw-ans .yes{color:#1f6b3a}.sw-ans .no{color:#a12a2a}
   </style>`);
 
@@ -135,19 +135,20 @@
     const n = lastPeriod();
     if (!ui.to || ui.to > n) ui.to = n;
     const teachers = D().teachers;
-    if (direct && !teachers.some(t => t.key === ui.who)) ui.who = teachers[0]?.key || '';
+    if (direct) ui.who = ui.who.filter(k => teachers.some(t => t.key === k));
     const pick = (id, v, name) => `<select id="${id}" aria-label="${name}">${Array.from({ length: n }, (_, i) => i + 1).map(p => `<option ${p === v ? 'selected' : ''}>${p}</option>`).join('')}</select>`;
     return `<div class="sw-row"><label>날짜 <input type="date" id="swDate" value="${h(ui.date)}" ${direct ? '' : `min="${h(me.today)}"`}></label>
-        ${direct ? `<label>빠지는 선생님 <select id="swWho">${teachers.map(t => `<option value="${h(t.key)}" ${t.key === ui.who ? 'selected' : ''}>${h(t.name)}</option>`).join('')}</select></label>` : ''}
         <span>${pick('swFrom', ui.from, '빠지는 첫 교시')}교시부터 ${pick('swTo', ui.to, '빠지는 마지막 교시')}교시까지</span>
         <label>먼저 추천할 것 <select id="swFirst"><option value="same">같은 교과 선생님</option><option value="swap" ${ui.first === 'swap' ? 'selected' : ''}>1:1 맞교체</option></select></label></div>
+      ${direct ? `<div class="sw-row"><b id="swWhoSay"></b><input type="search" id="swWhoFind" placeholder="이름·과목 찾기" aria-label="빠지는 선생님 찾기"><button type="button" id="swWhoNone">모두 지우기</button></div>
+        <div class="ui-people" id="swWho">${teachers.map(t => `<label><input type="checkbox" value="${h(t.key)}" ${ui.who.includes(t.key) ? 'checked' : ''}><span>${h(t.name)}<small>${h((t.subjects || []).join('·'))}</small></span></label>`).join('')}</div>` : ''}
       <div id="swDay"><p class="tt-note">불러오는 중…</p></div>`;
   }
   const people = x => [x.sameSubject ? '같은 교과' : '', x.away ? '그 시간에 학교에 없음' : '', x.run ? `${x.run}시간 연속` : ''].filter(Boolean);
   function dayRow(r, i) {
     const L = r.lesson, on = (type, k) => r.pick && r.pick.type === type && r.pick.at === k ? 'selected' : '';
     const group = (title, type, list, text) => list.length ? `<optgroup label="${title}">${list.map((x, k) => `<option value="${type}:${k}" ${on(type, k)}>${h(text(x))}</option>`).join('')}</optgroup>` : '';
-    return `<tr><td><b>${L.period}교시 ${h(L.classes.join('·'))}</b><small>${h(L.subject)}${L.block ? ` (선택군 ${h(L.block)})` : ''}</small></td><td><select data-row="${i}" aria-label="${L.period}교시 ${h(L.classes.join(' '))} 맡길 분">
+    return `<tr><td><b>${L.period}교시 ${h(L.classes.join('·'))}</b><small>${h(L.subject)}${L.block ? ` (선택군 ${h(L.block)})` : ''}</small></td><td><select data-row="${i}" aria-label="${h(L.teacherName)} ${L.period}교시 ${h(L.classes.join(' '))} 맡길 분">
       <option value="">담지 않음${r.pick ? '' : ' (추천할 분이 없습니다)'}</option>
       ${group('보강', 'cover', r.covers, x => [`보강 ${x.name}`, x.subject, ...people(x), `이번 학기 ${x.covered}회`, `그날 ${x.lessons}시간`].filter(Boolean).join(' · '))}
       ${group('1:1 맞교체', 'swap', r.swaps, x => [`맞교체 ${x.dateText} ${x.period}교시 ${x.subject} ${x.teacherName}`, ...people(x), x.ownRun ? `그날 나는 ${x.ownRun}시간 연속` : ''].filter(Boolean).join(' · '))}
@@ -156,7 +157,11 @@
   async function showDay() {
     const area = el('swDay'); if (!area) return;
     const draft = draftOf(), q = new URLSearchParams({ date: ui.date, from: ui.from, to: ui.to, first: ui.first });
-    if (ui.mode === 'direct') { q.set('direct', '1'); q.set('teacher', ui.who); }
+    if (ui.mode === 'direct') {
+      el('swWhoSay').textContent = `빠지는 선생님 ${ui.who.length}명`;
+      if (!ui.who.length) { ui.day = {}; area.innerHTML = '<p class="tt-note">빠지는 선생님을 고르세요. 여러 명을 함께 고를 수 있습니다.</p>'; return; }
+      q.set('direct', '1'); ui.who.forEach(k => q.append('teacher', k));
+    }
     if (draft) q.set('bundle', draft.id);
     const mine = ui.day = {};                     // 늦게 온 앞의 답이 새 답을 덮지 않게
     let d;
@@ -165,7 +170,7 @@
     ui.day = d;
     const chosen = () => area.querySelectorAll('[data-row]').length ? [...area.querySelectorAll('[data-row]')].filter(s => s.value).length : 0;
     area.innerHTML = `${d.off ? `<p class="tt-note"><b>${h(d.dateText)}은 학사일정에 「${h(d.off)}」로 되어 있습니다.</b></p>` : ''}
-      ${d.rows.length ? `<table class="ui-table sw-day"><thead><tr><th>${h(d.dateText)} 수업</th><th>맡길 분</th></tr></thead><tbody>${d.rows.map(dayRow).join('')}</tbody></table>
+      ${d.rows.length ? `<table class="ui-table sw-day"><thead><tr><th>${h(d.dateText)} 수업</th><th>맡길 분</th></tr></thead><tbody>${d.rows.map((r, i) => (ui.mode === 'direct' && ui.who.length > 1 && r.lesson.teacher !== d.rows[i - 1]?.lesson.teacher ? `<tr class="who"><th colspan="2" scope="rowgroup">${h(r.lesson.teacherName)}</th></tr>` : '') + dayRow(r, i)).join('')}</tbody></table>
         <div class="sw-row"><button type="button" class="primary" id="swPut"></button><span class="tt-note">${d.maxRun ? `수업이 ${d.maxRun}시간 이어지게 되는 분은 추천하지 않습니다. ` : ''}담아도 아직 보내지 않습니다.</span></div>`
         : `<p class="tt-note">${draft && draft.dates.includes(ui.date) ? '이 시간의 수업을 모두 담았습니다. 아래에서 사유를 적고 보내세요.' : '이 시간에는 맡길 수업이 없습니다.'}</p>`}
       ${d.others.length ? `<p class="tt-note">교체로 바꿀 수 없는 시간: ${h(d.others.join(', '))}. 직접 부탁해 주세요.</p>` : ''}`;
@@ -231,6 +236,7 @@
       ${approved.length ? `<details><summary><b>최근 승인·반영 ${approved.length}건</b></summary>${approved.map(b => `<div class="sw-card"><header><b>#${b.id} ${h(b.ownerName)}</b>${tag(b)}${b.direct ? '<span class="sw-tag">바로 반영</span>' : ''}
           <span class="tt-note">${h(b.reason)} · ${h(campusTime(b.decidedAt, 10))} ${h(b.decidedBy || '')}</span></header><ul class="sw-list">${b.items.map(it => `<li>${h(it.text)}</li>`).join('')}</ul>
           <div class="sw-row"><button type="button" data-revoke="${b.id}">승인 취소</button><button type="button" data-form="${b.id}">신청서 인쇄</button><button type="button" data-dl="/api/swaps/form.xlsx?id=${b.id}">엑셀</button></div></div>`).join('')}</details>` : ''}
+      <details id="swHist"><summary><b>달마다 바뀐 수업 모아 보기</b></summary><div id="swHistHere"></div></details>
       <p class="tt-note"><button type="button" class="ui-link" data-dl="/api/swaps/covers.xlsx">월별 보강 횟수 엑셀 받기</button> 이번 학기의 선생님별·달별 횟수와 내역입니다.</p>
       <details><summary><b>순회교사·시간강사의 근무 요일</b></summary><div id="swPresHere"></div></details>
       <details><summary><b>교체 설정과 신청서 양식</b></summary><div id="swSetHere"></div></details></div>`;
@@ -294,7 +300,12 @@
     box.querySelectorAll('[data-whole]').forEach(b => { b.onclick = () => { ui.whole = !!b.dataset.whole; ui.lesson = null; rerender(); }; });
     if (ui.whole && el('swDay')) {
       el('swDate').onchange = e => { if (e.target.value) { ui.date = e.target.value; showDay(); } };
-      if (el('swWho')) el('swWho').onchange = e => { ui.who = e.target.value; showDay(); };
+      if (el('swWho')) {
+        const boxes = [...el('swWho').querySelectorAll('input')];
+        el('swWho').onchange = () => { ui.who = boxes.filter(b => b.checked).map(b => b.value); showDay(); };
+        el('swWhoNone').onclick = () => { boxes.forEach(b => { b.checked = false; }); ui.who = []; showDay(); };
+        el('swWhoFind').oninput = e => { const t = e.target.value.trim().toLowerCase(); boxes.forEach(b => { b.parentElement.hidden = !!t && !b.parentElement.textContent.toLowerCase().includes(t); }); };
+      }
       el('swFirst').onchange = e => { ui.first = e.target.value; showDay(); };
       el('swFrom').onchange = e => { ui.from = +e.target.value; if (ui.to < ui.from) el('swTo').value = ui.to = ui.from; showDay(); };
       el('swTo').onchange = e => { ui.to = +e.target.value; if (ui.from > ui.to) el('swFrom').value = ui.from = ui.to; showDay(); };
@@ -318,6 +329,7 @@
       // data-dl(내려받기)은 시간표 창이 함께 처리합니다.
     };
     if (el('swAll')) el('swAll').onchange = e => box.querySelectorAll('[data-pick]').forEach(c => { c.checked = e.target.checked; });
+    if (el('swHist')) { el('swHist').open = !!ui.histOpen; el('swHist').ontoggle = () => { ui.histOpen = el('swHist')?.open; if (ui.histOpen) historyBox(el('swHistHere')); }; if (ui.histOpen) historyBox(el('swHistHere')); }
     if (el('swPresHere')) presenceBox(el('swPresHere')).catch(e => { el('swPresHere').textContent = e.message; });
     if (el('swSetHere')) settingsBox(el('swSetHere')).catch(e => { el('swSetHere').textContent = e.message; });
   }
@@ -378,6 +390,33 @@
        ${b.rows.map(r => `<tr><td>${h(r.dateText)}</td><td>${r.period}</td><td>${h(r.cls)}</td><td>${h(r.before)}</td><td>${h(r.after)}</td><td>${h(r.kind)}</td></tr>`).join('')}</tbody></table>
       <p class="foot">${b.status === 'approved' ? `CampusView 승인: ${h(campusTime(b.decidedAt, 10))} ${h(b.decidedBy || '')}` : `상태: ${h(b.statusLabel)} (아직 승인 전입니다)`}</p>`);
     w.document.close(); w.focus(); w.print();
+  }
+
+  // ---------------------------------------------------------------- 달마다 바뀐 수업: 기본 시간표에서 마지막까지 거친 단계 모두
+  async function historyBox(target) {
+    ui.month ||= me.today.slice(0, 7);
+    const month = ui.month;
+    let d;
+    try { d = await call('/history?month=' + month); } catch (e) { target.innerHTML = `<p class="st-error">${h(e.message)}</p>`; return; }
+    if (ui.month !== month || !target.isConnected) return;
+    const step = n => { const t = new Date(+month.slice(0, 4), +month.slice(5) - 1 + n, 1); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}`; };
+    target.innerHTML = `<div class="sw-row"><button type="button" data-month="${step(-1)}">지난달</button><b>${+month.slice(0, 4)}년 ${+month.slice(5)}월</b><button type="button" data-month="${step(1)}">다음 달</button>
+        <input type="search" id="swHistFind" placeholder="선생님·학급·과목 찾기" aria-label="바뀐 수업 찾기" value="${h(ui.histFind || '')}">
+        ${d.rows.length || d.undone.length ? `<button type="button" data-dl="/api/swaps/history.xlsx?month=${month}">엑셀로 받기</button>` : ''}</div>
+      <p class="tt-note">승인되어 시간표에 들어간 변경을 순서대로 모두 보여 줍니다. 굵은 글씨가 마지막에 정해진 수업입니다.${d.stale ? ` 시간표와 맞지 않아 반영되지 않은 교체가 ${d.stale}칸 있습니다.` : ''}</p>
+      <div id="swHistRows" class="sw-hist"></div>
+      ${d.undone.length ? `<p><b>승인을 취소한 것 ${d.undone.length}건</b></p><ul class="sw-list">${d.undone.map(u => `<li>#${u.bundle} ${h(u.text)} <span class="tt-note">${h(campusTime(u.at, 10))} ${h(u.by)}</span></li>`).join('')}</ul>` : ''}`;
+    const paint = () => {
+      const t = (ui.histFind || '').trim().toLowerCase();
+      const rows = d.rows.filter(r => !t || [...r.cls, ...r.path.flatMap(p => [p.subject, p.name])].join(' ').toLowerCase().includes(t));
+      el('swHistRows').innerHTML = rows.length ? `<p class="tt-note">${rows.length}건</p><table class="ui-table"><thead><tr><th>날짜</th><th>교시</th><th>학급</th><th>원래 수업 → 바뀐 수업</th><th>승인</th></tr></thead><tbody>${rows.map(r => `<tr><td>${h(r.dateText)}</td><td>${r.period}</td><td>${h(r.cls.join(', '))}</td>
+        <td>${r.path.map((p, i) => { const t = `${h(p.subject)} ${h(p.name)}`; return i ? ` → <span class="tt-note">${h(r.steps[i - 1].kind)}</span> ${i === r.path.length - 1 ? `<b>${t}</b>` : t}` : t; }).join('')}${r.back ? ' <span class="sw-tag">제자리로 돌아옴</span>' : ''}</td>
+        <td>${r.steps.map(s => `${h(campusTime(s.at, 10))} #${s.bundle}`).join('<br>')}</td></tr>`).join('')}</tbody></table>`
+        : `<p class="ui-empty">${d.rows.length ? '찾는 수업이 없습니다.' : '이 달에 바뀐 수업이 없습니다.'}</p>`;
+    };
+    paint();
+    el('swHistFind').oninput = e => { ui.histFind = e.target.value; paint(); };
+    target.querySelectorAll('[data-month]').forEach(b => { b.onclick = () => { ui.month = b.dataset.month; historyBox(target); }; });
   }
 
   // ---------------------------------------------------------------- 근무 요일: 늘 학교에 있지는 않은 분(보강 추천과 시험 감독에서 함께 씁니다)
