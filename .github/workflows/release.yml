@@ -20,6 +20,12 @@ jobs:
         with:
           python-version: '3.14'
 
+      # 태그를 올렸는데 CHANGELOG에 그 버전의 글이 없으면 빌드 전에 멈춥니다.
+      - name: Release notes exist
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: python -X utf8 build/release_notes.py $env:GITHUB_REF_NAME > $null
+
       - name: Automatic tests
         shell: pwsh
         run: python -X utf8 tests/run_all.py
@@ -64,6 +70,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           name: CampusView-windows
@@ -73,5 +81,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # 앱의 [지금 업데이트]는 설치 파일 옆의 .sha256 파일이 없으면 설치하지 않습니다.
+          (cd out && for f in *.exe; do sha256sum "$f" > "$f.sha256"; done)
           ls -l out
-          gh release create "$GITHUB_REF_NAME" out/*.zip out/*.exe --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+          since=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName || true)
+          python3 build/release_notes.py "$GITHUB_REF_NAME" --since "$since" > notes.md
+          gh release create "$GITHUB_REF_NAME" out/*.zip out/*.exe out/*.sha256 --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag

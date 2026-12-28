@@ -1,0 +1,376 @@
+"""One-click update of an installed CampusView, asked for by an administrator.
+
+backup -> download the installer of this project's latest GitHub release -> check its SHA-256 ->
+hand over to update_helper.ps1, which waits for this server to end, installs silently, and starts
+the server again with the same command line. If anything fails the old program keeps running, or is
+put back and started again. Nothing here takes an address, a path or a command from a request.
+
+The work folder is <data folder>/update: state.json (what the screen reads), the downloaded
+installer, the copy of the old program, and the helper's log.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+from urllib.parse import urlsplit
+
+REPO = 'campusview-edu/CampusView'
+RELEASE_API = f'https://api.github.com/repos/{REPO}/releases/latest'
+DOWNLOADS = f'https://github.com/{REPO}/releases/download/'
+ASSET_HOSTS = ('objects.githubusercontent.com', 'release-assets.githubusercontent.com')   # where GitHub sends a download
+APP_ID = '{6F1B6C1E-4C2A-4E43-9C55-2E1C7A0B8D41}_is1'      # AppId in build/installer.iss
+TAG = re.compile(r'v\d{1,4}\.\d{1,4}\.\d{1,4}')
+MAX_SETUP = 300 * 1024 * 1024
+SPARE = 400 * 1024 * 1024       # the installer, a copy of the program and the new files
+DOWNLOAD_DEADLINE = 30 * 60
+TIMEOUT = 30
+READY_WAIT = 30
+RESTART_EXIT = 75               # the launchers close their window on this exit code instead of waiting for a key
+STALE = 20 * 60                 # an installation that reported nothing for this long is over, however it ended
+PROGRAM_DIRS = ('server', 'dist', 'tools', 'python', 'demo')
+WINDOW = 'Normal'               # the restarted server's console window
+
+RUNNING_PHASES = ('backup', 'download', 'verify', 'prepare', 'install')
+MESSAGES = {
+    'backup': '업데이트 전 백업을 만들지 못해 중단했습니다. 지금 버전이 그대로 돌아갑니다.',
+    'release': 'GitHub에서 최신 설치 파일 정보를 받지 못했습니다. 인터넷 연결을 확인해 주세요.',
+    'older': '내려받을 수 있는 버전이 지금 버전보다 새롭지 않습니다.',
+    'nofile': '이 릴리스에는 설치 파일이나 검사값(SHA-256) 파일이 없어 설치하지 않았습니다.',
+    'download': '설치 파일을 내려받지 못했습니다. 인터넷 연결을 확인해 주세요.',
+    'checksum': '내려받은 설치 파일의 검사값(SHA-256)이 달라 설치하지 않았습니다.',
+    'space': '디스크에 남은 공간이 모자라 업데이트하지 않았습니다(400MB 이상 필요).',
+    'others': '서버 PC에 CampusView 서버가 하나 더 켜져 있어 업데이트하지 않았습니다. 설치 프로그램이 그 서버도 닫기 때문입니다. 그 창을 닫고 다시 해 주세요.',
+    'helper': '업데이트 도우미(PowerShell)를 켜지 못했습니다. 보안 프로그램이나 정책이 막았을 수 있습니다. 설치 파일을 직접 내려받아 설치해 주세요.',
+    'interrupted': '업데이트 중에 서버가 꺼져 중단되었습니다. 다시 해 주세요.',
+    'copy': '지금 프로그램의 복사본을 만들지 못해 설치하지 않았습니다. 예전 버전을 다시 켰습니다.',
+    'installer': '설치 프로그램이 실패했습니다. 예전 버전으로 되돌려 다시 켰습니다.',
+    'version': '설치한 뒤에도 버전이 바뀌지 않아 예전 버전으로 되돌려 다시 켰습니다.',
+    'start': '새 버전의 서버가 켜지지 않아 예전 버전으로 되돌려 다시 켰습니다.',
+    'helper_error': '업데이트 도중 문제가 생겼습니다. 예전 버전을 다시 켰습니다.',
+    'restore': '업데이트에 실패했고 예전 버전으로 되돌리거나 다시 켜지 못했을 수 있습니다. 서버 PC에서 설치 파일을 다시 실행해 주세요.',
+    'unknown': '업데이트 결과를 확인하지 못했습니다. 지금 버전을 확인해 주세요.',
+    'unexpected': '예상하지 못한 문제로 중단했습니다. 지금 버전이 그대로 돌아갑니다.',
+}
+
+
+class Failed(Exception):
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+class Busy(Exception):
+    pass
+
+
+def version_tuple(text):
+    m = re.match(r'v?(\d+)\.(\d+)\.(\d+)', text or '')
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def package(root):
+    try:
+        info = json.loads((Path(root) / 'PACKAGE-INFO.json').read_text(encoding='utf-8-sig'))
+        return info if isinstance(info, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+# ------------------------------------------------------------ may this installation update itself
+
+def installed_by_setup(root):
+    """True only for the folder the installer of this user registered. A ZIP copy has no such entry."""
+    if os.name != 'nt':
+        return False
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf'Software\Microsoft\Windows\CurrentVersion\Uninstall\{APP_ID}') as key:
+            where = winreg.QueryValueEx(key, 'InstallLocation')[0]
+    except OSError:
+        return False
+    same = lambda p: os.path.normcase(os.path.realpath(p))
+    return bool(where) and same(where) == same(root)
+
+
+def why_not(root, db_path):
+    """None when the button may be shown, otherwise the reason the screen shows instead."""
+    info = package(root)
+    if not version_tuple(info.get('version')):
+        return '개발용 실행이라 여기서 업데이트할 수 없습니다.'
+    if os.name != 'nt' or not installed_by_setup(root):
+        return '설치 프로그램으로 설치한 곳이 아니어서(ZIP 설치 등) 여기서 업데이트할 수 없습니다. 새 버전을 내려받아 옮겨 주세요.'
+    if info.get('school') != 'sample':
+        # The public installer carries the sample school's school.js, data.js and seed files.
+        return '이 학교 전용으로 만든 설치본이라, 공개 설치 파일을 덮으면 학교 설정 파일이 가상 학교 것으로 바뀝니다. 학교용 설치본을 만든 담당자에게 새 버전을 받으세요.'
+    data = Path(db_path).resolve()
+    if any(data.is_relative_to((Path(root) / d).resolve()) for d in PROGRAM_DIRS):
+        return '자료 파일이 프로그램 폴더 안에 있어 여기서 업데이트할 수 없습니다.'
+    return None
+
+
+def other_servers():
+    """CampusView servers on this PC other than this one: the installer's PrepareToInstall would end them too."""
+    if os.name != 'nt':
+        return 0
+    script = ("@(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'python.exe' -and $_.ProcessId -ne " + str(os.getpid()) +
+              " -and $_.CommandLine -like '*server\\server.py*' -and $_.ExecutablePath -and "
+              "(Test-Path (Join-Path (Split-Path (Split-Path $_.ExecutablePath)) 'PACKAGE-INFO.json')) }).Count")
+    try:
+        done = subprocess.run([powershell(), '-NoProfile', '-NonInteractive', '-Command', script], capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+        return int(done.stdout.strip() or 0)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        raise Failed('helper') from None
+
+
+def powershell():
+    return str(Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32/WindowsPowerShell/v1.0/powershell.exe')
+
+
+# ------------------------------------------------------------ GitHub only
+
+def allowed_url(url):
+    try:
+        p = urlsplit(url)
+        if p.scheme != 'https' or p.username or p.password or p.port not in (None, 443):
+            return False
+    except ValueError:
+        return False
+    if p.hostname == 'api.github.com':
+        return p.path.startswith(f'/repos/{REPO}/releases')
+    if p.hostname == 'github.com':
+        return p.path.startswith(f'/{REPO}/releases/') and '..' not in p.path
+    return p.hostname in ASSET_HOSTS
+
+
+class _Redirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not allowed_url(newurl):
+            raise Failed('download')
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def open_url(url, timeout=TIMEOUT):
+    if not allowed_url(url):
+        raise Failed('download')
+    request = urllib.request.Request(url, headers={'User-Agent': 'CampusView-update', 'Accept': 'application/vnd.github+json' if 'api.github.com' in url else '*/*'})
+    return urllib.request.build_opener(_Redirects).open(request, timeout=timeout)
+
+
+def setup_name(version):
+    return f'CampusView-Setup-{version}-sample.exe'
+
+
+def find_release(current):
+    """The latest release's version and the two addresses, built from the fixed repository, the tag and the file name."""
+    try:
+        with open_url(RELEASE_API) as res:
+            body = json.loads(res.read(2 * 1024 * 1024))
+        tag, names = body.get('tag_name'), {a.get('name') for a in body.get('assets') or []}
+    except (OSError, ValueError, AttributeError, TypeError):
+        raise Failed('release') from None
+    if not isinstance(tag, str) or not TAG.fullmatch(tag):
+        raise Failed('release')
+    version = tag[1:]
+    if not version_tuple(current) or version_tuple(version) <= version_tuple(current):
+        raise Failed('older')
+    name = setup_name(version)
+    if not {name, name + '.sha256'} <= names:
+        raise Failed('nofile')
+    return {'version': version, 'name': name, 'setup': f'{DOWNLOADS}{tag}/{name}', 'sha': f'{DOWNLOADS}{tag}/{name}.sha256'}
+
+
+def expected_hash(release):
+    try:
+        with open_url(release['sha']) as res:
+            words = res.read(1024).decode('ascii').split()
+    except (OSError, ValueError):
+        raise Failed('download') from None
+    if not words or not re.fullmatch(r'[0-9a-fA-F]{64}', words[0]) or len(words) > 1 and words[1].lstrip('*') != release['name']:
+        raise Failed('checksum')
+    return words[0].lower()
+
+
+def download(url, target):
+    """Returns the SHA-256 of what was written. A file that stops short simply fails the check."""
+    digest, size, end = hashlib.sha256(), 0, time.monotonic() + DOWNLOAD_DEADLINE
+    try:
+        with open_url(url) as res, open(target, 'wb') as out:
+            while chunk := res.read(256 * 1024):
+                size += len(chunk)
+                if size > MAX_SETUP or time.monotonic() > end:
+                    raise Failed('download')
+                digest.update(chunk)
+                out.write(chunk)
+    except Failed:
+        raise
+    except Exception:       # a broken connection raises several unrelated types
+        raise Failed('download') from None
+    return digest.hexdigest()
+
+
+# ------------------------------------------------------------ the state the screen reads
+
+def work_folder(db_path):
+    return Path(db_path).resolve().parent / 'update'
+
+
+def patiently(action):
+    """On Windows a file that someone is reading (the screen's question, a virus scanner) cannot be replaced, and
+    one being replaced cannot be read, for a moment."""
+    for _ in range(50):
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(.1)
+    return action()
+
+
+def read_state(folder):
+    try:
+        state = json.loads(patiently(lambda: (folder / 'state.json').read_text(encoding='utf-8-sig')))
+        return state if isinstance(state, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_json(path, data):
+    temp = path.with_name(path.name + '.tmp')
+    temp.write_text(json.dumps(data), encoding='ascii')
+    patiently(lambda: os.replace(temp, path))
+
+
+def started(db_path, version):
+    """The server says it is ready to answer: the helper waits for this before it calls the update a success."""
+    folder = work_folder(db_path)
+    if folder.is_dir():
+        try:
+            write_json(folder / 'started.json', {'version': version, 'pid': os.getpid()})
+        except OSError:
+            pass
+
+
+def launch_helper(folder, plan):
+    """Start update_helper.ps1 outside the server's console, so it outlives the server and its window."""
+    script = folder / 'update_helper.ps1'
+    shutil.copyfile(Path(__file__).with_name('update_helper.ps1'), script)      # the installer replaces the original
+    write_json(folder / 'plan.json', plan)
+    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+    command = [powershell(), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', str(script), '-Plan', str(folder / 'plan.json')]
+    return subprocess.Popen(command, cwd=folder, creationflags=flags, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+class Updater:
+    """One per server. `backup` makes a backup or raises; `stop` ends serve_forever."""
+
+    def __init__(self, root, db_path, backup, stop):
+        self.root, self.db_path, self.backup, self.stop = Path(root), Path(db_path), backup, stop
+        self.folder = work_folder(db_path)
+        self.restarting = False
+        self.thread = None
+        self._lock = threading.Lock()
+
+    def why_not(self):
+        return why_not(self.root, self.db_path)
+
+    def progress(self):
+        """None when no update was ever started here; otherwise phase, versions and a message for people."""
+        state = read_state(self.folder)
+        phase = state.get('phase')
+        if not phase:
+            return None
+        alive = self.thread is not None and self.thread.is_alive()
+        if phase in RUNNING_PHASES and not alive:
+            old = time.time() - state.get('at', 0) > STALE
+            if phase != 'install':
+                state = {**state, 'phase': 'failed', 'code': 'interrupted'}
+            elif old:
+                done = package(self.root).get('version') == state.get('to')
+                state = {**state, 'phase': 'done' if done else 'failed', 'code': '' if done else 'unknown'}
+        code = state.get('code') or ''
+        return {'id': state.get('id'), 'phase': state['phase'], 'from': state.get('from'), 'to': state.get('to'), 'at': state.get('at'),
+                'message': MESSAGES.get(code, MESSAGES['unexpected']) if state['phase'] == 'failed' else '', 'code': code}
+
+    def start(self):
+        with self._lock:
+            now = self.progress()
+            if self.thread is not None and self.thread.is_alive() or now and now['phase'] in RUNNING_PHASES:
+                raise Busy
+            self.folder.mkdir(parents=True, exist_ok=True)
+            state = {'id': f'{int(time.time() * 1000):x}', 'from': package(self.root).get('version'), 'to': None}
+            self._phase(state, 'backup')
+            self.thread = threading.Thread(target=self._run, args=(state,), daemon=True)
+            self.thread.start()
+            return state['id']
+
+    def _phase(self, state, phase, code=''):
+        state.update(phase=phase, code=code, at=int(time.time()))
+        write_json(self.folder / 'state.json', state)
+
+    def _run(self, state):
+        setup = None
+        try:
+            try:
+                self.backup()
+            except Exception as e:
+                print(f'Update: backup failed: {e}', flush=True)
+                raise Failed('backup') from None
+            self._phase(state, 'download')
+            if shutil.disk_usage(self.folder).free < SPARE:
+                raise Failed('space')
+            release = find_release(state['from'])
+            state['to'] = release['version']
+            self._phase(state, 'download')
+            expected = expected_hash(release)
+            for old in self.folder.glob('CampusView-Setup-*'):
+                old.unlink(missing_ok=True)
+            setup = self.folder / release['name']
+            actual = download(release['setup'], setup)
+            self._phase(state, 'verify')
+            if actual != expected:
+                raise Failed('checksum')
+            self._phase(state, 'prepare')
+            if other_servers():
+                raise Failed('others')
+            self._hand_over(state, setup, expected)
+        except Failed as e:
+            self._fail(state, e.code, setup)
+        except Exception as e:      # whatever happens, this server keeps running and the screen is told
+            print(f'Update failed: {type(e).__name__}: {e}', flush=True)
+            self._fail(state, 'unexpected', setup)
+
+    def _fail(self, state, code, setup):
+        if setup:
+            setup.unlink(missing_ok=True)
+        self._phase(state, 'failed', code)
+
+    def _hand_over(self, state, setup, expected):
+        ready, go = self.folder / 'ready', self.folder / 'go'
+        for f in (ready, go, self.folder / 'started.json'):
+            f.unlink(missing_ok=True)
+        plan = {'id': state['id'], 'from': state['from'], 'to': state['to'], 'root': str(self.root.resolve()), 'work': str(self.folder),
+                'installer': str(setup), 'sha256': expected, 'pid': os.getpid(), 'window': WINDOW,
+                # exactly how this server was started: host, port, database, certificate
+                'python': sys.executable, 'arguments': subprocess.list2cmdline(sys.orig_argv[1:]), 'cwd': os.getcwd()}
+        try:
+            helper = launch_helper(self.folder, plan)
+        except OSError:
+            raise Failed('helper') from None
+        end = time.monotonic() + READY_WAIT
+        while not ready.exists():
+            if time.monotonic() > end or helper.poll() is not None:
+                helper.kill()
+                raise Failed('helper')
+            time.sleep(.2)
+        self._phase(state, 'install')
+        go.write_text('go', encoding='ascii')
+        print('Update: closing this server to install the new version. It will start again by itself.', flush=True)
+        time.sleep(1.5)        # let an open screen read 'install'
+        self.restarting = True
+        self.stop()

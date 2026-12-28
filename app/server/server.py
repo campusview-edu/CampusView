@@ -42,6 +42,9 @@ _device_spec.loader.exec_module(devices)
 _update_spec = importlib.util.spec_from_file_location('campus_updates', ROOT / 'server/updates.py')
 updates = importlib.util.module_from_spec(_update_spec)
 _update_spec.loader.exec_module(updates)
+_installer_spec = importlib.util.spec_from_file_location('campus_update_install', ROOT / 'server/update_install.py')
+update_install = importlib.util.module_from_spec(_installer_spec)
+_installer_spec.loader.exec_module(update_install)
 _staff_spec = importlib.util.spec_from_file_location('campus_staff', ROOT / 'server/staff.py')
 staff = importlib.util.module_from_spec(_staff_spec)
 _staff_spec.loader.exec_module(staff)
@@ -915,6 +918,28 @@ class Handler(BaseHTTPRequestHandler):
         """Whether what this request changes may start the round that sends to the outside (faults.py)."""
         return not self.trial
 
+    def install_update(self, db, session, data):
+        """The administrator's password once more; nothing else in the request is used (update_install.py)."""
+        if not self.store.allowed_attempt(self.client_address[0]):
+            return self.fail(429, '비밀번호 시도가 많습니다. 15분 뒤 다시 시도하세요.')
+        password = data.get('password')
+        user = db.execute('SELECT * FROM admins WHERE username=?', (session['username'],)).fetchone()
+        if set(data) != {'password'} or not isinstance(password, str) or len(password) > 128:
+            return self.fail(400, '비밀번호 형식이 올바르지 않습니다.')
+        if not user or not hmac.compare_digest(password_hash(password, user['salt']), user['hash']):
+            return self.fail(403, '비밀번호가 일치하지 않습니다.')
+        self.store.forgive(self.client_address[0])
+        updater = self.server.updater
+        reason = updater.why_not()
+        if reason:
+            return self.fail(409, reason)
+        try:
+            return self.reply(202, {'id': updater.start()})
+        except update_install.Busy:
+            return self.fail(409, '업데이트가 이미 진행 중입니다.')
+        except OSError:
+            return self.fail(500, '업데이트 작업 폴더에 쓰지 못했습니다. 지금 버전이 그대로 돌아갑니다.')
+
     def sees_cameras(self, db):
         tier, _, me = staff.viewer_tier(self, db)
         return features.may_see_cameras(db, tier, me)
@@ -1097,7 +1122,12 @@ class Handler(BaseHTTPRequestHandler):
                     if not self.require_admin(db):
                         return
                     force = parse_qs(urlsplit(self.path).query).get('force') == ['1']
-                    return self.reply(200, updates.status(self.store, ROOT, force))
+                    reason = self.server.updater.why_not()
+                    return self.reply(200, {**updates.status(self.store, ROOT, force), 'install': {'possible': reason is None, 'reason': reason}})
+                if path == '/api/update-progress':
+                    if not self.require_admin(db):
+                        return
+                    return self.reply(200, {'progress': self.server.updater.progress()})
                 if path == '/api/session':
                     collect.sweep(self, db)          # every screen starts here, so what is due for deletion goes even with 자료 취합 off
                     session = self.session(db)
@@ -1329,6 +1359,8 @@ class Handler(BaseHTTPRequestHandler):
                 return features.save(self, db, data)
             if path == '/api/grants' and self.command == 'POST':
                 return grants.save(self, db, session, data)
+            if path == '/api/update-install' and self.command == 'POST':
+                return self.install_update(db, session, data)
             if path == '/api/update-settings' and self.command == 'POST':
                 if not isinstance(data.get('enabled'), bool):
                     return self.fail(400, '설정 형식이 올바르지 않습니다.')
@@ -1504,6 +1536,7 @@ def make_server(host, port, db_path):
     server.trial_upload_slots = threading.BoundedSemaphore(TRIAL_UPLOAD_SLOTS)
     server.tls = False
     server.daemon_threads = True
+    server.updater = update_install.Updater(ROOT, db_path, lambda: backups.make(Path(db_path), backups.folder_for(db_path, ROOT)), server.shutdown)
     return server
 
 def main():
@@ -1538,12 +1571,15 @@ def main():
     threading.Thread(target=backups.run_daily, args=(server.store.path, backups.folder_for(server.store.path, ROOT)), daemon=True).start()
     threading.Thread(target=server.trials.warm, args=(server.store,), daemon=True).start()
     threading.Thread(target=faults.run, args=(server.store,), daemon=True).start()
+    update_install.started(args.db, updates.installed_version(ROOT))
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
+    if server.updater.restarting:
+        raise SystemExit(update_install.RESTART_EXIT)
 
 if __name__ == '__main__':
     main()
