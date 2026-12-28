@@ -115,6 +115,74 @@ class Validators(unittest.TestCase):
         ])
 
 
+    def test_ground_height_fields_are_optional(self):
+        one = lambda facilities=None, **extra: state([building(**extra)], **({} if facilities is None else {'facilities': facilities}))
+        land = lambda type_, **extra: [{'id': 'f1', 'name': '단', 'type': type_, 'x': 0, 'y': 0, 'w': 20, 'd': 20, **extra}]
+        link = state([building()], connections=[building('link', fs=(1,), z=3.6, **{'from': 'main', 'to': 'main'})])
+        self.check([
+            ('1층 높이', one(z=3.6), True),
+            ('0', one(z=0), True),
+            ('트인 주차장', one(z=3.6, bf=1, park=True), True),
+            ('음수', one(z=-1), False),
+            ('너무 높음', one(z=99), False),
+            ('글자', one(z='3'), False),
+            ('주차 값', one(park=1), False),
+            ('통로에는 없음', link, False),
+            ('높은 땅', one(land('terrace', h=3.6)), True),
+            ('높이 없는 땅', one(land('terrace')), False),
+            ('높이 0', one(land('terrace', h=0)), False),
+            ('비탈길', one(land('ramp', h=3.6, dir='n')), True),
+            ('방향 없는 비탈길', one(land('ramp', h=3.6)), False),
+            ('다른 시설은 그대로', one(land('road')), True),
+        ])
+
+
+GROUND = r"""
+setStructure({ buildings: [{ id: 'main', x: 40, y: 20, w: 30, d: 14, fs: [1, 2], z: 3.6, bf: 1, park: true }, { id: 'old', x: 10, y: 60, w: 30, d: 14, fs: [1, 2], z: 0 }], connections: [],
+  facilities: [{ id: 't', name: '단', type: 'terrace', x: 30, y: 0, w: 60, d: 50, h: 3.6 }, { id: 'r', name: '등굣길', type: 'ramp', x: 50, y: 50, w: 8, d: 20, h: 3.6, dir: 'n' }] });
+setInteriors({ 'main:-1': [{ id: 'p', name: '지하주차장', type: 'other', x: 0, y: 0, w: 100, d: 100 }] });
+const M = load3d(), S = M.stride, out = {};
+out.kept = BLDGS.map(b => [b.z ?? null, b.park ?? null]);
+out.heights = [groundAt(5, 5), groundAt(35, 10), groundAt(54, 70), groundAt(54, 60), groundAt(54, 50.01)];
+const [main, old] = BLDGS, g = M.partGeo(main, false), o = M.partGeo(old, false);
+const part = f => g.floors.find(x => x.f === f);
+out.first = ys(part(1).base.a, S)[0];
+out.basement = [part(-1).out, part(-1).walls.length, part(1).walls.length, o.floors[0].walls.length];
+out.columns = part(-1).full.a.length > 0 && ys(part(-1).full.a, S)[1] > 3;
+const ground = M.groundGeo().a;
+// 높은 땅 윗면은 3.6m, 건물 자리는 비워 둔다
+const at = (x, z) => tops(ground, S, x, z).filter(y => y > 3).length;
+out.terrace = [at(33, 10) > 0, at(55, 27), at(5, 5)];
+const vertex = (x, y, z) => { for (let i = 0; i < ground.length; i += S) if (Math.abs(ground[i] - x) < .01 && Math.abs(ground[i + 1] - y) < .01 && Math.abs(ground[i + 2] - z) < .01) return true; return false; };
+out.ramp = vertex(50, .05, 70) && vertex(50, 3.65, 50);
+console.log(JSON.stringify(out));
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 입체 3D 시험을 건너뜁니다.')
+class GroundHeight(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.out = run_node(GROUND)
+
+    def test_saving_keeps_the_new_values_and_adds_nothing_to_old_buildings(self):
+        self.assertEqual(self.out['kept'], [[3.6, True], [None, None]])
+
+    def test_ground_height_follows_terraces_and_ramps(self):
+        self.assertEqual(self.out['heights'][:4], [0, 3.6, 0, 1.8])
+        self.assertAlmostEqual(self.out['heights'][4], 3.6, 2)
+
+    def test_a_raised_building_shows_an_open_parking_basement(self):
+        self.assertAlmostEqual(self.out['first'], 3.6 - .35, delta=.01)   # 1층 바닥판 아랫면
+        out_, basement_walls, first_walls, old_walls = self.out['basement']
+        self.assertEqual((out_, basement_walls, first_walls, old_walls), (True, 0, 4, 4))
+        self.assertTrue(self.out['columns'])
+
+    def test_the_ground_is_drawn_in_steps_with_a_ramp(self):
+        self.assertEqual(self.out['terrace'], [True, 0, 0])
+        self.assertTrue(self.out['ramp'])
+
+
 HALL = r"""
 BLDGS = [{ id: 'hall', x: 20, y: 30, w: 30, d: 20, fs: [1, 2, 3], bf: 1 }];
 setInteriors({

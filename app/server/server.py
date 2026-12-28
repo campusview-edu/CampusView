@@ -228,7 +228,10 @@ def validate_site(structure):
         return False
     ids = set()
     for f in facilities:
-        if not isinstance(f, dict) or not text(f.get('id'),99,True) or f['id'] in ids or not text(f.get('name'),60,True) or f.get('type') not in ('field','stands','stairs','schoolpath','walk','road','gate','green'):
+        if not isinstance(f, dict) or not text(f.get('id'),99,True) or f['id'] in ids or not text(f.get('name'),60,True) or f.get('type') not in ('field','stands','stairs','schoolpath','walk','road','gate','green','terrace','ramp'):
+            return False
+        # 높은 땅(단)·비탈길은 높이(m)가, 비탈길은 올라가는 방향도 있어야 한다.
+        if f['type'] in ('terrace', 'ramp') and not (number(f.get('h')) and 0 < f['h'] <= 36) or f['type'] == 'ramp' and f.get('dir') not in ('n', 's', 'e', 'w'):
             return False
         ids.add(f['id'])
         if not all(number(f.get(k)) for k in ('x','y','w','d')) or f['w'] < 1 or f['d'] < 1 or f['x'] < x or f['y'] < y or f['x']+f['w'] > x+w or f['y']+f['d'] > y+d:
@@ -277,6 +280,9 @@ def validate_structure(structure):
             if not isinstance(fs, list) or not 1 <= len(fs) <= limits.MAX_FLOOR or any(type(f) is not int or not 1 <= f <= limits.MAX_FLOOR for f in fs) or fs != list(range(fs[0], fs[0] + len(fs))):
                 return None
             if 'bf' in b and (key != 'buildings' or type(b['bf']) is not int or not 0 <= b['bf'] <= limits.MAX_BASEMENT):
+                return None
+            # 1층 바닥 높이(z, m)와 트인 주차장(park)은 건물의 선택 항목이다.
+            if 'z' in b and (key != 'buildings' or not number(b['z']) or not 0 <= b['z'] <= 36) or 'park' in b and (key != 'buildings' or type(b['park']) is not bool):
                 return None
             if key == 'connections':
                 if not part_id_ok(b.get('id')) or b['id'] in building_ids:
