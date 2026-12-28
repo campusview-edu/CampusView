@@ -84,6 +84,7 @@ jobs:
           # 앱의 [지금 업데이트]는 설치 파일 옆의 .sha256 파일이 없으면 설치하지 않습니다.
           (cd out && for f in *.exe; do sha256sum "$f" > "$f.sha256"; done)
           ls -l out
-          since=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName || true)
-          python3 build/release_notes.py "$GITHUB_REF_NAME" --since "$since" > notes.md
+          # 앞선 릴리스가 없으면 빈 값, GitHub에 묻지 못하면 여기서 실패합니다.
+          since=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')
+          python -X utf8 build/release_notes.py "$GITHUB_REF_NAME" --since "$since" > notes.md
           gh release create "$GITHUB_REF_NAME" out/*.zip out/*.exe out/*.sha256 --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag

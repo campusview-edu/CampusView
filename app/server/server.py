@@ -1536,7 +1536,10 @@ def make_server(host, port, db_path):
     server.trial_upload_slots = threading.BoundedSemaphore(TRIAL_UPLOAD_SLOTS)
     server.tls = False
     server.daemon_threads = True
-    server.updater = update_install.Updater(ROOT, db_path, lambda: backups.make(Path(db_path), backups.folder_for(db_path, ROOT)), server.shutdown)
+    def back_up_before_update():
+        folder = backups.folder_for(db_path, ROOT)
+        return (folder / backups.make(Path(db_path), folder)['name']).resolve()     # the screen may show it
+    server.updater = update_install.Updater(ROOT, db_path, back_up_before_update, server.shutdown)
     return server
 
 def main():

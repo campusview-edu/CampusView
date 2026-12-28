@@ -33,7 +33,9 @@ DOWNLOAD_DEADLINE = 30 * 60
 TIMEOUT = 30
 READY_WAIT = 30
 RESTART_EXIT = 75               # the launchers close their window on this exit code instead of waiting for a key
-STALE = 20 * 60                 # an installation that reported nothing for this long is over, however it ended
+SETUP_WAIT = 15 * 60            # the helper gives the installer this long
+START_WAIT = 3 * 60             # and a started server this long to say it is ready
+STALE = 30 * 60                 # an installation that reported nothing for this long is over, however it ended
 PROGRAM_DIRS = ('server', 'dist', 'tools', 'python', 'demo')
 WINDOW = 'Normal'               # the restarted server's console window
 
@@ -46,7 +48,9 @@ MESSAGES = {
     'download': '설치 파일을 내려받지 못했습니다. 인터넷 연결을 확인해 주세요.',
     'checksum': '내려받은 설치 파일의 검사값(SHA-256)이 달라 설치하지 않았습니다.',
     'space': '디스크에 남은 공간이 모자라 업데이트하지 않았습니다(400MB 이상 필요).',
-    'others': '서버 PC에 CampusView 서버가 하나 더 켜져 있어 업데이트하지 않았습니다. 설치 프로그램이 그 서버도 닫기 때문입니다. 그 창을 닫고 다시 해 주세요.',
+    'others': '서버 PC에 CampusView 서버가 하나 더 켜져 있어 업데이트하지 않았습니다. 설치하면서 그 서버가 닫히거나 설치가 걸릴 수 있습니다. 그 창을 닫고 다시 해 주세요.',
+    'others_unknown': '서버 PC에 다른 CampusView 서버가 켜져 있는지 확인하지 못해 업데이트하지 않았습니다.',
+    'stuck': '예전 서버가 닫히지 않아 설치하지 않았습니다. 서버 PC의 현황판 창을 닫고 바로가기로 다시 켜 주세요.',
     'helper': '업데이트 도우미(PowerShell)를 켜지 못했습니다. 보안 프로그램이나 정책이 막았을 수 있습니다. 설치 파일을 직접 내려받아 설치해 주세요.',
     'interrupted': '업데이트 중에 서버가 꺼져 중단되었습니다. 다시 해 주세요.',
     'copy': '지금 프로그램의 복사본을 만들지 못해 설치하지 않았습니다. 예전 버전을 다시 켰습니다.',
@@ -58,6 +62,9 @@ MESSAGES = {
     'unknown': '업데이트 결과를 확인하지 못했습니다. 지금 버전을 확인해 주세요.',
     'unexpected': '예상하지 못한 문제로 중단했습니다. 지금 버전이 그대로 돌아갑니다.',
 }
+
+
+MAY_HAVE_RUN = ('start', 'helper_error', 'restore')     # the new version may have started and changed the data
 
 
 class Failed(Exception):
@@ -102,7 +109,8 @@ def installed_by_setup(root):
 def why_not(root, db_path):
     """None when the button may be shown, otherwise the reason the screen shows instead."""
     info = package(root)
-    if not version_tuple(info.get('version')):
+    version = str(info.get('version') or '')
+    if not re.fullmatch(r'\d+\.\d+\.\d+', version) or version == '0.0.0':      # 0.0.0-abc1234 is a test build
         return '개발용 실행이라 여기서 업데이트할 수 없습니다.'
     if os.name != 'nt' or not installed_by_setup(root):
         return '설치 프로그램으로 설치한 곳이 아니어서(ZIP 설치 등) 여기서 업데이트할 수 없습니다. 새 버전을 내려받아 옮겨 주세요.'
@@ -119,14 +127,30 @@ def other_servers():
     """CampusView servers on this PC other than this one: the installer's PrepareToInstall would end them too."""
     if os.name != 'nt':
         return 0
-    script = ("@(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'python.exe' -and $_.ProcessId -ne " + str(os.getpid()) +
-              " -and $_.CommandLine -like '*server\\server.py*' -and $_.ExecutablePath -and "
-              "(Test-Path (Join-Path (Split-Path (Split-Path $_.ExecutablePath)) 'PACKAGE-INFO.json')) }).Count")
+    script = ("$ErrorActionPreference = 'Stop'; "
+              "@(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'python.exe' -and $_.ProcessId -ne " + str(os.getpid()) +
+              " -and $_.CommandLine -match 'server[\\\\/]+server\\.py' -and $_.ExecutablePath -and "
+              "[IO.File]::Exists([IO.Path]::Combine([IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($_.ExecutablePath)), 'PACKAGE-INFO.json')) }).Count")
     try:
         done = subprocess.run([powershell(), '-NoProfile', '-NonInteractive', '-Command', script], capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
-        return int(done.stdout.strip() or 0)
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        raise Failed('helper') from None
+    except (OSError, subprocess.TimeoutExpired):
+        raise Failed('others_unknown') from None
+    # A question that could not be answered is not the answer "none".
+    if done.returncode != 0 or not done.stdout.strip().isdigit():
+        raise Failed('others_unknown')
+    return int(done.stdout)
+
+
+def named_files(argv, cwd):
+    """The certificate, key and database this server was started with: the helper never copies or deletes them."""
+    found = []
+    for i, word in enumerate(argv):
+        name, equals, value = word.partition('=')
+        if len(name) > 2 and any(option.startswith(name) for option in ('--cert', '--key', '--db')):
+            value = value if equals else argv[i + 1] if i + 1 < len(argv) else ''
+            if value:
+                found.append(str((Path(cwd) / value).resolve()))
+    return found
 
 
 def powershell():
@@ -293,9 +317,25 @@ class Updater:
             elif old:
                 done = package(self.root).get('version') == state.get('to')
                 state = {**state, 'phase': 'done' if done else 'failed', 'code': '' if done else 'unknown'}
-        code = state.get('code') or ''
+        code, message = state.get('code') or '', ''
+        if state['phase'] == 'failed':
+            message = MESSAGES.get(code, MESSAGES['unexpected'])
+            if code in MAY_HAVE_RUN and state.get('backup'):
+                message += ' ' + self._way_back(state['backup'])
         return {'id': state.get('id'), 'phase': state['phase'], 'from': state.get('from'), 'to': state.get('to'), 'at': state.get('at'),
-                'message': MESSAGES.get(code, MESSAGES['unexpected']) if state['phase'] == 'failed' else '', 'code': code}
+                'message': message, 'code': code}
+
+    def _way_back(self, backup):
+        """The data is never put back by itself: whoever reads this decides."""
+        data = self.db_path.resolve()
+        # 05-Restore.cmd knows only the usual data file and backups folder, and lists backups by their time
+        usual = data == (self.root / 'runtime/campus.sqlite3').resolve() and Path(backup).resolve().parent == (self.root / 'backups').resolve()
+        when = re.search(r'(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)', Path(backup).name)
+        listed = '{}-{}-{} {}:{}:{}'.format(*when.groups()) if when else Path(backup).name
+        how = (f'서버 창을 닫고 설치 폴더의 05-Restore.cmd를 실행해 {listed} 백업을 고르세요.' if usual
+               else f'서버 창을 닫고 자료 파일 {data} 과 그 -wal, -shm 파일을 다른 곳에 옮긴 뒤, 백업 파일을 {data.name} 이름으로 복사하세요.')
+        return ('새 버전이 자료 형식을 바꾼 뒤에 멈췄을 수 있습니다. 자료는 자동으로 되돌리지 않았습니다. 화면에 문제가 없으면 그대로 쓰고, '
+                f'문제가 있으면 업데이트 전 백업으로 되돌릴 수 있습니다(그 뒤에 넣은 내용은 사라집니다). 백업 파일: {backup} / 방법: {how}')
 
     def start(self):
         with self._lock:
@@ -317,12 +357,15 @@ class Updater:
         setup = None
         try:
             try:
-                self.backup()
+                made = self.backup()
+                if made:
+                    state['backup'] = str(made)
             except Exception as e:
                 print(f'Update: backup failed: {e}', flush=True)
                 raise Failed('backup') from None
             self._phase(state, 'download')
-            if shutil.disk_usage(self.folder).free < SPARE:
+            # the download may be on one drive and the program on another
+            if min(shutil.disk_usage(where).free for where in (self.folder, self.root)) < SPARE:
                 raise Failed('space')
             release = find_release(state['from'])
             state['to'] = release['version']
@@ -357,7 +400,9 @@ class Updater:
         plan = {'id': state['id'], 'from': state['from'], 'to': state['to'], 'root': str(self.root.resolve()), 'work': str(self.folder),
                 'installer': str(setup), 'sha256': expected, 'pid': os.getpid(), 'window': WINDOW,
                 # exactly how this server was started: host, port, database, certificate
-                'python': sys.executable, 'arguments': subprocess.list2cmdline(sys.orig_argv[1:]), 'cwd': os.getcwd()}
+                'python': sys.executable, 'arguments': subprocess.list2cmdline(sys.orig_argv[1:]), 'cwd': os.getcwd(),
+                'keep': named_files(sys.orig_argv[1:], os.getcwd()), 'backup': state.get('backup', ''),
+                'setupSeconds': SETUP_WAIT, 'startSeconds': START_WAIT}
         try:
             helper = launch_helper(self.folder, plan)
         except OSError:
@@ -368,9 +413,13 @@ class Updater:
                 helper.kill()
                 raise Failed('helper')
             time.sleep(.2)
+        if helper.poll() is not None:
+            raise Failed('helper')
         self._phase(state, 'install')
         go.write_text('go', encoding='ascii')
         print('Update: closing this server to install the new version. It will start again by itself.', flush=True)
         time.sleep(1.5)        # let an open screen read 'install'
+        if helper.poll() is not None:       # without it nobody would start the server again
+            raise Failed('helper')
         self.restarting = True
         self.stop()

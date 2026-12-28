@@ -52,7 +52,7 @@
    </form>
    <div id="updateRun" hidden>
     <ol id="updateSteps" style="line-height:2;padding-left:22px"></ol>
-    <p id="updateRunMsg" role="status" style="font-weight:600"></p>
+    <p id="updateRunMsg" role="status" style="font-weight:600;overflow-wrap:anywhere"></p>
    </div>
    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:14px">
     <a id="updateLink" target="_blank" rel="noopener noreferrer" style="margin-right:auto;align-self:center">내려받기 페이지</a>

@@ -22,6 +22,7 @@ from test_staff import ADMIN, Base, Client, INITIAL, load, stage
 REPO = Path(__file__).resolve().parent.parent
 TAG, NEW = 'v9.9.9', '9.9.9'
 NAME = f'CampusView-Setup-{NEW}-sample.exe'
+CSC = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 
 
 def info(root, version='1.0.0', school='sample'):
@@ -62,6 +63,7 @@ class Staged(Base):
         self.updater = self.httpd.updater
         self.stopped = threading.Event()
         self.updater.stop = self.stopped.set
+        self.updater.restarting = False
         self.folder = self.db.parent / 'update'
 
     def serve(self, hub):
@@ -163,6 +165,42 @@ class Pipeline(Staged):
             gate.set()
             self.updater.thread.join(30)
 
+    def test_a_helper_that_died_after_saying_ready_does_not_get_the_server_closed(self):
+        self.serve(GitHub(self.u))
+        self.helper(dies=True)
+        self.assert_failed('helper', self.run_update()[1])
+
+    def test_the_drive_of_the_program_needs_room_too(self):
+        self.serve(GitHub(self.u))
+        self.helper()
+        usage = lambda path: mock.Mock(free=1 if Path(path) == self.root else 1 << 62)
+        with mock.patch.object(self.u.shutil, 'disk_usage', usage), mock.patch.object(self.updater, 'backup', lambda: None):
+            self.assert_failed('space', self.run_update()[1])
+
+    def test_after_going_back_the_screen_says_where_the_backup_is(self):
+        self.folder.mkdir()
+        a = self.admin()
+        backup = str(self.root / 'backups' / 'campus-20260101-000000.sqlite3')
+        state = {'id': 'x', 'from': '1.0.0', 'to': NEW, 'at': int(time.time()), 'phase': 'failed', 'backup': backup}
+        for code in ('installer', 'download', 'helper_error', 'restore', 'start'):
+            self.u.write_json(self.folder / 'state.json', {**state, 'code': code})
+            message = a.get('/api/update-progress')[1]['progress']['message']
+            if code in ('start', 'helper_error', 'restore'):
+                self.assertIn(backup, message, code)
+                self.assertIn('05-Restore.cmd' if self.db == self.root / 'runtime/campus.sqlite3' else str(self.db), message, code)
+            else:
+                self.assertNotIn(backup, message, code)
+        self.assertIn('2026-01-01 00:00:00', message)        # as 05-Restore lists it
+        elsewhere = str(self.root / 'runtime/backups/campus-20260101-000000.sqlite3')
+        self.u.write_json(self.folder / 'state.json', {**state, 'code': 'start', 'backup': elsewhere})
+        message = a.get('/api/update-progress')[1]['progress']['message']
+        self.assertIn(elsewhere, message)
+        self.assertNotIn('05-Restore', message, 'that only looks in the backups folder of the installation')
+        self.serve(GitHub(self.u))
+        plans, _ = self.helper()
+        self.run_update()
+        self.assertTrue(Path(plans[0]['backup']).is_file(), 'the helper is told which backup this update made')
+
     def test_the_screen_reading_does_not_break_the_writing(self):
         self.folder.mkdir()
         state = self.folder / 'state.json'
@@ -231,8 +269,9 @@ class Who(Staged):
     def test_where_there_is_no_button_the_reason_is_given(self):
         a = self.admin()
         self.assertEqual(a.get('/api/update')[1]['install'], {'possible': True, 'reason': None})
-        cases = [(dict(school='myschool'), '전용'), (dict(version='0.0.0-dev'), None), (dict(version=''), '개발')]
-        for change, word in cases[::2]:
+        cases = [(dict(school='myschool'), '전용'), (dict(version='0.0.0-dev'), '개발'), (dict(version='0.0.0-13e29cc'), '개발'),
+                 (dict(version='1.3.0-rc1'), '개발'), (dict(version=''), '개발')]
+        for change, word in cases:
             info(self.root, **change)
             install = a.get('/api/update')[1]['install']
             self.assertFalse(install['possible'])
@@ -284,10 +323,236 @@ class Addresses(unittest.TestCase):
             with mock.patch.object(winreg, 'OpenKey', side_effect=OSError):
                 self.assertFalse(self.u.installed_by_setup(tmp))
 
+    def test_the_files_the_server_was_started_with(self):
+        here = Path.cwd()
+        found = self.u.named_files(['-X', 'utf8', 'server.py', '--host', '0.0.0.0', '--cert', 'a.txt', '--key=b.txt', '--d', 'c.txt', '--port', '1'], here)
+        self.assertEqual(found, [str((here / n).resolve()) for n in ('a.txt', 'b.txt', 'c.txt')])
+
     def test_too_large_a_file_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(self.u, 'open_url', lambda url: io.BytesIO(b'x' * 100)), mock.patch.object(self.u, 'MAX_SETUP', 10):
             with self.assertRaises(self.u.Failed):
                 self.u.download('https://github.com/x', Path(tmp) / 'f')
+
+
+class OtherServers(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.u = load('campus_update_install_others', REPO / 'app/server/update_install.py')
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows only')
+    def test_a_question_that_failed_is_not_answered_with_none(self):
+        for done in (mock.Mock(returncode=1, stdout=b'0\r\n'), mock.Mock(returncode=0, stdout=b''), mock.Mock(returncode=0, stdout=b'?')):
+            with mock.patch.object(self.u.subprocess, 'run', return_value=done), self.assertRaises(self.u.Failed):
+                self.u.other_servers()
+        with mock.patch.object(self.u.subprocess, 'run', return_value=mock.Mock(returncode=0, stdout=b'0\r\n')):
+            self.assertEqual(self.u.other_servers(), 0)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows only')
+    def test_both_slashes_and_brackets_in_the_folder(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp) / "홍 길동's [1] & 폴더"
+            (root / 'server').mkdir(parents=True)
+            subprocess.run([sys.executable, '-m', 'venv', '--without-pip', str(root)], check=True, capture_output=True)
+            (root / 'PACKAGE-INFO.json').write_text('{}')
+            (root / 'server/server.py').write_text('import time; time.sleep(120)')
+            before = self.u.other_servers()           # a CampusView really in use on this PC is counted, not touched
+            started = [subprocess.Popen([str(root / 'Scripts/python.exe'), script], cwd=root) for script in ('server\\server.py', 'server/server.py')]
+            try:
+                time.sleep(3)
+                self.assertEqual(self.u.other_servers() - before, 2)
+            finally:
+                for process in started:
+                    subprocess.run(['taskkill', '/T', '/F', '/PID', str(process.pid)], capture_output=True)
+                    process.wait(30)
+
+
+# A server that only says it has started, in the ways a real one can be caught saying it.
+FAKE_SERVER = r'''
+import ctypes, json, os, sys, time
+from ctypes import wintypes
+from pathlib import Path
+root = Path.cwd()
+version = json.loads((root / 'PACKAGE-INFO.json').read_text(encoding='utf-8-sig'))['version']
+with open(root / 'pids.txt', 'a') as f:
+    f.write(f'{version} {os.getpid()}\n')
+how = json.loads((root / 'behaviour.json').read_text()).get(version, 'ok')
+started = root / 'runtime/update/started.json'
+said = json.dumps({'version': version, 'pid': os.getpid()})
+if how == 'crash':
+    sys.exit(3)
+if how in ('half', 'never'):
+    started.write_text(said[:7])
+    time.sleep(2 if how == 'half' else 300)
+if how == 'locked':             # as a virus scanner holds a new file: nobody else may open it
+    k = ctypes.windll.kernel32
+    k.CreateFileW.restype = wintypes.HANDLE
+    handle = k.CreateFileW(str(started), 0x40000000, 0, None, 2, 0x80, None)
+    data, n = said.encode(), wintypes.DWORD()
+    k.WriteFile(wintypes.HANDLE(handle), data, len(data), ctypes.byref(n), None)
+    time.sleep(2)
+    k.CloseHandle(wintypes.HANDLE(handle))
+else:
+    started.write_text(said)
+time.sleep(300)
+'''
+
+# Modes by the file next to it: ok, fail (leaves a link behind), hang (with a child and an orphan that go on writing).
+FAKE_SETUP = r'''
+using System; using System.Diagnostics; using System.IO; using System.Threading;
+class Setup {
+  static Process Start(string file, string args) { var i = new ProcessStartInfo(file, args); i.UseShellExecute = false; i.CreateNoWindow = true; return Process.Start(i); }
+  static int Main(string[] args) {
+    string self = System.Reflection.Assembly.GetExecutingAssembly().Location;
+    if (args[0] == "writer") { Thread.Sleep(6000); File.WriteAllText(Path.Combine(args[1], "dist", args[2]), "late"); Thread.Sleep(60000); return 0; }
+    if (args[0] == "middle") { Start(self, "writer \"" + args[1] + "\" orphan.txt \"" + args[2] + "\""); return 0; }
+    string dir = null, log = null;
+    foreach (var a in args) { if (a.StartsWith("/DIR=")) dir = a.Substring(5); if (a.StartsWith("/LOG=")) log = a; }
+    string work = Path.GetDirectoryName(log.Substring(5));
+    File.WriteAllLines(Path.Combine(dir, "seen.txt"), Directory.GetFiles(Path.Combine(work, "previous"), "*", SearchOption.AllDirectories));
+    string mode = File.ReadAllText(Path.Combine(dir, "mode.txt"));
+    File.WriteAllText(Path.Combine(dir, "dist", "new.txt"), "new");
+    if (mode == "hang") {
+      Start(self, "writer \"" + dir + "\" child.txt \"" + log + "\"");
+      Start(self, "middle \"" + dir + "\" \"" + log + "\"").WaitForExit();
+      Thread.Sleep(60000);
+    }
+    if (mode == "fail") {
+      Start("cmd.exe", "/c mklink /J \"" + Path.Combine(dir, "dist", "made") + "\" \"" + Path.Combine(dir, "..", "outside-new") + "\"").WaitForExit();
+      return 1;
+    }
+    File.WriteAllText(Path.Combine(dir, "PACKAGE-INFO.json"), "{\"version\": \"9.9.9\", \"school\": \"sample\"}");
+    return 0;
+  }
+}
+'''
+
+
+@unittest.skipUnless(os.name == 'nt' and CSC.exists(), 'the helper is Windows PowerShell; the stand-in installer needs csc')
+class HelperAlone(unittest.TestCase):
+    """update_helper.ps1 by itself, in a folder with every character a Windows user folder can make trouble with."""
+    @classmethod
+    def setUpClass(cls):
+        cls.u = load('campus_update_install_helper', REPO / 'app/server/update_install.py')
+        cls.build = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.setup = Path(cls.build.name) / 'setup.exe'
+        (Path(cls.build.name) / 'setup.cs').write_text(FAKE_SETUP, encoding='utf-8')
+        done = subprocess.run([str(CSC), '/nologo', f'/out:{cls.setup}', str(Path(cls.build.name) / 'setup.cs')], capture_output=True)
+        assert done.returncode == 0, done.stdout
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.build.cleanup()
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name).resolve() / "홍 길동's [1] & 폴더"
+        self.root, self.work = base / '캠퍼스', base / '캠퍼스/runtime/update'
+        for d in (self.work, self.root / 'server', self.root / 'dist', base / 'outside', base / 'outside-new'):
+            d.mkdir(parents=True)
+        self.base = base
+        self.secrets = [self.root / 'cert.pem', self.root / 'private.key', self.root / 'server/tls.pem', self.root / 'named-by-option.txt']
+        for f in (*self.secrets, self.root / 'dist/old.txt', self.root / 'top.txt', base / 'outside/keep.txt', base / 'outside-new/keep.txt'):
+            f.write_text(f.name)
+        info(self.root)
+        (self.root / 'fake_server.py').write_text(FAKE_SERVER, encoding='utf-8')
+        subprocess.run(['cmd', '/c', 'mklink', '/J', str(self.root / 'dist/link'), str(base / 'outside')], check=True, capture_output=True)
+        self.addCleanup(self.kill)
+
+    def pids(self):
+        try:
+            return [tuple(line.split()) for line in (self.root / 'pids.txt').read_text().splitlines()]
+        except OSError:
+            return []
+
+    @staticmethod
+    def alive(pid):
+        out = subprocess.run(['tasklist', '/FI', f'PID eq {pid}', '/NH', '/FO', 'CSV'], capture_output=True).stdout
+        return f'"{pid}"'.encode() in out
+
+    def kill(self):
+        for _, pid in self.pids():
+            subprocess.run(['taskkill', '/T', '/F', '/PID', pid], capture_output=True)
+        subprocess.run(['powershell', '-NoProfile', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='setup.exe'\" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('" +
+                        self.tmp.name.replace("'", "''") + "') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"], capture_output=True)
+        time.sleep(1)
+
+    def run_helper(self, mode='ok', new='ok', **more):
+        (self.root / 'mode.txt').write_text(mode)
+        (self.root / 'behaviour.json').write_text(json.dumps({NEW: new}))
+        installer = self.work / NAME
+        shutil.copy(self.setup, installer)
+        done = subprocess.Popen([sys.executable, '-c', 'pass'])
+        done.wait()
+        plan = {'id': 'x', 'from': '1.0.0', 'to': NEW, 'root': str(self.root), 'work': str(self.work), 'installer': str(installer),
+                'sha256': hashlib.sha256(installer.read_bytes()).hexdigest(), 'pid': done.pid, 'window': 'Hidden', 'python': sys.executable,
+                'arguments': 'fake_server.py', 'cwd': str(self.root), 'backup': str(self.base / 'campus-1.sqlite3'),
+                'keep': [str(self.root / 'named-by-option.txt')], 'setupSeconds': 900, 'startSeconds': 25, **more}
+        (self.work / 'go').write_text('go')
+        helper = self.u.launch_helper(self.work, plan)
+        try:
+            helper.wait(150)
+        finally:
+            if helper.poll() is None:
+                helper.kill()
+        state = self.u.read_state(self.work)
+        log = self.work / 'update.log'
+        self.log = log.read_text(encoding='utf-8-sig') if log.exists() else '(no log)'
+        return state.get('phase'), state.get('code'), state
+
+    def assert_untouched(self):
+        """What neither success nor failure may change, and what may not be left lying in the work folder."""
+        self.assertEqual([f.read_text() for f in self.secrets], [f.name for f in self.secrets], self.log)
+        self.assertEqual((self.base / 'outside/keep.txt').read_text(), 'keep.txt', self.log)
+        self.assertEqual((self.base / 'outside-new/keep.txt').read_text(), 'keep.txt', self.log)
+        self.assertTrue((self.root / 'dist/link/keep.txt').exists(), 'the link is still there')
+        seen = (self.root / 'seen.txt').read_text(encoding='utf-8-sig')
+        for name in ('cert.pem', 'private.key', 'tls.pem', 'named-by-option.txt', 'keep.txt'):
+            self.assertNotIn(name, seen, 'not even for a while in the copy of the old program')
+        self.assertIn('old.txt', seen)
+        self.assertFalse((self.work / 'previous').exists(), self.log)
+
+    def assert_back(self, result, code):
+        self.assertEqual(result[:2], ('failed', code), self.log)
+        self.assertFalse((self.root / 'dist/new.txt').exists(), self.log)
+        self.assertEqual((self.root / 'dist/old.txt').read_text(), 'old.txt')
+        running = [(v, pid) for v, pid in self.pids() if self.alive(pid)]
+        self.assertEqual([v for v, _ in running], ['1.0.0'], f'only the old server is running\n{self.log}')
+        self.assertEqual(result[2]['backup'], str(self.base / 'campus-1.sqlite3'))
+
+    def test_success(self):
+        result = self.run_helper()
+        self.assertEqual(result[:2], ('done', ''), self.log)
+        self.assertEqual([v for v, pid in self.pids() if self.alive(pid)], [NEW])
+        for _ in range(100):
+            if not (self.work / 'previous').exists():
+                break
+            time.sleep(.1)
+        self.assert_untouched()
+
+    def test_started_file_half_written(self):
+        self.assertEqual(self.run_helper(new='half')[:2], ('done', ''), self.log)
+
+    def test_started_file_locked_for_a_moment(self):
+        self.assertEqual(self.run_helper(new='locked')[:2], ('done', ''), self.log)
+
+    def test_new_server_that_never_answers_is_ended_before_going_back(self):
+        self.assert_back(self.run_helper(new='never', startSeconds=8), 'start')
+
+    def test_new_server_crashes(self):
+        self.assert_back(self.run_helper(new='crash'), 'start')
+        self.assert_untouched()
+
+    def test_installer_fails_and_leaves_a_link(self):
+        self.assert_back(self.run_helper(mode='fail'), 'installer')
+        self.assert_untouched()
+        self.assertFalse((self.root / 'dist/made').exists(), self.log)
+
+    def test_installer_that_hangs_is_gone_with_its_children_before_going_back(self):
+        self.assert_back(self.run_helper(mode='hang', setupSeconds=3), 'installer')
+        time.sleep(8)               # anything left alive would have written by now
+        self.assertFalse((self.root / 'dist/child.txt').exists(), self.log)
+        self.assertFalse((self.root / 'dist/orphan.txt').exists(), self.log)
 
 
 class Release(unittest.TestCase):
@@ -304,10 +569,16 @@ class Release(unittest.TestCase):
         self.assertIn('sha256sum "$f" > "$f.sha256"', text)
         self.assertIn('out/*.sha256', text)
         self.assertIn('--notes-file notes.md', text)
+        self.assertIn('python -X utf8 build/release_notes.py "$GITHUB_REF_NAME"', text)
+        self.assertNotIn('|| true', text)         # a failed question to GitHub is not "no earlier release"
         u = load('campus_update_install_name', REPO / 'app/server/update_install.py')
         self.assertIn('OutputBaseFilename=CampusView-Setup-{#AppVersion}-{#School}', (REPO / 'build/installer.iss').read_text(encoding='utf-8-sig'))
         self.assertEqual(u.setup_name(NEW), NAME)
         self.assertIn(u.APP_ID[:-4].strip('{}'), (REPO / 'build/installer.iss').read_text(encoding='utf-8-sig'))
+
+    def test_success_is_written_down_before_tidying_up(self):
+        helper = (REPO / 'app/server/update_helper.ps1').read_text(encoding='utf-8')
+        self.assertLess(helper.index("Save-State 'done'"), helper.index('# Tidy up'))
 
     def test_the_package_and_the_launchers(self):
         self.assertIn("app\\server\\*.ps1", (REPO / 'build/build.ps1').read_text(encoding='ascii'))
@@ -318,7 +589,6 @@ class Release(unittest.TestCase):
 
 # ---------------------------------------------------------------- the real helper, on Windows
 
-CSC = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 
 # A stand-in for setup.exe: takes /DIR= like Inno Setup and changes the staged program.
 INSTALLER = r'''
@@ -440,6 +710,10 @@ class RealHelper(unittest.TestCase):
         args = (self.root / 'installer-args.txt').read_text(encoding='utf-8').split('\n')
         self.assertIn('/VERYSILENT', args)
         self.assertIn(f'/DIR={self.root.resolve()}', args)
+        for _ in range(300):            # success is written down first, then the helper tidies up
+            if not (self.folder / 'previous').exists() and not list(self.folder.glob('*.exe')):
+                break
+            time.sleep(.1)
         self.assertEqual(list(self.folder.glob('*.exe')), [])
         self.assertFalse((self.folder / 'previous').exists())
 
@@ -450,6 +724,8 @@ class RealHelper(unittest.TestCase):
         self.assertFalse((self.root / 'dist/added-by-update.txt').exists())
         self.assertEqual((self.root / 'server/server.py').read_bytes(), (REPO / 'app/server/server.py').read_bytes())
         self.assertEqual(client.get('/api/session')[1]['username'], ADMIN[0])
+        backup = Path(json.loads((self.folder / 'state.json').read_text(encoding='utf-8-sig'))['backup'])
+        self.assertTrue(backup.is_absolute() and backup.is_file(), f'the screen names it, so the whole path: {backup}')
 
     def test_installer_fails(self):
         self.assert_put_back('FAIL', 'installer')
