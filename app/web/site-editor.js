@@ -70,7 +70,7 @@ function sitePointerMove(e){
 function sitePointerEnd(cancel){
  const g=siteDrag;if(!g)return;
  if(cancel){if(g.kind==='site')SITE=g.base;else if(g.kind!=='draw')FACILITIES[facilityIndex]=g.base;}
- else if(g.kind==='draw'){if(g.rect&&g.rect.w>=1&&g.rect.d>=1){const type=$('facilityType').value,f={...g.rect,id:'facility-'+makeId(),name:FACILITY_TYPES[type].name,type,...terrainValues(type)};if(validFacilities([f],SITE)){FACILITIES.push(f);facilityIndex=FACILITIES.length-1;$('facilityName').value=f.name;siteTool='select';}}else $('siteError').textContent='폭과 깊이가 1 이상이 되도록 조금 더 길게 드래그하세요.';}
+ else if(g.kind==='draw'){if(g.rect&&g.rect.w>=1&&g.rect.d>=1){const type=$('facilityType').value,f={...g.rect,id:'facility-'+makeId(),name:FACILITY_TYPES[type].name,type,...terrainValues(type)};if(!validFacilities([...FACILITIES,f],SITE))$('siteError').textContent=f.h?'높은 땅(단)과 비탈길은 합쳐서 30개까지입니다.':'시설은 200개까지입니다.';else{FACILITIES.push(f);facilityIndex=FACILITIES.length-1;$('facilityName').value=f.name;siteTool='select';}}else $('siteError').textContent='폭과 깊이가 1 이상이 되도록 조금 더 길게 드래그하세요.';}
  siteDrag=null;syncSiteUI();draw();
 }
 function siteWheel(e){
@@ -96,7 +96,7 @@ $('siteSelect').onclick=()=>{siteTool='select';syncSiteUI();draw()};
 $('facilityAdd').onclick=()=>{siteTool='draw';facilityIndex=-1;$('facilityName').value='';$('siteError').textContent='지도에서 대각선으로 드래그하여 새 시설을 만드세요.';syncSiteUI();draw()};
 $('facilityList').onchange=()=>{siteTool='select';selectFacility(+$('facilityList').value)};
 $('facilityName').oninput=()=>{const name=$('facilityName').value.trim();if(facilityIndex>=0&&name){FACILITIES[facilityIndex].name=name;syncSiteUI();draw()}};
-$('facilityType').onchange=()=>{if(facilityIndex>=0){FACILITIES[facilityIndex].type=$('facilityType').value;applyTerrainFields();syncSiteUI();draw()}else syncTerrainFields(false)};
+$('facilityType').onchange=()=>{if(facilityIndex>=0){const old=clone(FACILITIES[facilityIndex]);FACILITIES[facilityIndex].type=$('facilityType').value;applyTerrainFields();if(!validFacilities(FACILITIES,SITE)){FACILITIES[facilityIndex]=old;selectFacility(facilityIndex);$('siteError').textContent='높은 땅(단)과 비탈길은 합쳐서 30개까지입니다.';return}syncSiteUI();draw()}else syncTerrainFields(false)};
 for(const id of ['facilityHeight','facilityDir'])$(id).onchange=()=>{if(facilityIndex>=0){applyTerrainFields();syncSiteUI();draw()}};
 $('facilityDelete').onclick=()=>{if(facilityIndex<0)return;FACILITIES.splice(facilityIndex,1);selectFacility(-1)};
 $('siteFit').onclick=()=>{if(siteDrag)return;siteSession.view=clone(SITE);zoom=.8;draw()};

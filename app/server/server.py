@@ -226,6 +226,9 @@ def validate_site(structure):
     facilities = structure.get('facilities', [{'id':'hill','name':'녹지','type':'green','x':10,'y':65,'w':34,'d':30}])
     if not isinstance(facilities, list) or len(facilities) > 200:
         return False
+    # 높은 땅·비탈길, 두 층 높이 실, 건물 조각의 상한은 화면(app.js)과 같다. 도형 계산이 끝없이 커지지 않게 한다.
+    if sum(isinstance(f, dict) and f.get('type') in ('terrace', 'ramp') for f in facilities) > 30:
+        return False
     ids = set()
     for f in facilities:
         if not isinstance(f, dict) or not text(f.get('id'),99,True) or f['id'] in ids or not text(f.get('name'),60,True) or f.get('type') not in ('field','stands','stairs','schoolpath','walk','road','gate','green','terrace','ramp'):
@@ -266,6 +269,8 @@ def validate_structure(structure):
     building_ids = {b['id'] for b in buildings}
     if len(building_ids) != len(buildings):
         return None
+    if sum(len(b['pieces']) for b in buildings if isinstance(b.get('pieces'), list)) > 400:
+        return None
     conn_ids = set()
     for key, arr in (('buildings', buildings), ('connections', connections)):
         for b in arr:
@@ -289,7 +294,7 @@ def validate_structure(structure):
                 ps = b['pieces']
                 if (key != 'buildings' or not isinstance(ps, list) or not 0 < len(ps) <= 64
                         or not all(isinstance(p, dict) and all(number(p.get(k)) for k in ('x', 'y', 'w', 'd'))
-                                   and p['x'] >= 0 and p['y'] >= 0 and p['w'] > 0 and p['d'] > 0 and p['x'] + p['w'] <= 100.001 and p['y'] + p['d'] <= 100.001 for p in ps)
+                                   and p['x'] >= 0 and p['y'] >= 0 and p['w'] * b['w'] / 100 >= .499 and p['d'] * b['d'] / 100 >= .499 and p['x'] + p['w'] <= 100.001 and p['y'] + p['d'] <= 100.001 for p in ps)
                         or any(min(p['x'] + p['w'], q['x'] + q['w']) - max(p['x'], q['x']) >= .001 and min(p['y'] + p['d'], q['y'] + q['d']) - max(p['y'], q['y']) >= .001
                                for i, p in enumerate(ps) for q in ps[i + 1:])):
                     return None
@@ -359,6 +364,8 @@ def validate_state(data):
         return False
     for key, rooms in interiors.items():
         if not interior_key_ok(key, building_ids, len(structure['connections'])) or not isinstance(rooms, list) or len(rooms) > 100:
+            return False
+        if sum(isinstance(r, dict) and bool(r.get('tall')) for r in rooms) > 8:
             return False
         room_ids = set()
         for r in rooms:

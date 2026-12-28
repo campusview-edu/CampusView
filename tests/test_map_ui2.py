@@ -148,6 +148,29 @@ class Validators(unittest.TestCase):
             ('통로에는 없음', state([building()], connections=[building('link', fs=(1,), pieces=ps, **{'from': 'main', 'to': 'main'})]), False),
         ])
 
+    def test_heavy_shapes_have_a_ceiling_on_both_sides(self):
+        talls = lambda n: state([building()], {'main:1': [room(f'r{i}', f'실{i}', x=i * 5, w=4, tall=True) for i in range(n)]})
+        land = lambda n: state([building()], facilities=[{'id': f't{i}', 'name': '단', 'type': 'terrace', 'x': i, 'y': 0, 'w': 2, 'd': 2, 'h': 3.6} for i in range(n)])
+        stripes = lambda k: [{'x': i * 100 / k, 'y': 0, 'w': 50 / k, 'd': 100} for i in range(k)]
+        many = lambda total: state([building(f'b{i}', x=1, y=1, w=90, d=12, pieces=stripes(min(50, total - 50 * i))) for i in range((total + 49) // 50)])
+        self.check([
+            ('두 층 높이 8개', talls(8), True),
+            ('두 층 높이 9개', talls(9), False),
+            ('높은 땅·비탈 30개', land(30), True),
+            ('31개', land(31), False),
+            ('조각 합계 400', many(400), True),
+            ('조각 합계 401', many(401), False),
+        ])
+
+    def test_slivers_are_refused(self):
+        one = lambda w, d: state([building(w=40, d=20, pieces=[{'x': 0, 'y': 0, 'w': 50, 'd': 100}, {'x': 50, 'y': 0, 'w': w, 'd': d}])])
+        self.check([
+            ('0.5m', one(1.25, 2.5), True),
+            ('폭 0.0001%', one(.0001, 50), False),
+            ('깊이 0.0001%', one(50, .0001), False),
+            ('폭 0.4m', one(1, 50), False),
+        ])
+
 
 GROUND = r"""
 setStructure({ buildings: [{ id: 'main', x: 40, y: 20, w: 30, d: 14, fs: [1, 2], z: 3.6, bf: 1, park: true }, { id: 'old', x: 10, y: 60, w: 30, d: 14, fs: [1, 2], z: 0 }], connections: [],
@@ -267,6 +290,137 @@ class MultiPiece(unittest.TestCase):
     def test_painting_back_a_rectangle_removes_the_pieces(self):
         self.assertIs(self.out['back'], True)
         self.assertFalse(self.out['plain'])
+
+
+# 가짜 WebGL2로 지도를 실제로 열어(open) 실 들여다보기·클릭 판정까지 돌린다. 마지막으로 올린 꼭짓점을 적어 둔다.
+SCENE = r"""
+let uploaded = null;
+const gl = new Proxy({}, { get: (_, k) => /^[A-Z0-9_]+$/.test(k) ? k : (...a) => { if (k === 'bufferData') uploaded = a[1]; return k === 'getShaderParameter' ? true : {}; } });
+const el = id => ({ id, checked: true, hidden: false, dataset: {}, style: {}, clientWidth: 800, clientHeight: 600, classList: { add() {}, remove() {}, toggle() {} }, parentElement: { classList: { add() {}, remove() {} } }, addEventListener() {}, querySelector: () => null, getContext: () => id === 'gl3d' ? gl : { clearRect() {}, drawImage() {} } });
+const els = {};
+Object.assign(globalThis, { document: { getElementById: id => els[id] || (els[id] = el(id)), createElement: el }, ResizeObserver: class { observe() {} }, requestAnimationFrame: () => 1, fetch: () => new Promise(() => {}),
+  devicePixelRatio: 1, esc: s => String(s), filtered: () => [], floor: '1' });
+"""
+
+RAISED_ROOM = SCENE + r"""
+setStructure({ buildings: [{ id: 'main', x: 20, y: 20, w: 30, d: 14, fs: [1, 2], z: 3.6 }], connections: [], facilities: [] });
+setInteriors({ 'main:1': [{ id: 'a', name: '1-1반', type: 'classroom', x: 0, y: 0, w: 50, d: 100 }] });
+const M = load3d(); M.open(); uploaded = null;
+const entered = M.enterRoom('main|1|a');
+console.log(JSON.stringify({ entered, y: ys(Array.from(uploaded), M.stride), floor: M.floorY(1) }));
+"""
+
+NOTCH_PICK = SCENE + r"""
+// ㄱ자(팔 두 개)의 빈 자리에 작은 건물이 있다. ㄱ자 쪽 1층이 더 높아 시선이 그 바닥 높이를 먼저 지난다.
+setStructure({ buildings: [
+  { id: 'ell', x: 20, y: 20, w: 40, d: 36, fs: [1, 2], z: 3.6, pieces: [{ x: 0, y: 0, w: 100, d: 16.6667 }, { x: 0, y: 16.6667, w: 15, d: 83.3333 }] },
+  { id: 'hut', x: 38, y: 36, w: 12, d: 12, fs: [1, 2] }], connections: [], facilities: [] });
+setInteriors({ 'hut:1': [{ id: 'h', name: '창고', type: 'other', x: 0, y: 0, w: 100, d: 100 }] });
+const M = load3d(); M.open(); M.setCut(true);
+const view = { yaw: 0, pitch: 1.5, dist: 80, tx: 44, ty: M.floorY(1), tz: 42 };
+console.log(JSON.stringify({ key: M.roomAt(view, 0, 0, 1) }));
+"""
+
+SHAPES = r"""
+globalThis.floor = 'all';
+const M = load3d(), S = M.stride, out = {};
+const L = { id: 'ell', x: 20, y: 20, w: 40, d: 32, fs: [1, 2], pieces: [{ x: 0, y: 0, w: 100, d: 37.5 }, { x: 60, y: 37.5, w: 40, d: 62.5 }] };
+BLDGS = [L];
+// 위 막대(ㄱ자의 가로획) 전체를 쓰는 두 층 높이 실
+setInteriors({ 'ell:1': [{ id: 't', name: '강당', type: 'other', x: 0, y: 0, w: 100, d: 37.5, tall: true }], 'ell:2': [] });
+const up = M.floorGeo(L, 2, false), y = M.floorY(2);
+const slabAt = (x, z) => tops(up, S, x, z).some(v => v > y - .01 && v < y + .02);
+out.slab = [slabAt(30, 31.9), slabAt(30, 26)];
+// 벽 자리(y=32 안쪽 0.25) 위에는 난간을 세우지 않는다: 난간 윗면은 바닥에서 1m
+out.rail = tops(up, S, 30, 32).some(v => Math.abs(v - (y + 1)) < .01) || tops(up, S, 30, 31.75).some(v => Math.abs(v - (y + 1)) < .01);
+// 잘라 보기: 남쪽을 보는 벽이 둘(y=32와 y=52)일 때 실에 가까운 벽이 기준
+const q = { x: 20, z: 20, w: 40, d: 12 }, south = Math.PI * 0, cut = b => M.roomCut({ b, q, f: 1, high: false }, south, 1).Q;
+BLDGS = [L, { id: 'box', x: 20, y: 20, w: 40, d: 12, fs: [1] }];
+out.cut = [cut(L), cut(BLDGS[1])];
+// 옥상 계단실 머리는 좁은 팔 밖으로 넘치지 않는다
+const thin = { id: 'thin', x: 20, y: 20, w: 40, d: 32, fs: [1], pieces: [{ x: 0, y: 0, w: 100, d: 25 }, { x: 0, y: 25, w: 5, d: 75 }] };
+BLDGS = [thin];
+setInteriors({ 'thin:1': [{ id: 's', name: '계단', type: 'stairs', x: 0, y: 60, w: 5, d: 20 }] });
+const roof = M.partGeo(thin, false).roof.a, high = M.floorY(2) + 1.5, xs = [];
+for (let i = 0; i < roof.length; i += S) if (roof[i + 1] > high) xs.push(roof[i]);
+out.head = [Math.min(...xs), Math.max(...xs)];
+// 포장 높이: 둘러싼 사각형 가운데가 빈 자리여도 건물이 선 땅 높이에 깐다
+setStructure({ buildings: [{ id: 'ell', x: 20, y: 20, w: 40, d: 36, fs: [1], z: 3.6, pieces: [{ x: 0, y: 0, w: 100, d: 16.6667 }, { x: 0, y: 16.6667, w: 15, d: 83.3333 }] }], connections: [],
+  facilities: [{ id: 'a', name: '단', type: 'terrace', x: 10, y: 10, w: 60, d: 18, h: 3.6 }, { id: 'b', name: '단2', type: 'terrace', x: 10, y: 28, w: 18, d: 40, h: 3.6 }] });
+setInteriors({});
+out.paver = tops(M.groundGeo().a, S, 40, 19).some(v => Math.abs(v - 3.64) < .001);
+console.log(JSON.stringify(out));
+"""
+
+PAINT = r"""
+globalThis.floor = 'all';
+let writes = 0, hit = 0;
+const rects = [], els = {};
+const $ = id => els[id] ||= id === 'shapeGrid' ? { set innerHTML(v) { writes++; rects.length = 0; for (const m of v.matchAll(/<rect [^>]*class="([^"]*)"/g)) rects.push({ cls: m[1], setAttribute(k, x) { if (k === 'class') this.cls = x; }, firstChild: {} }); }, get children() { return rects; }, setAttribute() {} } : { value: '', textContent: '', showModal() {}, close() {} };
+Object.assign(globalThis, { $, layoutSession: {}, mode: 2, layoutIndex: 0, NAMES: {}, requireEditor: () => true, toast: () => {}, document: { elementFromPoint: () => ({ dataset: { cell: String(hit) } }) } });
+vm.runInThisContext(pick('let shapeEdit=null', "$('shapeGrid').onpointerdown").replace(/^let shapeEdit/, 'var shapeEdit'));
+const out = {};
+const open = b => { BLDGS = [b]; openShape(); return shapeEdit; };
+SITE = { x: -100, y: -100, w: 300, d: 300 };
+const big = open({ id: 'big', x: -80, y: -80, w: 260, d: 260, fs: [1] });
+out.big = [big.cells.length, big.step];
+SITE = { x: 0, y: 0, w: 100, d: 100 };
+const s = open({ id: 'small', x: 20, y: 20, w: 16, d: 8, fs: [1] });
+writes = 0;
+const off = s.cells.map((c, i) => c.on || c.blocked ? -1 : i).filter(i => i >= 0).slice(0, 5);
+off.forEach((i, k) => { hit = i; paintShape({}, k === 0); });
+out.drag = [writes, off.map(i => shapeEdit.cells[i].on), off.map(i => rects[i].cls)];
+// 2D에서 끌어 옮긴 건물처럼 좌표가 둘째 자리보다 잘아도, 칠한 모양은 검증을 통과한다
+out.fine = [[10.005, 10.0049], [33.33333, 21.66666]].map(([x, y]) => {
+  const shape = shapeOf([{ x, y, w: 20, d: 8 }, { x, y: y + 8, w: 6.0001, d: 7.3333 }]);
+  return validStructure({ buildings: [{ id: 'a', fs: [1], ...shape }], connections: [] });
+});
+console.log(JSON.stringify(out));
+"""
+
+
+LOOK_IN = SCENE + r"""
+const M = load3d(), S = M.stride, b = { id: 'box', x: 20, y: 20, w: 30, d: 24, fs: [1, 2] }, out = [];
+BLDGS = [b];
+setInteriors({ 'box:1': [{ id: 'h', name: '강당', type: 'other', x: 0, y: 0, w: 100, d: 100, tall: true }] });
+M.open(); uploaded = null; M.enterRoom('box|1|h');
+const a = Array.from(uploaded), q = { x: 20, z: 20, w: 30, d: 24 }, o = { b, q, f: 1, high: true };
+// 네 방향에서 볼 때 앞쪽 벽 자리(바깥선에서 0.6 안)의 위쪽이 잘리지 않고 남는 꼭짓점 수
+for (const [yaw, near] of [[0, (x, z) => z > 43.4], [Math.PI / 2, x => x > 49.4], [Math.PI, (x, z) => z < 20.6], [-Math.PI / 2, x => x < 20.6]]) {
+  const { Q, W } = M.roomCut(o, yaw, 1); let left = 0;
+  for (let i = 0; i < a.length; i += S) { const x = a[i], y = a[i + 1], z = a[i + 2]; if (y > M.floorY(1) + 3.2 && near(x, z) && !((Q[0] * x > Q[1] || Q[2] * z > Q[3]) && y > W[0])) left++; }
+  out.push(left);
+}
+console.log(JSON.stringify(out));
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 입체 3D 시험을 건너뜁니다.')
+class ReviewBeforeMerge(unittest.TestCase):
+    def test_no_wall_strip_floats_in_front_of_a_two_storey_room(self):
+        self.assertEqual(run_node(LOOK_IN), [0, 0, 0, 0])
+
+    def test_looking_into_a_room_of_a_raised_building_keeps_its_height(self):
+        out = run_node(RAISED_ROOM)
+        self.assertTrue(out['entered'])
+        self.assertGreater(out['y'][0], out['floor'] + 3.6 - .5)
+
+    def test_the_empty_corner_of_an_ell_does_not_swallow_clicks(self):
+        self.assertEqual(run_node(NOTCH_PICK)['key'], 'hut|1|h')
+
+    def test_shape_details_follow_the_pieces_not_the_outer_box(self):
+        out = run_node(SHAPES)
+        self.assertEqual(out['slab'], [True, False])
+        self.assertFalse(out['rail'])
+        self.assertEqual(out['cut'][0], out['cut'][1])
+        self.assertTrue(20 - .3 <= out['head'][0] and out['head'][1] <= 22 + .3, out['head'])
+        self.assertTrue(out['paver'])
+
+    def test_painting_is_bounded_and_keeps_fine_coordinates(self):
+        out = run_node(PAINT)
+        self.assertLessEqual(out['big'][0], 4000)
+        self.assertEqual(out['drag'], [0, [True] * 5, ['on'] * 5])
+        self.assertEqual(out['fine'], [True, True])
 
 
 HALL = r"""

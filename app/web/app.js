@@ -61,7 +61,7 @@ const DEFAULT_FACILITIES=[{id:'hill',type:'green',name:'녹지',x:10,y:65,w:34,d
 let siteSession=null;
 let SITE={...DEFAULT_SITE},FACILITIES=JSON.parse(JSON.stringify(DEFAULT_FACILITIES));
 function validSite(v){return !!v&&['x','y','w','d'].every(k=>Number.isFinite(v[k]))&&v.x>=-100&&v.y>=-100&&v.x<=0&&v.y<=0&&v.w>=100&&v.d>=100&&v.w<=300&&v.d<=300&&v.x+v.w>=100&&v.y+v.d>=100&&v.x+v.w<=200&&v.y+v.d<=200}
-function validFacilities(arr,site){return Array.isArray(arr)&&arr.length<=200&&new Set(arr.map(f=>f?.id)).size===arr.length&&arr.every(f=>f&&typeof f.id==='string'&&f.id.length>0&&f.id.length<100&&typeof f.name==='string'&&f.name.trim().length>0&&f.name.length<=60&&Object.hasOwn(FACILITY_TYPES,f.type)&&(f.type!=='terrace'&&f.type!=='ramp'||Number.isFinite(f.h)&&f.h>0&&f.h<=36)&&(f.type!=='ramp'||['n','s','e','w'].includes(f.dir))&&['x','y','w','d'].every(k=>Number.isFinite(f[k]))&&f.w>=1&&f.d>=1&&f.x>=site.x&&f.y>=site.y&&f.x+f.w<=site.x+site.w&&f.y+f.d<=site.y+site.d)}
+function validFacilities(arr,site){return Array.isArray(arr)&&arr.length<=200&&arr.filter(f=>f?.type==='terrace'||f?.type==='ramp').length<=30&&new Set(arr.map(f=>f?.id)).size===arr.length&&arr.every(f=>f&&typeof f.id==='string'&&f.id.length>0&&f.id.length<100&&typeof f.name==='string'&&f.name.trim().length>0&&f.name.length<=60&&Object.hasOwn(FACILITY_TYPES,f.type)&&(f.type!=='terrace'&&f.type!=='ramp'||Number.isFinite(f.h)&&f.h>0&&f.h<=36)&&(f.type!=='ramp'||['n','s','e','w'].includes(f.dir))&&['x','y','w','d'].every(k=>Number.isFinite(f[k]))&&f.w>=1&&f.d>=1&&f.x>=site.x&&f.y>=site.y&&f.x+f.w<=site.x+site.w&&f.y+f.d<=site.y+site.d)}
 function viewSite(){return siteSession?.view??SITE}
 function siteScale(){const v=viewSite();return Math.min(100/v.w,100/v.d)}
 let DEFAULT_STRUCTURE=clone(MINIMAL_STRUCTURE);   // acceptServerState가 서버의 defaultStructure로 바꿉니다.
@@ -115,7 +115,7 @@ const PART_ID_RE=/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/,RESERVED_IDS=['outside','unk
 const partIdOk=v=>typeof v==='string'&&PART_ID_RE.test(v)&&!RESERVED_IDS.includes(v)&&!/^conn-\d+$/.test(v);
 // 실내 키: '<건물 id>:<층>' 또는 'conn-<통로 번호>:<층>'. 건물·통로는 구조(st)에 있어야 합니다(서버 interior_key_ok와 같은 규칙).
 function validInteriorKey(k,st=structure()){const i=typeof k==='string'?k.lastIndexOf(':'):-1;if(i<0)return false;const id=k.slice(0,i),fl=k.slice(i+1);if(!/^(-[1-9]\d?|[1-9]\d?)$/.test(fl))return false;const f=+fl,c=/^conn-(0|[1-9]\d{0,5})$/.exec(id);if(c)return +c[1]<st.connections.length&&f>=1&&f<=LIMITS.maxFloor;return st.buildings.some(b=>b.id===id)&&validFloor(f)}
-function validInteriors(v,st=structure()){return !!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length<=LIMITS.maxInteriorKeys&&Object.entries(v).every(([k,rs])=>validInteriorKey(k,st)?Array.isArray(rs)&&rs.length<=100&&new Set(rs.map(r=>r?.id)).size===rs.length&&rs.every(validRoom):false)}
+function validInteriors(v,st=structure()){return !!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length<=LIMITS.maxInteriorKeys&&Object.entries(v).every(([k,rs])=>validInteriorKey(k,st)?Array.isArray(rs)&&rs.length<=100&&rs.filter(r=>r?.tall).length<=8&&new Set(rs.map(r=>r?.id)).size===rs.length&&rs.every(validRoom):false)}
 function defaultRooms(b,f){if(f===ROOF){const top=Math.max(0,...(BLDGS.find(x=>x.id===b)?.fs??[]));if(!top)return [];const stairs=defaultRooms(b,top).filter(r=>r.type==='stairs');return stairs.map((r,i)=>({...r,id:'roof-stairs-'+i,name:(stairs.length<=2?(i===0?'서편':'동편'):(i+1)+'번')+' 옥탑 계단실'}));}const names=ROOMS[b]?.[f];if(!names)return [];return [{id:'corridor',name:'복도',type:'corridor',x:0,y:67,w:100,d:33},...names.map((name,i)=>({id:'room-'+i,name,type:/계단/.test(name)?'stairs':/화장실/.test(name)?'restroom':/통로|현관/.test(name)?'corridor':/교무|교장|행정|숙직/.test(name)?'office':'classroom',x:100*i/names.length,y:0,w:100/names.length,d:67}))]}
 function roomsFor(b,f){return INTERIORS[roomKey(b,f)]??defaultRooms(b,f)}
 // ---------------------------------------------------------------- 건물 모양과 높이(선택 설정). 값이 없는 자료는 전과 똑같이 직사각형·한 층 높이입니다.
@@ -150,7 +150,8 @@ function rectsConnected(rs){
 }
 // 겹치지 않는 사각형들 → 건물 자료. 사각형 하나가 되면 pieces를 두지 않습니다.
 function shapeOf(rs){
- const round=v=>Math.round(v*100)/100,fine=v=>Math.round(v*1e4)/1e4,x=round(Math.min(...rs.map(r=>r.x))),y=round(Math.min(...rs.map(r=>r.y))),w=round(Math.max(...rs.map(r=>r.x+r.w))-x),d=round(Math.max(...rs.map(r=>r.y+r.d))-y);
+ // 둘러싼 사각형은 바깥쪽으로 둘째 자리에 맞춥니다. 반올림하면 조각이 밖으로 나가 거절될 수 있습니다.
+ const down=v=>Math.floor(v*100+1e-6)/100,up=v=>Math.ceil(v*100-1e-6)/100,fine=v=>Math.round(v*1e4)/1e4,x=down(Math.min(...rs.map(r=>r.x))),y=down(Math.min(...rs.map(r=>r.y))),w=Math.round((up(Math.max(...rs.map(r=>r.x+r.w)))-x)*100)/100,d=Math.round((up(Math.max(...rs.map(r=>r.y+r.d)))-y)*100)/100;
  return {x,y,w,d,...(rs.length>1?{pieces:rs.map(r=>({x:fine((r.x-x)/w*100),y:fine((r.y-y)/d*100),w:fine(r.w/w*100),d:fine(r.d/d*100)}))}:{})};
 }
 const rectIn=(b,r)=>({x:b.x+b.w*r.x/100,y:b.y+b.d*r.y/100,w:b.w*r.w/100,d:b.d*r.d/100});
@@ -183,6 +184,7 @@ const rectsOverlap=(a,b,m=.01)=>a.x<b.x+b.w-m&&b.x<a.x+a.w-m&&a.y<b.y+b.d-m&&b.y
 function tallConflict(b,f,r){
  if(r.type==='door'||!BLDGS.includes(b))return '';
  if(b.pieces&&cutRects([r],b.pieces).some(s=>s.w>.05&&s.d>.05))return '건물 모양 밖에는 공간을 둘 수 없습니다.';
+ if(r.tall&&roomsFor(b.id,f).filter(o=>o.tall&&o.id!==r.id).length>=8)return '두 층 높이 실은 한 층에 8개까지입니다.';
  const hole=voidRooms(b,f).find(v=>rectsOverlap(v,r));
  if(hole)return `아래층의 두 층 높이 실 「${hole.name}」 위에는 바닥이 없어 공간을 둘 수 없습니다.`;
  if(!r.tall||f===ROOF||!partFloors(b).includes(upperFloor(f)))return '';
@@ -202,11 +204,11 @@ function connHasRoof(c){const ends=[c.from,c.to].map(id=>BLDGS.find(b=>b.id===id
 function inferConnEnds(){const live=BLDGS.filter(b=>!b.deleted),touch=(c,b)=>c.x<=b.x+b.w+.01&&b.x<=c.x+c.w+.01&&c.y<=b.y+b.d+.01&&b.y<=c.y+c.d+.01;for(const id of new Set(CONNS.map(c=>c.id))){const segs=CONNS.filter(c=>c.id===id);if(segs.some(c=>c.from!==undefined))continue;const ends=live.filter(b=>segs.some(c=>!c.deleted&&touch(c,b)));if(ends.length===2)for(const c of segs){c.from=ends[0].id;c.to=ends[1].id}}}
 function syncBuildingNames(){rebuildNames();for(const id of ['building','cb']){const el=$(id),old=el.value;el.innerHTML=(id==='building'?'<option value="all">전체 캠퍼스</option>':'')+Object.entries(NAMES).filter(([v])=>(![...BLDGS,...CONNS].some(b=>b.id===v)||[...BLDGS,...CONNS].some(b=>b.id===v&&!b.deleted))).map(([v,t])=>`<option value="${v}">${esc(t)}</option>`).join('');el.value=(Object.hasOwn(NAMES,old)&&(![...BLDGS,...CONNS].some(b=>b.id===old)||[...BLDGS,...CONNS].some(b=>b.id===old&&!b.deleted)))||old==='all'?old:id==='building'?'all':'unknown';}}
 function structure(){return clone({buildings:BLDGS,connections:CONNS,site:SITE,facilities:FACILITIES})}
-// 건물 조각(선택): 건물 사각형(x·y·w·d) 안의 %. 서로 겹치지 않는 1~64개.
-function validPieces(p){return Array.isArray(p)&&p.length>0&&p.length<=64&&p.every(r=>!!r&&typeof r==='object'&&['x','y','w','d'].every(k=>Number.isFinite(r[k]))&&r.x>=0&&r.y>=0&&r.w>0&&r.d>0&&r.x+r.w<=100.001&&r.y+r.d<=100.001)&&p.every((r,i)=>p.slice(i+1).every(o=>Math.min(r.x+r.w,o.x+o.w)-Math.max(r.x,o.x)<.001||Math.min(r.y+r.d,o.y+o.d)-Math.max(r.y,o.y)<.001))}
-function validPart(b,site,ids,isConn){return !!b&&typeof b==='object'&&(b.name===undefined||typeof b.name==='string'&&b.name.trim().length>0&&b.name.length<=60)&&(b.deleted===undefined||typeof b.deleted==='boolean')&&['x','y','w','d'].every(k=>Number.isFinite(b[k]))&&b.x>=site.x&&b.y>=site.y&&b.w>=1&&b.d>=1&&b.x+b.w<=site.x+site.w&&b.y+b.d<=site.y+site.d&&Array.isArray(b.fs)&&b.fs.length>0&&b.fs.length<=LIMITS.maxFloor&&b.fs.every((f,j)=>Number.isInteger(f)&&f>=1&&f<=LIMITS.maxFloor&&(j===0||f===b.fs[j-1]+1))&&(b.bf===undefined||!isConn&&Number.isInteger(b.bf)&&b.bf>=0&&b.bf<=LIMITS.maxBasement)&&(b.z===undefined||!isConn&&Number.isFinite(b.z)&&b.z>=0&&b.z<=36)&&(b.park===undefined||!isConn&&typeof b.park==='boolean')&&(b.pieces===undefined||!isConn&&validPieces(b.pieces))&&(!isConn||partIdOk(b.id)&&!ids.has(b.id)&&(b.from===undefined)===(b.to===undefined)&&(b.from===undefined||typeof b.from==='string'&&typeof b.to==='string'&&ids.has(b.from)&&ids.has(b.to)&&b.from!==b.to))}
+// 건물 조각(선택): 건물 사각형(x·y·w·d) 안의 %. 서로 겹치지 않는 1~64개(학교 전체 400개), 폭·깊이 0.5 이상.
+function validPieces(p,w,d){return Array.isArray(p)&&p.length>0&&p.length<=64&&p.every(r=>!!r&&typeof r==='object'&&['x','y','w','d'].every(k=>Number.isFinite(r[k]))&&r.x>=0&&r.y>=0&&r.w*w/100>=.499&&r.d*d/100>=.499&&r.x+r.w<=100.001&&r.y+r.d<=100.001)&&p.every((r,i)=>p.slice(i+1).every(o=>Math.min(r.x+r.w,o.x+o.w)-Math.max(r.x,o.x)<.001||Math.min(r.y+r.d,o.y+o.d)-Math.max(r.y,o.y)<.001))}
+function validPart(b,site,ids,isConn){return !!b&&typeof b==='object'&&(b.name===undefined||typeof b.name==='string'&&b.name.trim().length>0&&b.name.length<=60)&&(b.deleted===undefined||typeof b.deleted==='boolean')&&['x','y','w','d'].every(k=>Number.isFinite(b[k]))&&b.x>=site.x&&b.y>=site.y&&b.w>=1&&b.d>=1&&b.x+b.w<=site.x+site.w&&b.y+b.d<=site.y+site.d&&Array.isArray(b.fs)&&b.fs.length>0&&b.fs.length<=LIMITS.maxFloor&&b.fs.every((f,j)=>Number.isInteger(f)&&f>=1&&f<=LIMITS.maxFloor&&(j===0||f===b.fs[j-1]+1))&&(b.bf===undefined||!isConn&&Number.isInteger(b.bf)&&b.bf>=0&&b.bf<=LIMITS.maxBasement)&&(b.z===undefined||!isConn&&Number.isFinite(b.z)&&b.z>=0&&b.z<=36)&&(b.park===undefined||!isConn&&typeof b.park==='boolean')&&(b.pieces===undefined||!isConn&&validPieces(b.pieces,b.w,b.d))&&(!isConn||partIdOk(b.id)&&!ids.has(b.id)&&(b.from===undefined)===(b.to===undefined)&&(b.from===undefined||typeof b.from==='string'&&typeof b.to==='string'&&ids.has(b.from)&&ids.has(b.to)&&b.from!==b.to))}
 // 구조 검증(서버 validate_structure와 같은 규칙): 건물 1개 이상(maxBuildings까지)·id 중복 없음, 통로 0개 이상(maxConnections까지)·양 끝은 있는 건물.
-function validStructure(v){if(!v)return false;const site=v.site??DEFAULT_SITE,bs=v.buildings,cs=v.connections;if(!validSite(site)||!validFacilities(v.facilities??DEFAULT_FACILITIES,site))return false;if(!Array.isArray(bs)||bs.length<1||bs.length>LIMITS.maxBuildings||!Array.isArray(cs)||cs.length>LIMITS.maxConnections)return false;if(!bs.every(b=>b&&typeof b==='object'&&partIdOk(b.id)))return false;const ids=new Set(bs.map(b=>b.id));return ids.size===bs.length&&bs.every(b=>validPart(b,site,ids,false))&&cs.every(c=>validPart(c,site,ids,true))}
+function validStructure(v){if(!v)return false;const site=v.site??DEFAULT_SITE,bs=v.buildings,cs=v.connections;if(Array.isArray(bs)&&bs.reduce((n,b)=>n+(Array.isArray(b?.pieces)?b.pieces.length:0),0)>400)return false;if(!validSite(site)||!validFacilities(v.facilities??DEFAULT_FACILITIES,site))return false;if(!Array.isArray(bs)||bs.length<1||bs.length>LIMITS.maxBuildings||!Array.isArray(cs)||cs.length>LIMITS.maxConnections)return false;if(!bs.every(b=>b&&typeof b==='object'&&partIdOk(b.id)))return false;const ids=new Set(bs.map(b=>b.id));return ids.size===bs.length&&bs.every(b=>validPart(b,site,ids,false))&&cs.every(c=>validPart(c,site,ids,true))}
 function setStructure(v){SITE=clone(v.site??DEFAULT_SITE);FACILITIES=clone(v.facilities??DEFAULT_FACILITIES);const base=id=>DEFAULT_STRUCTURE.buildings.find(d=>d.id===id);BLDGS=v.buildings.map(b=>({id:b.id,...(b.deleted?{deleted:true}:{}),...(b.name?{name:b.name}:{}),fill:base(b.id)?.fill??'#E5EFFB',x:b.x,y:b.y,w:b.w,d:b.d,fs:[...b.fs],bf:bfOf(b),...(b.z?{z:b.z}:{}),...(b.park?{park:true}:{}),...(b.pieces?{pieces:b.pieces.map(p=>({x:p.x,y:p.y,w:p.w,d:p.d}))}:{})}));CONNS=v.connections.map(b=>({id:b.id,...(b.deleted?{deleted:true}:{}),...(b.name?{name:b.name}:{}),...(b.from!==undefined?{from:b.from,to:b.to}:{}),x:b.x,y:b.y,w:b.w,d:b.d,fs:[...b.fs]}));inferConnEnds();syncBuildingNames()}
 function snapshot(){return {cameras:clone(cameras),structure:structure(),interiors:clone(INTERIORS)}}
 function restoreSnapshot(v){cameras=clone(v.cameras);setStructure(v.structure);setInteriors(v.interiors??{})}
@@ -459,7 +461,7 @@ function moveCorridorCameras(records,moved){return records.map(c=>{
  const best=(containing.length?containing:candidates).slice().sort((a,b)=>Math.hypot(c.x-a.old.x-a.old.w/2,c.y-a.old.y-a.old.d/2)-Math.hypot(c.x-b.old.x-b.old.w/2,c.y-b.old.y-b.old.d/2))[0];
  return transformCameras([c],best.old,best.next)[0];
 })}
-function applyLayout(b){const entries=[...BLDGS,...CONNS],old=entries[layoutIndex],v=structure();const key=layoutIndex<BLDGS.length?'buildings':'connections',i=key==='buildings'?layoutIndex:layoutIndex-BLDGS.length;v[key][i]=b;
+function applyLayout(b){if(b.pieces&&!validPieces(b.pieces,b.w,b.d)){$('layoutError').textContent='건물을 이만큼 줄이면 모양 조각이 0.5m보다 좁아집니다. 더 크게 하거나 모양을 먼저 다시 칠하세요.';return false}const entries=[...BLDGS,...CONNS],old=entries[layoutIndex],v=structure();const key=layoutIndex<BLDGS.length?'buildings':'connections',i=key==='buildings'?layoutIndex:layoutIndex-BLDGS.length;v[key][i]=b;
  let moved=[];
  const reshaped=['x','y','w','d'].some(k=>old[k]!==b[k]);
  if(key==='buildings'&&reshaped){try{moved=followCorridors(v,old,b)}catch(e){$('layoutError').textContent=e.message;return false}}
@@ -823,6 +825,7 @@ $('solidPanel').onchange=e=>{
 };
 // ---- 건물 모양 칠하기: 격자 칸을 칠해 직사각형 여러 조각으로 된 건물(ㄱ자 등)을 만듭니다.
 let shapeEdit=null;
+const SHAPE_CELLS=4000,SHAPE_STEPS=[2,4,8,16,32];
 // 칠한 모양(겹치지 않는 지도 좌표 사각형들)을 건물에 반영합니다. 실·출입구·CCTV는 지도 위 자리를 지킵니다. 못 하면 이유 문장을 돌려줍니다.
 function reshapeBuilding(b,rects){
  if(!rects.length)return '한 칸 이상 칠해 주세요.';
@@ -845,6 +848,8 @@ function reshapeBuilding(b,rects){
   });
  }
  if(lost.length)return `없애려는 칸에 공간이 있습니다: ${lost.slice(0,4).join(', ')}${lost.length>4?` 외 ${lost.length-4}개`:''}. 실내 편집에서 먼저 옮기거나 지우세요.`;
+ if(shape.pieces&&!validPieces(shape.pieces,shape.w,shape.d))return '폭이 0.5m보다 좁은 조각이 생깁니다. 칸을 더 넓게 칠해 주세요.';
+ if(BLDGS.reduce((n,o)=>n+(o.id===b.id?shape.pieces?.length??0:o.pieces?.length??0),0)>400)return '학교 전체의 건물 조각이 400개를 넘습니다. 모양을 단순하게 해 주세요.';
  const v=structure();v.buildings[v.buildings.findIndex(o=>o.id===b.id)]=next;
  const interiors={...INTERIORS,...rooms};
  if(!validStructure(v))return '건물이 부지 안에 있어야 합니다.';
@@ -858,9 +863,11 @@ function reshapeBuilding(b,rects){
 }
 // 격자 선: 건물 왼쪽 위에서 step 간격 + 지금 조각의 경계. 둘레에 16m 여유를 둡니다.
 function shapeGrid(b,step){
- const rs=footprint(b),lines=(o,size,lo,hi,edges)=>{const from=Math.max(lo,b[o]-16),to=Math.min(hi,b[o]+b[size]+16),out=[from,to,...edges];for(let v=b[o]-Math.floor((b[o]-from)/step)*step;v<to;v+=step)out.push(v);
+ const rs=footprint(b),lines=(o,size,lo,hi,edges)=>{const from=Math.max(lo,b[o]-16),to=Math.min(hi,b[o]+b[size]+16),out=[...edges],add=v=>{if(!edges.some(e=>Math.abs(e-v)<.5))out.push(v)};add(from);add(to);for(let v=b[o]-Math.floor((b[o]-from)/step)*step;v<to;v+=step)add(v);
   return out.map(v=>Math.round(v*1e4)/1e4).sort((p,q)=>p-q).filter((v,i,l)=>!i||v-l[i-1]>.05)};
  const xs=lines('x','w',SITE.x,SITE.x+SITE.w,rs.flatMap(r=>[r.x,r.x+r.w])),ys=lines('y','d',SITE.y,SITE.y+SITE.d,rs.flatMap(r=>[r.y,r.y+r.d]));
+ // 칸이 너무 많으면 화면이 멈춥니다. 더 큰 칸 크기를 고르게 null을 돌려줍니다.
+ if(step<SHAPE_STEPS.at(-1)&&(xs.length-1)*(ys.length-1)>SHAPE_CELLS)return null;
  const others=[...BLDGS.filter(o=>!o.deleted&&o.id!==b.id).flatMap(footprint),...CONNS.filter(c=>!c.deleted)];
  const used=[...b.fs,...basementList(b),ROOF].flatMap(f=>roomsFor(b.id,f).filter(r=>r.type!=='door').map(r=>rectIn(b,r)));
  const cells=[];
@@ -881,18 +888,20 @@ function cellRects(cells){
 function openShape(){
  if(!layoutSession||!requireEditor())return;
  const b=mode===4?solidSelected():BLDGS[layoutIndex];if(!b||b.deleted)return toast('모양을 바꿀 건물을 먼저 고르세요(통로는 안 됩니다).');
- shapeEdit={id:b.id,step:4,...shapeGrid(b,4),paint:null};$('shapeStep').value='4';$('shapeTitle').textContent=`${NAMES[b.id]} 모양 칠하기`;$('shapeError').textContent='';drawShape();$('shapeDialog').showModal();
+ let step=4,grid=shapeGrid(b,step);while(!grid)grid=shapeGrid(b,step=SHAPE_STEPS[SHAPE_STEPS.indexOf(step)+1]);
+ shapeEdit={id:b.id,step,...grid,paint:null};$('shapeStep').value=String(step);$('shapeTitle').textContent=`${NAMES[b.id]} 모양 칠하기`;$('shapeError').textContent='';drawShape();$('shapeDialog').showModal();
 }
 function drawShape(){
  const {xs,ys,cells}=shapeEdit,x=xs[0],y=ys[0],w=xs[xs.length-1]-x,d=ys[ys.length-1]-y;
  $('shapeGrid').setAttribute('viewBox',`${x} ${y} ${w} ${d}`);
- $('shapeGrid').innerHTML=cells.map((c,n)=>`<rect data-cell="${n}" x="${c.x}" y="${c.y}" width="${c.w}" height="${c.d}" class="${c.on?'on':c.blocked?'blocked':''}"><title>${c.blocked?'다른 건물·통로가 있는 칸':c.used?'공간(실)이 있는 칸':c.on?'건물':'빈 칸'}</title></rect>`).join('')+cells.filter(c=>c.used).map(c=>`<circle cx="${c.x+c.w/2}" cy="${c.y+c.d/2}" r="${Math.min(.45,c.w/4,c.d/4)}"/>`).join('');
+ $('shapeGrid').innerHTML=cells.map((c,n)=>`<rect data-cell="${n}" x="${c.x}" y="${c.y}" width="${c.w}" height="${c.d}" class="${c.on?'on':c.blocked?'blocked':''}"><title>${c.blocked?'다른 건물·통로가 있는 칸':c.used?'공간(실)이 있는 칸':'칸'}</title></rect>`).join('')+cells.filter(c=>c.used).map(c=>`<circle cx="${c.x+c.w/2}" cy="${c.y+c.d/2}" r="${Math.min(.45,c.w/4,c.d/4)}"/>`).join('');
 }
 function paintShape(e,start){
  const n=document.elementFromPoint(e.clientX,e.clientY)?.dataset?.cell,c=shapeEdit?.cells[n];if(!c)return;
  if(start)shapeEdit.paint=!c.on;
  if(shapeEdit.paint===null||c.on===shapeEdit.paint||shapeEdit.paint&&c.blocked)return;
- c.on=shapeEdit.paint;drawShape();
+ // 끄는 동안에는 그 칸만 바꿉니다(격자 전체를 다시 만들지 않습니다).
+ c.on=shapeEdit.paint;$('shapeGrid').children[n].setAttribute('class',c.on?'on':c.blocked?'blocked':'');
 }
 function applyShape(){
  const b=BLDGS.find(o=>o.id===shapeEdit?.id);if(!b)return;
@@ -905,7 +914,7 @@ $('shapeGrid').onpointerdown=e=>{if(!shapeEdit)return;e.preventDefault();$('shap
 $('shapeGrid').onpointermove=e=>{if(shapeEdit&&shapeEdit.paint!==null)paintShape(e)};
 $('shapeGrid').onpointerup=$('shapeGrid').onpointercancel=()=>{if(shapeEdit)shapeEdit.paint=null};
 // 칸 크기를 바꾸면 지금 칠한 모양을 새 격자로 옮깁니다.
-$('shapeStep').onchange=()=>{const b=BLDGS.find(o=>o.id===shapeEdit?.id);if(!b)return;const painted=cellRects(shapeEdit.cells),next=shapeGrid(b,+$('shapeStep').value),over=(c,r)=>c.x+c.w/2>r.x&&c.x+c.w/2<r.x+r.w&&c.y+c.d/2>r.y&&c.y+c.d/2<r.y+r.d;for(const c of next.cells)c.on=!c.blocked&&painted.some(r=>over(c,r));Object.assign(shapeEdit,next,{step:+$('shapeStep').value});drawShape()};
+$('shapeStep').onchange=()=>{const b=BLDGS.find(o=>o.id===shapeEdit?.id);if(!b)return;const painted=cellRects(shapeEdit.cells),next=shapeGrid(b,+$('shapeStep').value);if(!next){$('shapeStep').value=String(shapeEdit.step);$('shapeError').textContent='이 건물은 커서 그 칸 크기를 쓸 수 없습니다.';return}$('shapeError').textContent='';const over=(c,r)=>c.x+c.w/2>r.x&&c.x+c.w/2<r.x+r.w&&c.y+c.d/2>r.y&&c.y+c.d/2<r.y+r.d;for(const c of next.cells)c.on=!c.blocked&&painted.some(r=>over(c,r));Object.assign(shapeEdit,next,{step:+$('shapeStep').value});drawShape()};
 $('shapeApply').onclick=applyShape;
 $('shapeCancel').onclick=()=>{shapeEdit=null;$('shapeDialog').close()};
 $('layoutShape').onclick=()=>{if(layoutSession&&layoutIndex<BLDGS.length&&!applyLayoutInputs())return;openShape()};
