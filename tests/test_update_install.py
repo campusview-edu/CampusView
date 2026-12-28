@@ -51,9 +51,12 @@ class Staged(Base):
     """The server of test_staff, laid out as an installed sample package."""
     def setUp(self):
         super().setUp()
-        self.root, self.db = self.tmp, self.db_path
-        for left in ('update', 'backups'):
-            shutil.rmtree(self.tmp / left if left == 'backups' else self.db.parent / left, ignore_errors=True)
+        # the product resolves its paths; a temporary folder may come as an 8.3 name (RUNNER~1 on the CI)
+        self.root, self.db = self.tmp.resolve(), self.db_path.resolve()
+        # where this server really backs up: backups.folder_for compares the --db path as given
+        self.backups = self.server_mod.backups.folder_for(self.db_path, self.server_mod.ROOT)
+        for left in (self.db.parent / 'update', self.backups):
+            shutil.rmtree(left, ignore_errors=True)
         info(self.root)
         self.u = self.server_mod.update_install
         for name, value in (('installed_by_setup', lambda root: True), ('other_servers', lambda: 0), ('READY_WAIT', 3)):
@@ -124,7 +127,7 @@ class Pipeline(Staged):
         self.assertEqual(plan['sha256'], hashlib.sha256(b'MZ made-up installer').hexdigest())
         self.assertEqual(Path(plan['installer']).parent, self.folder)
         self.assertTrue((self.folder / 'go').exists())
-        self.assertEqual(len(list((self.root / 'backups').glob('campus-*.sqlite3'))), 1, 'backed up before anything else')
+        self.assertEqual(len(list(self.backups.glob('campus-*.sqlite3'))), 1, 'backed up before anything else')
         self.assertTrue(all(u.startswith(('https://api.github.com/repos/campusview-edu/', 'https://github.com/campusview-edu/CampusView/releases/download/v9.9.9/')) for u in hub.asked), hub.asked)
 
     def test_each_step_that_fails_leaves_this_server_running(self):
@@ -667,7 +670,7 @@ class RealHelper(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name) / '캠퍼스 뷰'        # Korean and a space, as in a teacher's user folder
+        self.root = Path(self.tmp.name).resolve() / '캠퍼스 뷰'        # Korean and a space, as in a teacher's user folder
         self.root.mkdir()
         stage(self.root)
         shutil.copy(REPO / 'app/server/update_helper.ps1', self.root / 'server')
