@@ -14,6 +14,7 @@ from datetime import date
 
 from test_staff import Base
 from test_swaps import SwapBase
+from test_timetable import sheets_of
 
 D1, D2 = '2027-04-26', '2027-04-27'
 
@@ -245,6 +246,87 @@ class Proctor(Kit, SwapBase):
         self.assertEqual([s['soft'] for s in calm['seats']], [[]] * 6)
         self.assertEqual(self.save(self.a, calm, rules={'run': True, 'maxRun': 3})['seats'][0]['soft'], [])
 
+    def test_roles_and_seats_outside_the_rooms(self):
+        c = self.admin()
+        day = {'id': 'd1', 'date': D1, 'periods': [{'no': 1, 'start': '09:00', 'end': '09:50', 'subjects': {}, 'halls': 1, 'roams': 2, 'studies': 1}]}
+        x = self.make(c, [day], [{'id': 'a', 'name': '1-1', 'cls': '1-1', 'grade': 1, 'need': 2}, {'id': 'b', 'name': '1-2', 'cls': '1-2', 'grade': 1, 'need': 1}])
+        self.assertEqual({k: v[0] for k, v in x['raw'].items()}, {'main': 2, 'sub': 1, 'hall': 1, 'roam': 2, 'study': 1})
+        x = self.ok(self.do(c, x, 'assign', seed=1))
+        self.musts(x)
+        self.assertEqual(x['gaps'], 0)
+        self.assertEqual(sorted(d['place'] for p in x['people'] for d in p['duties']), ['1-1(부)', '1-1(정)', '1-2', '복도', '순회', '순회', '자습'])
+        x = self.ok(self.do(c, x, 'confirm'))
+        who = next(s['who'] for s in x['seats'] if s['seat'].endswith('|a|1'))
+        self.assertIn('1-1(부)', self.news(who)[0][1])
+        status, blob = c.get('/api/proctor/export.xlsx?id=' + x['id'])
+        text = str(sheets_of(blob)[0]['rows'])
+        for word in ('정 ', '부 ', '순회', '자습', '복도'):
+            self.assertIn(word, text)
+        for key in ('roams', 'studies'):
+            bad = {**day, 'periods': [{**day['periods'][0], key: 21}]}
+            self.assertEqual(c.post('/api/proctor/save', {'id': x['id'], 'rev': x['rev'], 'plan': {**x['plan'], 'days': [bad]}})[0], 400)
+
+    def test_an_exam_confirmed_before_these_seats_existed_stays_confirmed(self):
+        c = self.admin()
+        x = self.ok(self.do(c, self.ok(self.do(c, self.make(c), 'assign', seed=1)), 'confirm'))
+        plan = json.loads(self.sql('SELECT plan FROM px_exams WHERE id=?', x['id'])[0][0])
+        del plan['limits'], plan['rules']['weights']                      # as an older version wrote it
+        self.sql('UPDATE px_exams SET plan=? WHERE id=?', json.dumps(plan, ensure_ascii=False), x['id'])
+        x = self.ok(c.get('/api/proctor/exam?id=' + x['id']))
+        self.assertEqual(x['state'], 'open')
+        self.assertEqual(self.save(c, x)['state'], 'open')
+
+    def test_the_school_decides_how_much_a_kind_of_duty_counts(self):
+        c = self.admin()
+        x = self.make(c, rules={'weights': {'hall': 50, 'sub': 0}})
+        self.assertEqual(x['plan']['rules']['weights'], {'main': 100, 'sub': 0, 'hall': 50, 'roam': 100, 'study': 100})
+        x = self.ok(self.do(c, x, 'assign', seed=1))
+        minutes = {p['id']: p['minutes'] for p in x['people']}
+        for p in x['people']:
+            self.assertEqual(p['minutes'], sum(25 if d['place'] == '복도' else 50 for d in p['duties']))
+        self.assertTrue(any(v % 50 for v in minutes.values()), 'somebody has one corridor')
+        x = self.ok(self.do(c, x, 'confirm'))
+        x = self.save(c, x, rules={'weights': {'hall': 80}})
+        self.assertEqual(x['state'], 'changed', 'the added-up minutes come from what was confirmed')
+        x = self.ok(self.do(c, x, 'confirm'))
+        self.assertEqual((x['state'], x['told']), ('open', 0))
+        for bad in ({'hall': 201}, {'hall': -1}, {'hall': '50'}, {'door': 1}, [1]):
+            plan = {**x['plan'], 'rules': {**x['plan']['rules'], 'weights': bad}}
+            self.assertEqual(c.post('/api/proctor/save', {'id': x['id'], 'rev': x['rev'], 'plan': plan})[0], 400, bad)
+
+    def test_conditions_of_one_person(self):
+        c = self.admin()
+        x = self.make(c, rooms=[{**r, 'need': 2} for r in places('1-1', '1-2', '1-3', '2-1')], limits={'T004': {'max': 1, 'sub': True}, 'T005': {'max': 0, 'sub': False}, 'gone': {'max': 1}})
+        self.assertEqual(x['plan']['limits'], {'T004': {'max': 1, 'sub': True}})
+        for seed in range(4):
+            x = self.ok(self.do(c, x, 'assign', seed=seed))
+            mine = [s for s in x['seats'] if s['who'] == 'T004']
+            self.assertLessEqual(len(mine), 1)
+            self.assertFalse([s for s in mine if s['seat'].endswith('|0') and '|r' in s['seat']], 'enough others for 정감독')
+            self.musts(x)
+        free = [s for s in x['seats'] if s['who'] != 'T004' and s['no'] not in {m['no'] for m in mine}]
+        for s in free[:3]:
+            got = self.do(c, x, 'put', seat=s['seat'], who='T004')
+            if got[0] == 200:
+                x = got[1]
+        over = [s for s in x['seats'] if s['who'] == 'T004']
+        self.assertGreater(len(over), 1)
+        self.assertTrue(all(any('많아도 1교시' in w for w in s['soft']) for s in over), 'by hand it is allowed and said')
+        for bad in ({'T004': {'max': -1}}, {'T004': {'max': 1, 'sub': 1}}, {'T004': 3}, [1]):
+            self.assertEqual(c.post('/api/proctor/save', {'id': x['id'], 'rev': x['rev'], 'plan': {**x['plan'], 'limits': bad}})[0], 400, bad)
+
+    def test_people_who_are_not_here_that_day(self):
+        c, wd = self.admin(), str(date.fromisoformat(D1).weekday())
+        self.assertEqual(c.post('/api/swaps/presence', {'people': {'T004': {wd: []}, 'T005': {wd: [1, 1]}}})[0], 200)
+        self.addCleanup(self.sql, "DELETE FROM settings WHERE key='presence'")
+        x = self.make(c)
+        self.assertEqual(len(x['part']), 2)
+        for seed in range(3):
+            x = self.ok(self.do(c, x, 'assign', seed=seed))
+            self.assertFalse([s for s in x['seats'] if s['who'] == 'T004' or s['who'] == 'T005' and s['no'] > 1])
+        out = self.ok(c.get(f"/api/proctor/options?id={x['id']}&seat={x['seats'][0]['seat'].replace('|', '%7C')}"))
+        self.assertEqual(next(p['why'] for p in out['people'] if p['id'] == 'T004'), '학교에 없는 시간')
+
     def test_a_long_break_ends_a_run(self):
         days = [{'id': 'd1', 'date': D1, 'periods': [{'no': n, 'start': s, 'end': e, 'halls': 1, 'subjects': {}} for n, s, e in ((1, '09:00', '09:50'), (2, '10:00', '10:50'), (3, '13:00', '13:50'))]}]
         x = self.make(self.a, days, [{'name': '강당', 'need': 0}])
@@ -408,7 +490,7 @@ class Proctor(Kit, SwapBase):
 
     # ---- the school around it
     def test_feature_off_and_a_teacher_who_leaves(self):
-        x = self.make(self.a, off=[{'who': 'T022', 'day': 'd1', 'no': 1}])
+        x = self.make(self.a, off=[{'who': 'T022', 'day': 'd1', 'no': 1}], limits={'T022': {'max': 9}})
         x = self.save(self.a, x, who=self.only(x, 'T022', 'T001', 'T005'), rules={'lessons': False})
         self.ok(self.do(self.a, self.ok(self.do(self.a, x, 'assign')), 'confirm', gaps=True))
         self.ok(self.a.post('/api/features', {'features': {'proctor': 'off'}}))

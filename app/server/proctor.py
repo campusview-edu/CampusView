@@ -4,7 +4,10 @@ The exam timetable itself is given (the officer types it in); this module only p
 twice: the draft its officers work on, and the copy that was confirmed, which every signed-in teacher sees. Changing the
 draft changes nothing for the others until it is confirmed again, and then only the people it touches are told.
 
-  seat      one place for one supervisor: '<day id>|<period>|<room id>|<n>', room id 'hall' for the corridor
+  seat      one place for one supervisor: '<day id>|<period>|<room id>|<n>', room id 'hall' for the corridor, 'roam' for who goes
+            round the rooms and 'study' for a study hall. With two or more in a room the first is 정감독, the others 부감독
+  minutes   what counts for sharing evenly: the length of the period times the weight the school gives that kind of seat
+  limits    for one person in this exam: at most so many periods (never passed by solve()), and rather not as 정감독
   must      nobody is in two places at the same time (other confirmed exams included), nobody sits at a time they are off
   should    even minutes (past exams included), not one's own class, not while one's own subject is examined, not too many
             periods in a row. Each can be turned off; what could not be kept is reported seat by seat.
@@ -31,11 +34,13 @@ TODAY = None                             # tests pin the date
 MAX_EXAMS, MAX_DAYS, MAX_PERIODS, MAX_PLACES, MAX_OFF, MAX_NEED, MAX_HALLS = 200, 10, 12, 120, 1000, 5, 20
 MAX_SEATS, MAX_MINUTES = 2000, 100_000
 HALL = 'hall'
+EXTRA = {HALL: ('halls', '복도'), 'roam': ('roams', '순회'), 'study': ('studies', '자습')}         # seats outside the exam rooms: how many in a period, name
+WEIGHTS = {'main': 100, 'sub': 100, HALL: 100, 'roam': 100, 'study': 100}                    # per cent of the period
 GAP = 30                                 # minutes of rest up to which two periods count as one after the other
 YEAR_START = (3, 1)                      # a school year: earlier exams are not added up unless the officer picks a date
 STEPS, SECONDS, LOOK = 300_000, 8, 80              # exchanges tried, the wall no run goes past, people compared for one seat
 HEAVY = 100                              # cost of one broken 'should', against the square of the periods a person has
-RULES = {'fair': True, 'homeroom': True, 'subject': True, 'run': True, 'maxRun': 2, 'since': '', 'lessons': True}
+RULES = {'fair': True, 'homeroom': True, 'subject': True, 'run': True, 'maxRun': 2, 'since': '', 'lessons': True, 'weights': WEIGHTS}
 COLUMNS = ['교직원코드', '이름', '누적 감독(분)']
 XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 HHMM = re.compile(r'(?:[01]\d|2[0-3]):[0-5]\d')
@@ -44,6 +49,7 @@ _CTRL = re.compile(r'[\x00-\x1f\x7f]')
 RUNNING, RUN_LOCK, MAX_RUNS = set(), threading.Lock(), 3
 
 tt = staff = swaps = reminders = features = devices = None
+presence = None                          # set by server.py: who is not here all week
 
 
 class Conflict(Exception):
@@ -86,6 +92,8 @@ def release(db, sid, kept):
     for r in db.execute('SELECT id, plan FROM px_exams').fetchall():
         plan = json.loads(r['plan'])
         clean = {**plan, 'who': {k: v for k, v in plan['who'].items() if k != sid}, 'off': [o for o in plan['off'] if o['who'] != sid]}
+        if 'limits' in plan:
+            clean['limits'] = {k: v for k, v in plan['limits'].items() if k != sid}
         if clean != plan or r['id'] in touched:
             db.execute('UPDATE px_exams SET plan=?, rev=rev+1 WHERE id=?', (_dump(clean), r['id']))
 
@@ -139,7 +147,7 @@ def clean_plan(data, known):
     """known: ids in the staff list. Someone who has left it meanwhile just drops out."""
     if not isinstance(data, dict):
         raise ValueError('시험 정보 형식이 올바르지 않습니다.')
-    out, ids, dates = {'days': [], 'places': [], 'who': {}, 'off': [], 'rules': dict(RULES)}, set(), set()
+    out, ids, dates = {'days': [], 'places': [], 'who': {}, 'off': [], 'limits': {}, 'rules': dict(RULES)}, set(), set()
     for d in _list(data.get('days'), MAX_DAYS, '시험 날짜'):
         day = {'id': _short(d.get('id'), ids), 'date': _date(d.get('date'), '시험 날짜'), 'periods': []}
         if day['date'] in dates:
@@ -154,6 +162,10 @@ def clean_plan(data, known):
             subjects = {g: _text(s, 40, f'{where} 과목', False) for g, s in given.items() if g in {str(n) for n in range(1, 13)}}
             day['periods'].append({'no': no, 'start': start, 'end': end, 'halls': _int(p.get('halls', 0), 0, MAX_HALLS, f'{where} 복도 감독'),
                                    'subjects': {g: s for g, s in sorted(subjects.items()) if s}})
+            for key, name in (EXTRA['roam'], EXTRA['study']):
+                n = _int(p.get(key, 0), 0, MAX_HALLS, f'{where} {name} 감독')
+                if n:                                           # left out at 0, so that an exam confirmed before these existed still equals its draft
+                    day['periods'][-1][key] = n
         day['periods'].sort(key=lambda p: p['start'])
         if len({p['no'] for p in day['periods']}) != len(day['periods']):
             raise ValueError(f'{swaps.fmt(day["date"])}에 같은 교시가 두 번 있습니다.')
@@ -187,10 +199,22 @@ def clean_plan(data, known):
         if (o['who'], day, no) not in seen:
             seen.add((o['who'], day, no))
             out['off'].append({'who': o['who'], 'day': day, 'no': no, 'note': _text(o.get('note'), 30, '까닭', False)})
+    limits = data.get('limits', {})
+    if not isinstance(limits, dict):
+        raise ValueError('선생님별 조건 형식이 올바르지 않습니다.')
+    for k, v in sorted(limits.items()):
+        if not isinstance(v, dict) or not isinstance(v.get('sub', False), bool):
+            raise ValueError('선생님별 조건 형식이 올바르지 않습니다.')
+        rule = {'max': _int(v.get('max', 0), 0, 99, '맡을 수 있는 교시 수'), 'sub': v.get('sub', False)}
+        if k in known and any(rule.values()):
+            out['limits'][k] = rule
     rules = data.get('rules', {})
     if not isinstance(rules, dict) or set(rules) - set(RULES) or any(not isinstance(rules.get(k, True), bool) for k in ('fair', 'homeroom', 'subject', 'run', 'lessons')):
         raise ValueError('배정 기준 형식이 올바르지 않습니다.')
-    out['rules'].update(rules)
+    given = rules.get('weights', {})
+    if not isinstance(given, dict) or set(given) - set(WEIGHTS):
+        raise ValueError('감독 시간을 세는 비율이 올바르지 않습니다.')
+    out['rules'].update(rules, weights={k: _int(given.get(k, v), 0, 200, '감독 시간을 세는 비율') for k, v in WEIGHTS.items()})
     _int(out['rules']['maxRun'], 1, MAX_PERIODS, '이어서 맡는 교시 수')
     if out['rules']['since'] != '':
         _date(out['rules']['since'], '누적을 세기 시작할 날짜')
@@ -233,18 +257,27 @@ def seats_of(plan):
     """[{seat, day, date, no, start, end, minutes, place, grade, cls, n}] in the order of the table.
 
     A grade without a subject in a period has no exam then, unless no subject at all was written for that period."""
-    out = []
+    out, weights = [], {**WEIGHTS, **plan.get('rules', {}).get('weights', {})}
     for d in plan['days']:
         for p in d['periods']:
-            base = {'day': d['id'], 'date': d['date'], 'no': p['no'], 'start': p['start'], 'end': p['end'], 'minutes': minute(p['end']) - minute(p['start'])}
+            base = {'day': d['id'], 'date': d['date'], 'no': p['no'], 'start': p['start'], 'end': p['end']}
+            long = minute(p['end']) - minute(p['start'])
+            as_ = lambda role: {'role': role, 'long': long, 'minutes': round(long * weights[role] / 100)}
             for place in plan['places']:
                 if place['grade'] and p['subjects'] and str(place['grade']) not in p['subjects']:
                     continue
                 for n in range(place['need']):
-                    out.append({**base, 'seat': f'{d["id"]}|{p["no"]}|{place["id"]}|{n}', 'room': place['id'], 'place': place['name'], 'grade': place['grade'], 'cls': place['cls'], 'n': n})
-            for n in range(p['halls']):
-                out.append({**base, 'seat': f'{d["id"]}|{p["no"]}|{HALL}|{n}', 'room': HALL, 'place': '복도', 'grade': 0, 'cls': '', 'n': n})
+                    out.append({**base, **as_('sub' if n else 'main'), 'seat': f'{d["id"]}|{p["no"]}|{place["id"]}|{n}', 'room': place['id'], 'place': place['name'] + (f'({"부" if n else "정"})' if place['need'] > 1 else ''), 'grade': place['grade'], 'cls': place['cls'], 'n': n})
+            for room, (key, name) in EXTRA.items():
+                for n in range(p.get(key, 0)):
+                    out.append({**base, **as_(room), 'seat': f'{d["id"]}|{p["no"]}|{room}|{n}', 'room': room, 'place': name, 'grade': 0, 'cls': '', 'n': n})
     return out
+
+
+def _periods(s, slot):
+    """The first and last lesson period that fall into an exam period; its own number when the school has no times."""
+    hit = [n for n, t in enumerate(s['times'], 1) if t and minute(t) < minute(slot['end']) and minute(t) + s['length'] > minute(slot['start'])]
+    return (hit[0], hit[-1]) if hit else (slot['no'], slot['no'])
 
 
 class Board:
@@ -273,7 +306,8 @@ class Board:
         self._blocks(db, exam_id)
         self._own_subjects()
         self.before = before_of(db, exam_id, plan)
-        self.unit = max((x['minutes'] for x in self.seats), default=50)
+        self.unit = max((x['minutes'] for x in self.seats), default=50) or 1
+        self.limits, self.count = plan.get('limits', {}), dict.fromkeys(self.people, 0)
         self.at = [None] * len(self.seats)                     # seat -> staff id
         self.where = {}                                        # (staff id, slot) -> seat
         self.load = dict.fromkeys(self.people, 0)
@@ -285,6 +319,12 @@ class Board:
             for i, s in enumerate(self.slots):
                 if s['day'] == o['day'] and o['no'] in (0, s['no']):
                     self.block[o['who'], i] = '빼 달라고 한 시간' + (f'({o["note"]})' if o['note'] else '')
+        self.part = presence.load(db) if presence else {}
+        for i, s in enumerate(self.slots):
+            first, last = _periods(tt.settings_on(db, s['date']), s) if self.part else (0, 0)
+            for who in self.part:
+                if not presence.here(self.part, who, s['date'], first, last):
+                    self.block.setdefault((who, i), '학교에 없는 시간')
         if self.rules['lessons']:
             self._lessons(db)
         names = {r['id']: r['name'] for r in db.execute('SELECT id, name FROM px_exams')}
@@ -330,12 +370,14 @@ class Board:
         self.at[i] = who
         self.where[who, self.slot[i]] = i
         self.load[who] = self.load.get(who, 0) + self.seats[i]['minutes']
+        self.count[who] = self.count.get(who, 0) + 1
 
     def clear(self, i):
         who, self.at[i] = self.at[i], None
         if who is not None:
             del self.where[who, self.slot[i]]
             self.load[who] -= self.seats[i]['minutes']
+            self.count[who] -= 1
         return who
 
     def read(self, db, exam_id):
@@ -379,17 +421,26 @@ class Board:
             out.append('담임 반')
         if self.rules['subject'] and (who, s) in self.own:
             out.append(f'자기 과목 시험 시간({self.own[who, s]})')
+        limit = self.limits.get(who, {})
+        if limit.get('sub') and self.seats[i]['role'] == 'main':
+            out.append('정감독은 맡지 않기로 함' if '(정)' in self.seats[i]['place'] else '혼자 하는 감독은 맡지 않기로 함')
+        if limit.get('max') and self.count[who] > limit['max']:
+            out.append(f'{self.count[who]}교시(많아도 {limit["max"]}교시)')
         run = self.run_of(who, s) if run is None else run
         if self.rules['run'] and run > self.rules['maxRun']:
             out.append(f'{run}교시 연속(기준 {self.rules["maxRun"]}교시)')
         return out
 
+    def full(self, who):
+        limit = self.limits.get(who, {}).get('max')
+        return bool(limit) and self.count[who] >= limit
+
     def total(self, who):
         return self.before.get(who, 0) + self.load.get(who, 0)
 
     def lowest(self):
-        """The person with the fewest minutes among those who could take some period."""
-        free = [p for p in self.pool if any((p, s) not in self.block for s in range(len(self.slots)))]
+        """The person with the fewest minutes among those who could take some period and have no conditions of their own."""
+        free = [p for p in self.pool if p not in self.limits and p not in self.part and any((p, s) not in self.block for s in range(len(self.slots)))]
         return min(free, key=lambda p: (self.total(p), self.people[p]['label']), default=None)
 
     # ---- one person moved by hand
@@ -482,7 +533,8 @@ def solve(board, seed=1, steps=STEPS, seconds=SECONDS):
     chain_of = {s: chain for day in board.chains for chain in day for s in chain}
 
     def seat_cost(p, i):
-        return HEAVY * ((rules['homeroom'] and seats[i]['cls'] != '' and home.get(p) == seats[i]['cls']) + (rules['subject'] and (p, slot[i]) in own))
+        return HEAVY * ((rules['homeroom'] and seats[i]['cls'] != '' and home.get(p) == seats[i]['cls']) + (rules['subject'] and (p, slot[i]) in own)
+                        + 3 * (seats[i]['role'] == 'main' and board.limits.get(p, {}).get('sub', False)))
 
     def run_cost(p, s):
         if limit == math.inf:
@@ -507,9 +559,9 @@ def solve(board, seed=1, steps=STEPS, seconds=SECONDS):
 
     # Fill. How many of a period's seats can be taken depends on the period alone, so what stays empty is as little as
     # possible; within a period every room gets its first supervisor before the corridors, and those before a second one.
-    order = sorted((i for i in range(len(seats)) if i not in board.pins), key=lambda i: (len(avail[slot[i]]), slot[i], 1 if seats[i]['room'] == HALL else min(seats[i]['n'], 1) * 2, seats[i]['n']))
+    order = sorted((i for i in range(len(seats)) if i not in board.pins), key=lambda i: (len(avail[slot[i]]), slot[i], 1 if seats[i]['room'] in EXTRA else min(seats[i]['n'], 1) * 2, seats[i]['n']))
     for i in order:
-        best, open_to = None, [p for p in avail[slot[i]] if (p, slot[i]) not in where]
+        best, open_to = None, [p for p in avail[slot[i]] if (p, slot[i]) not in where and not board.full(p)]
         for p in sorted(open_to, key=board.total)[:LOOK] if fair else open_to[:LOOK]:
             old = person_cost(p, (slot[i],))
             board.put(i, p)
@@ -537,7 +589,7 @@ def solve(board, seed=1, steps=STEPS, seconds=SECONDS):
         if rng.random() < .5:                                  # somebody else for this seat
             q = avail[s][int(rng.random() * len(avail[s]))]
             j = where.get((q, s))
-            if j == i or j in board.pins:
+            if j == i or j in board.pins or j is None and board.full(q):
                 continue
             if j is None:
                 old = person_cost(p, (s,)) + person_cost(q, (s,)) + seat_cost(p, i)
@@ -615,7 +667,7 @@ def _state(db, row):
     """'draft' never confirmed, 'open' confirmed, 'changed' confirmed but the draft has moved on."""
     if row['shown'] is None:
         return 'draft'
-    facts = lambda shown: {k: (r['date'], r['start'], r['end'], r['place'], r['staff_id']) for k, r in _sitting(db, row['id'], shown).items()}
+    facts = lambda shown: {k: (r['date'], r['start'], r['end'], r['minutes'], r['place'], r['staff_id']) for k, r in _sitting(db, row['id'], shown).items()}
     same = json.loads(row['shown']) == public_plan(row['name'], json.loads(row['plan'])) and facts(0) == facts(1)
     return 'open' if same else 'changed'
 
@@ -670,6 +722,8 @@ def draft_view(db, row):
                        'in': plan['who'].get(p, x['teaches']), 'count': len(mine), 'minutes': board.load[p], 'before': board.before.get(p, 0), 'total': board.total(p), 'note': note,
                        'duties': [{'date': board.seats[i]['date'], 'no': board.seats[i]['no'], 'place': board.seats[i]['place']} for i in mine]})
     return {'id': row['id'], 'name': row['name'], 'rev': row['rev'], 'state': _state(db, row), 'plan': plan, 'seats': seats, 'people': people,
+            'raw': {k: [sum(s['role'] == k for s in board.seats), sum(s['long'] for s in board.seats if s['role'] == k)] for k in WEIGHTS},
+            'part': sorted(board.people[p]['label'] for p in board.part if p in board.people),
             'gaps': sum(w is None for w in board.at), 'since': since_of(plan), 'pool': len(board.pool), 'unit': board.unit}
 
 
@@ -802,7 +856,7 @@ def create(db, by, data):
     plan = {'days': data.get('days', []), 'places': data.get('places', []), 'who': {}, 'off': [], 'rules': {}}
     if data.get('from'):
         old = json.loads(_exam(db, data['from'])['plan'])
-        plan.update(places=old['places'], who=old['who'], rules=old['rules'])
+        plan.update(places=old['places'], who=old['who'], rules=old['rules'], limits=old.get('limits', {}))
     plan, eid = clean_plan(plan, set(people_of(db))), secrets.token_hex(6)
     db.execute('INSERT INTO px_exams VALUES(?,?,?,NULL,1,?,?)', (eid, name, _dump(plan), datetime.now().isoformat(timespec='seconds'), by))
     return _view(db, eid)
@@ -1033,7 +1087,7 @@ def export_xlsx(db, row, draft):
     for x in seats_of(plan):
         seats.setdefault((x['day'], x['no'], x['room']), []).append(sitting.get(x['seat'], '(빈자리)'))
     rows, heights, breaks, most = [[(title, 4)]], {0: 24}, [], max([len(d['periods']) for d in plan['days']] or [1])
-    rooms = [(p['id'], p['name'], p['grade']) for p in plan['places']] + ([(HALL, '복도', 0)] if any(p['halls'] for d in plan['days'] for p in d['periods']) else [])
+    rooms = [(p['id'], p['name'], p['grade']) for p in plan['places']] + [(k, name, 0) for k, (key, name) in EXTRA.items() if any(p.get(key) for d in plan['days'] for p in d['periods'])]
     widths = [14] + [22] * most
     for d in plan['days']:
         if len(rows) > 1:
@@ -1044,6 +1098,8 @@ def export_xlsx(db, row, draft):
             line = [(room, 1)]
             for p in d['periods']:
                 here, subject = seats.get((d['id'], p['no'], rid)), p['subjects'].get(str(grade), '')
+                if here and len(here) > 1 and rid not in EXTRA:
+                    here = [f'{"부" if n else "정"} {who}' for n, who in enumerate(here)]
                 line.append(('\n'.join(filter(None, (subject, ', '.join(here)))), 2) if here else ('', 5))
             heights[len(rows)] = tt._row_height(line, widths, 20)
             rows.append(line)
