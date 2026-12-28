@@ -243,8 +243,11 @@ def clean_furniture(items):
     return out
 
 
-def furniture_rooms(db):
-    return {r['room']: json.loads(r['payload']) for r in db.execute('SELECT * FROM furniture')}
+def furniture_rooms(db, cameras=True):
+    rooms = {r['room']: json.loads(r['payload']) for r in db.execute('SELECT * FROM furniture')}
+    if cameras:
+        return rooms
+    return {room: [i for i in items if i.get('kind') != 'cctv'] for room, items in rooms.items()}
 
 
 def _blank(v):
@@ -756,10 +759,8 @@ def get(handler, db, path):
     if path == '/api/devices/seats':
         return handler.reply(200, {'rooms': seat_rooms(db)})
     if path == '/api/devices/furniture':
-        shown = furniture_rooms(db)
-        if not handler.sees_cameras(db):      # a camera drawn on a room plan is a camera position too
-            shown = {room: [i for i in items if i.get('kind') != 'cctv'] for room, items in shown.items()}
-        return handler.reply(200, {'rooms': shown, 'kinds': {k: {'name': v[0], 'w': v[1], 'd': v[2]} for k, v in FURNITURE.items()}})
+        sees = handler.sees_cameras(db)       # a camera drawn on a room plan is a camera position too
+        return handler.reply(200, {'rooms': furniture_rooms(db, sees), 'camerasHidden': not sees, 'kinds': {k: {'name': v[0], 'w': v[1], 'd': v[2]} for k, v in FURNITURE.items()}})
     if path == '/api/devices/collect.cmd':
         return send_file(handler, collect_script(), '프린터정보수집.cmd')
     m = re.fullmatch(r'/api/devices/printers/([0-9a-f]{16})/connect\.cmd', path)
@@ -879,14 +880,25 @@ def mutate(handler, db, path, data, session):
             if not isinstance(room, str) or not SEAT_ROOM.fullmatch(room):
                 return handler.fail(400, '실 정보가 올바르지 않습니다.')
             items = clean_furniture(data.get('items'))
+            # The room is replaced as a whole. A camera that is not in the list was removed only if this screen had been
+            # given the cameras ('full'); a plan loaded before the sign-in never had them.
+            sees = handler.sees_cameras(db)
+            db.execute('BEGIN IMMEDIATE')
+            if not sees or data.get('cameras') != 'full':
+                sent = {i['id'] for i in items}
+                items += [i for i in furniture_rooms(db).get(room, []) if i.get('kind') == 'cctv' and i['id'] not in sent]
+                if len(items) > FURNITURE_LIMIT:
+                    db.rollback()
+                    return handler.fail(400, f'가구는 한 실에 {FURNITURE_LIMIT}개까지 둘 수 있습니다.')
             if items:
                 if db.execute('SELECT COUNT(*) FROM furniture WHERE room<>?', (room,)).fetchone()[0] >= 1000:
+                    db.rollback()
                     return handler.fail(400, '가구 배치는 1000개 실까지 저장할 수 있습니다.')
                 db.execute('INSERT OR REPLACE INTO furniture VALUES(?,?,?,?)', (room, json.dumps(items, ensure_ascii=False), now(), user))
             else:
                 db.execute('DELETE FROM furniture WHERE room=?', (room,))
             db.commit()
-            return handler.reply(200, {'rooms': furniture_rooms(db)})
+            return handler.reply(200, {'rooms': furniture_rooms(db, sees), 'camerasHidden': not sees})
         if path == '/api/devices/printers/delete':
             db.execute('DELETE FROM printers WHERE id=?', (str(data.get('id', '')),))
             db.commit()

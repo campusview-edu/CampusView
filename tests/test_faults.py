@@ -55,6 +55,11 @@ class FaultBase(SwapBase):
 
 
 class TicketTests(FaultBase):
+    def test_a_report_in_the_real_school_wakes_the_sender(self):
+        self.f.WAKE.clear()
+        self.ok(self.report(self.teacher('T001')))
+        self.assertTrue(self.f.WAKE.is_set())
+
     def test_report_and_finish_move_the_device_and_its_history(self):
         t = self.teacher('T001')
         made = self.ok(self.report(t))['tickets'][0]

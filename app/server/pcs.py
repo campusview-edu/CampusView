@@ -5,8 +5,8 @@ request came from. No installed programs, no usage. Nothing is sent until the te
 a teacher's own laptop may run it too; a registered PC then refreshes the same five things once a day.
 
 If the ledger (정보화기기) has exactly one record with that 관리번호, its latest facts are brought up to date. Anything
-doubtful (no such number, several, another computer's serial in that record) waits for the administrator, who accepts it
-as a new or existing record, or drops it.
+doubtful (no such number, several, a record that is no computer, a serial in that record that this PC does not report)
+waits for the administrator, who accepts it as a new or existing record, or drops it.
 
 Standard library only. Wired into server.py through bind(), initialize(), agent_get(), agent_post(), admin_get(), admin_post().
 """
@@ -21,6 +21,7 @@ NO_SERIAL = re.compile(r'(to be filled.*|default string|system serial number|non
 _CTRL = re.compile(r'[\x00-\x1f\x7f]')
 DEVICE = re.compile(r'[0-9a-f]{16}')
 MAX_WAITING = 500
+PC_KINDS = ('데스크톱', '노트북')     # the only ledger records a computer's own report may change
 NOT_USED = '이 학교는 정보화기기 기능을 쓰지 않아 PC를 등록할 수 없습니다.'
 
 
@@ -97,10 +98,12 @@ def _facts(info):
     return {k: v for k, v in {'host': info['name'], 'model': f'{info["maker"]} {info["model"]}'.strip(), 'serial': info['serial'], 'os': info['os'], 'ip': info['ip']}.items() if v}
 
 
-def _update(db, asset, info, who, place=None, owner=''):
+def _update(db, asset, info, who, place=None, owner='', kind=None):
     """The latest facts go in; what people wrote (name, status, note, 규격 …) stays."""
     old = {k: v for k, v in asset.items() if k in devices.ASSET_KEYS}
     new = {**old, **_facts(info)}
+    if kind and old.get('kind') not in PC_KINDS:    # accepted onto a record of something else: it is a computer now
+        new['kind'] = kind
     if place:
         if any(place[k] != old.get(k) for k in ('b', 'f', 'room')):
             new.update(place, x=None, y=None, roomId='')         # the old map point belongs to the old place
@@ -121,9 +124,13 @@ def _match(db, info, mgmt_no, device_id):
     if len(same) > 1:
         return None, f'같은 관리번호가 관리대장에 {len(same)}개 있습니다.'
     asset = same[0]
+    if asset.get('kind') not in PC_KINDS:
+        return None, '관리대장에는 컴퓨터가 아닌 기기로 적힌 번호입니다.'
     if asset.get('qty', 1) != 1:
         return None, '관리대장에는 여러 대를 묶어 적은 기록입니다.'
-    if asset.get('serial') and info['serial'] and not _same(asset['serial'], info['serial']):
+    if asset.get('serial') and not info['serial']:
+        return None, '관리대장에는 일련번호가 있는데 이 PC에서는 읽지 못했습니다.'
+    if asset.get('serial') and not _same(asset['serial'], info['serial']):
         return None, '관리대장에 적힌 일련번호와 다른 PC입니다.'
     other = db.execute("SELECT info FROM pc_devices WHERE asset_id=? AND state='linked' AND device_id<>?", (asset['id'], device_id)).fetchone()
     if other and (json.loads(other['info'])['serial'], json.loads(other['info'])['name']) != (info['serial'], info['name']):
@@ -179,7 +186,8 @@ def agent_post(handler, db, data):
             asset = _asset(db, row['asset_id']) if row and row['state'] == 'linked' else None
             if row and row['state'] == 'wait' or asset:
                 db.execute('UPDATE pc_devices SET info=?, at=? WHERE device_id=?', (json.dumps(info, ensure_ascii=False), devices.now(), d['id']))
-            if asset:
+            # Not over a record that is no computer, stands for several, or now holds another computer's serial.
+            if asset and asset.get('kind') in PC_KINDS and asset.get('qty', 1) == 1 and not (asset.get('serial') and info['serial'] and not _same(asset['serial'], info['serial'])):
                 _update(db, asset, info, who)
         else:
             mgmt_no = data['mgmtNo']
@@ -242,7 +250,7 @@ def admin_post(handler, db, path, data, user):
             if same:
                 aid = same[0]['id']
                 db.execute("DELETE FROM pc_devices WHERE asset_id=? AND state='linked'", (aid,))
-                _update(db, same[0], info, user, place, owner)
+                _update(db, same[0], info, user, place, owner, kind)
             else:
                 if db.execute('SELECT COUNT(*) FROM assets').fetchone()[0] >= 5000:
                     raise ValueError('기기 기록은 5000개까지 저장할 수 있습니다.')

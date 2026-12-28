@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import shutil
+import socket
 import tempfile
 import threading
 import unittest
@@ -85,6 +86,74 @@ class Base(unittest.TestCase):
 
     def setUp(self):
         self.server.trials.starts.clear()
+
+
+class SharedLimits(Base):
+    """What a trial does must not use up what the real school needs."""
+
+    def test_stalled_trial_uploads_leave_the_real_upload_places_free(self):
+        b = self.browser()
+        b.enter('teacher')
+        csrf = b.get('/api/staff/session')[1]['csrfToken']
+        keep = self.mod.training.UPLOAD_WAIT
+        self.addCleanup(setattr, self.mod.training, 'UPLOAD_WAIT', keep)
+        self.mod.training.UPLOAD_WAIT = 0.3
+        real, slots = self.mod.training.UPLOAD_SLOTS, self.server.upload_slots
+        stalled = []
+
+        def finish():                                 # send the rest, so that nobody is cut off in the middle
+            for conn in stalled:
+                try:
+                    conn.settimeout(10)
+                    conn.sendall(b' ' * 1998 + b'}')
+                    conn.recv(4096)
+                except OSError:
+                    pass
+                conn.close()
+        self.addCleanup(finish)
+
+        def send():                                   # the headers, one byte of the body, then nothing
+            conn = socket.create_connection(('127.0.0.1', self.port), timeout=10)
+            cookies = '; '.join(f'{k}={v}' for k, v in b.cookies.items())
+            conn.sendall((f'POST /api/collect/upload HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nOrigin: http://127.0.0.1:{self.port}\r\n'
+                          f'Cookie: {cookies}\r\nX-CSRF-Token: {csrf}\r\nContent-Type: application/json\r\nContent-Length: 2000\r\n\r\n{{').encode())
+            stalled.append(conn)
+            return conn
+
+        answers = []
+        for _ in range(real + 2):
+            conn = send()
+            conn.settimeout(1.5)
+            try:
+                answers.append(conn.recv(4096).split()[1])
+            except socket.timeout:
+                answers.append(b'reading')
+        self.assertEqual(slots._value, real, 'the real school keeps every place')
+        self.assertEqual(answers.count(b'reading'), self.mod.TRIAL_UPLOAD_SLOTS, answers)
+        self.assertEqual(answers.count(b'503'), real + 2 - self.mod.TRIAL_UPLOAD_SLOTS, answers)
+
+    def test_preparing_a_trial_school_does_not_wake_the_real_sender(self):
+        b = self.browser()
+        b.enter('admin')
+        copy = self.server.trials.find(b.cookies['campusview_trial'])
+        self.mod.faults.WAKE.clear()
+        self.mod.ask_inside(copy['store'], 'admin', '/api/faults/tech',
+                            {'do': 'save', 'name': '가상 기사', 'email': 'tech@example.com', 'kinds': [self.mod.faults.kinds()[0]]})
+        self.assertFalse(self.mod.faults.WAKE.is_set())
+
+    def test_a_trial_fault_report_does_not_wake_the_real_sender(self):
+        wake = self.mod.faults.WAKE
+        b = self.browser()
+        b.enter('teacher')
+        csrf = b.get('/api/staff/session')[1]['csrfToken']
+        wake.clear()
+        status, out = b.post('/api/faults/report', {'kind': self.mod.faults.kinds()[0], 'what': '켜지지 않습니다.', 'place': '가상 교실'}, csrf)
+        self.assertEqual(status, 200, out)
+        self.assertFalse(wake.is_set(), 'report')
+        b.enter('admin')
+        status, out = b.post('/api/faults/contact', {'contact': '가상 담당 100'}, b.admin_csrf())
+        self.assertEqual(status, 200, out)
+        self.assertFalse(wake.is_set(), 'settings')
 
 
 class Trial(Base):

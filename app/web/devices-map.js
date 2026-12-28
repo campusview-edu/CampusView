@@ -15,7 +15,7 @@
   }
   const toneOf = status => ({ '고장': 'bad', '점검 필요': 'warn' }[status] || '');
   const badgeHref = b => `/props/icons/device/${b}.svg`;
-  let printers = [], assets = [], kinds = [], statuses = [], seatRooms = {}, furnRooms = {}, furnKinds = {}, busy = false, editing = null, focusKey = null, picking = null, down = null;
+  let printers = [], assets = [], kinds = [], statuses = [], seatRooms = {}, furnRooms = {}, furnKinds = {}, furnHidden = true, asked = 0, applied = 0, outdated = 0, busy = false, editing = null, focusKey = null, picking = null, down = null;
   const admin = () => typeof authState !== 'undefined' && !!authState.authenticated;
   const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const el = id => document.getElementById(id);
@@ -44,7 +44,11 @@
   }
   function say(dialog, text, error) { const s = dialog.querySelector('[role=status]'); if (s) { s.textContent = text || ''; s.classList.toggle('dv-error', !!error); } }
   async function load() {
+    const turn = ++asked;
     const [p, a, s, f] = await Promise.all([api('/printers'), api('/assets'), api('/seats'), api('/furniture')]);
+    if (turn <= outdated) return load();   // 저장하기 전에 보낸 요청이면 다시 받습니다
+    if (turn < applied) return;   // 로그인 전에 보낸 요청의 답이 늦게 와서 새 자료를 덮지 않게
+    applied = turn; furnHidden = f.camerasHidden;
     printers = p.printers; assets = a.assets; kinds = a.kinds; statuses = a.statuses; seatRooms = s.rooms; furnRooms = f.rooms; furnKinds = f.kinds;
     fillSeatNames(); redraw(); share();
   }
@@ -401,7 +405,8 @@
       }
       const mgmtNo = row.querySelector('input').value.trim(), kind = row.querySelector('select').value;
       const same = assets.find(a => a.mgmtNo && a.mgmtNo.replace(/\s/g, '').toLowerCase() === mgmtNo.replace(/\s/g, '').toLowerCase());
-      if (same && !confirm(`관리번호 ${mgmtNo}의 기록이 이미 있습니다.\n\n지금 기록: ${[same.name, same.model, same.serial, same.owner, where(same)].filter(Boolean).join(' · ')}\n\n이 기록의 모델·일련번호·위치를 새 PC 정보로 바꿀까요?`)) return;
+      const turns = same && !['데스크톱', '노트북'].includes(same.kind) ? `\n종류도 ${same.kind}에서 ${kind}(으)로 바뀝니다.` : '';
+      if (same && !confirm(`관리번호 ${mgmtNo}의 기록이 이미 있습니다.\n\n지금 기록: ${[same.kind, same.name, same.model, same.serial, same.owner, where(same)].filter(Boolean).join(' · ')}\n\n이 기록의 모델·일련번호·위치를 새 PC 정보로 바꿀까요?${turns}`)) return;
       const out = await api('/pcs/accept', { id: w.id, mgmtNo, kind, replace: !!same });
       waiting = out.waiting; assets = out.assets; drawWaiting(); drawAssets(); redraw(); say(dlg, '관리대장에 등록했습니다.');
     });
@@ -691,7 +696,7 @@
     if (!r) return note('실 정보를 찾지 못했습니다. 실내 편집에서 실이 바뀌었는지 확인하세요.');
     const rect = roomRect(r.part, r.room), sx = rect.w * 7.3, sy = rect.d * 6.6, s = Math.min(900 / sx, 520 / sy);
     // 복도처럼 길쭉한 실도 자리를 놓을 수 있게 짧은 쪽을 최소 크기로 늘립니다(비율은 다소 달라짐).
-    rp = { key, ...r, rect, seats: JSON.parse(JSON.stringify(seatRooms[key] || [])), furn: JSON.parse(JSON.stringify(furnRooms[key] || [])), fsel: null, selected: seatId || null, dirty: false, W: Math.max(320, sx * s), H: Math.max(220, sy * s) };
+    rp = { key, ...r, rect, seats: JSON.parse(JSON.stringify(seatRooms[key] || [])), furn: JSON.parse(JSON.stringify(furnRooms[key] || [])), camerasHidden: furnHidden, fsel: null, selected: seatId || null, dirty: false, W: Math.max(320, sx * s), H: Math.max(220, sy * s) };
     el('rpTitle').textContent = `${bname(r.part.id)} ${floorName(r.f)} · ${r.room.name}`;
     el('rpHelp').textContent = admin() ? '자리와 가구를 끌어 옮기고, 자리는 클릭해 선생님 이름을 적은 뒤 [저장]을 누르세요. 위쪽이 북쪽입니다.' : '위쪽이 북쪽입니다. 자리를 누르면 이름과 메모를 볼 수 있습니다.';
     say(el('roomPlanDialog'), seatId ? `'${rp.seats.find(s => s.id === seatId)?.name || ''}' 자리를 표시했습니다.` : '');
@@ -791,9 +796,13 @@
   el('rpFRot').onclick = () => { const f = selFurn(); if (f) { f.rot = (f.rot + 90) % 360; rp.dirty = true; drawRoom(); } };
   el('rpFDel').onclick = () => { rp.furn = rp.furn.filter(f => f.id !== rp.fsel); rp.fsel = null; rp.dirty = true; drawRoom(); };
   el('rpSave').onclick = () => act(el('roomPlanDialog'), async () => {
-    furnRooms = (await api('/furniture', { room: rp.key, items: rp.furn.map(({ id, kind, x, y, w, d, rot }) => ({ id, kind, x, y, w, d, rot })) })).rooms;
+    // cameras: 이 창을 열 때 CCTV를 받았는지. 받지 못한 채 저장하면 서버가 원래 CCTV를 남깁니다.
+    const saved = await api('/furniture', { room: rp.key, cameras: rp.camerasHidden ? 'hidden' : 'full', items: rp.furn.map(({ id, kind, x, y, w, d, rot }) => ({ id, kind, x, y, w, d, rot })) });
+    furnRooms = saved.rooms; furnHidden = saved.camerasHidden; outdated = asked;
+    // 가려진 채 열었던 창은 남겨진 CCTV를 받아 둡니다.
+    if (rp.camerasHidden && !saved.camerasHidden) { rp.furn = JSON.parse(JSON.stringify(furnRooms[rp.key] || [])); rp.camerasHidden = false; drawRoom(); }
     seatRooms = (await api('/seats', { room: rp.key, seats: rp.seats.map(({ id, name, note, x, y, w, d, staffId }) => ({ id, name: name.trim(), note: note.trim(), x, y, w, d, ...(staffId ? { staffId } : {}) })) })).rooms;
-    rp.dirty = false; fillSeatNames(); redraw(); share(); say(el('roomPlanDialog'), '자리와 가구 배치를 저장했습니다.');
+    outdated = asked; rp.dirty = false; fillSeatNames(); redraw(); share(); say(el('roomPlanDialog'), '자리와 가구 배치를 저장했습니다.');
   });
   el('roomPlanDialog').querySelector('.close').onclick = () => { if (rp?.dirty && admin() && !confirm('저장하지 않은 자리 변경이 있습니다. 닫을까요?')) return; el('roomPlanDialog').close(); };
   el('roomPlanDialog').addEventListener('cancel', e => { if (rp?.dirty && admin() && !confirm('저장하지 않은 자리 변경이 있습니다. 닫을까요?')) e.preventDefault(); });
@@ -830,6 +839,11 @@
   document.addEventListener('keydown', e => { if (picking && e.key === 'Escape') endPick(null); });
 
   window.addEventListener('campus-devices-changed', () => { load().catch(() => {}); });
+  // 로그인·로그아웃하면 볼 수 있는 것(CCTV, 사용자 이름 등)이 달라지므로 다시 받습니다.
+  const signedAs = () => `${document.body.classList.contains('is-admin')}|${document.body.classList.contains('has-staff')}`;
+  let signed = signedAs();
+  new MutationObserver(() => { const now = signedAs(); if (now !== signed) { signed = now; load().catch(() => {}); } })
+    .observe(document.body, { attributes: true, attributeFilter: ['class'] });
   // 입체 3D가 장비 배지를 그릴 때 쓰는 목록: 지도에 놓인 기기를 실·위치별로 묶고 배지별 대수를 셉니다.
   function badgeGroups() {
     if (!el('dvLayerToggle').checked) return [];

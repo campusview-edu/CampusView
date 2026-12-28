@@ -60,6 +60,70 @@ class Registering(PcBase):
         history = self.boss.get(f'/api/devices/assets/{aid}/history')[1]['history']
         self.assertTrue(any('알림 프로그램' in h['by'] for h in history), history)
 
+    def test_a_pc_without_a_serial_does_not_take_over_a_record_that_has_one(self):
+        self.asset(serial='SN-LEDGER', host='OLD-HOST')
+        token = self.connect(self.teacher('T001'))
+        for serial in ('', 'To be filled by O.E.M.'):
+            out = self.send(token, {**INFO, 'serial': serial})[1]
+            self.assertEqual(out['pc']['state'], 'wait', out)
+            self.assertIn('일련번호', out['pc']['reason'])
+        [a] = self.assets()
+        self.assertEqual((a['serial'], a['host'], a['room']), ('SN-LEDGER', 'OLD-HOST', ''))
+        self.assertEqual(len(self.waiting()), 1)
+
+    def test_a_record_that_is_not_a_pc_is_never_written_over(self):
+        aid = self.asset(kind='네트워크 장비', name='복도 스위치', ip='192.0.2.9')
+        token = self.connect(self.teacher('T001'))
+        out = self.send(token)[1]
+        self.assertEqual(out['pc']['state'], 'wait', out)
+        self.assertIn('컴퓨터가 아닌', out['pc']['reason'])
+        [a] = self.assets()
+        self.assertEqual((a['ip'], a['host'], a['serial'], a['room']), ('192.0.2.9', '', '', ''))
+        # A record linked by mistake before this check: the daily refresh leaves it alone too.
+        [w] = self.waiting()
+        db = sqlite3.connect(self.db_path)
+        db.execute("UPDATE pc_devices SET state='linked', asset_id=? WHERE device_id=?", (aid, w['id']))
+        db.commit()
+        db.close()
+        self.send(token, mgmt=None)
+        self.assertEqual((self.assets()[0]['host'], self.assets()[0]['ip']), ('', '192.0.2.9'))
+
+    def test_a_handwritten_pc_record_without_a_serial_is_still_updated(self):
+        self.asset(kind='노트북')
+        token = self.connect(self.teacher('T001'))
+        self.assertEqual(self.send(token, {**INFO, 'serial': ''})[1]['pc']['state'], 'linked')
+        self.assertEqual(self.assets()[0]['host'], 'T-ROOM-01')
+
+    def test_a_matching_serial_registers_and_another_serial_is_not_refreshed_over_it(self):
+        aid = self.asset(serial=' sn-aaa-1 ')
+        token = self.connect(self.teacher('T001'))
+        self.assertEqual(self.send(token)[1]['pc']['state'], 'linked')
+        self.assertEqual(self.assets()[0]['host'], 'T-ROOM-01')
+        self.asset(id=aid, serial='SN-NEW-OWNER', host='NEW-HOST')
+        self.send(token, mgmt=None)
+        self.assertEqual((self.assets()[0]['serial'], self.assets()[0]['host']), ('SN-NEW-OWNER', 'NEW-HOST'))
+
+    def test_daily_refresh_leaves_a_record_that_now_stands_for_several(self):
+        aid = self.asset()
+        token = self.connect(self.teacher('T001'))
+        self.assertEqual(self.send(token)[1]['pc']['state'], 'linked')
+        self.asset(id=aid, qty=5, host='', os='')
+        self.send(token, mgmt=None)
+        self.assertEqual((self.assets()[0]['host'], self.assets()[0]['os']), ('', ''))
+
+    def test_accepting_onto_a_record_that_is_no_computer_gives_it_the_chosen_kind(self):
+        aid = self.asset(kind='네트워크 장비', name='복도 스위치')
+        token = self.connect(self.teacher('T001'))
+        self.assertEqual(self.send(token)[1]['pc']['state'], 'wait')
+        [w] = self.waiting()
+        ask = {'id': w['id'], 'mgmtNo': 'PC-2023-01', 'kind': '노트북'}
+        status, out = self.boss.post('/api/devices/pcs/accept', ask)
+        self.assertEqual((status, out['asset']['kind']), (409, '네트워크 장비'))
+        status, out = self.boss.post('/api/devices/pcs/accept', {**ask, 'replace': True})
+        self.assertEqual((status, out['assets'][0]['id'], out['assets'][0]['kind']), (200, aid, '노트북'), out)
+        self.send(token, {**INFO, 'os': 'Windows 11 Pro 25H2 (26200)'}, None)
+        self.assertEqual(self.assets()[0]['os'], 'Windows 11 Pro 25H2 (26200)', 'it is a computer now, so it is refreshed')
+
     def test_daily_refresh_changes_facts_only_and_quietly_for_an_unregistered_pc(self):
         self.asset(owner='최라온')
         token = self.connect(self.teacher('T001'))
