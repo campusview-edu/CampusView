@@ -135,7 +135,13 @@
   function overlay(slots, changes) {
     const out = slots.map(x => ({ ...x })), gone = [];
     for (const ch of changes) {
-      const x = out.find(y => y.d === ch.day && y.p === ch.period && y.c === ch.cls && y.k === '수업' && !y.b && (y.tid || y.t) === ch.beforeKey);
+      if (ch.lines) {                       // 선택군처럼 칸 전체가 자리를 바꾼 교체
+        const at = y => y.d === ch.day && y.p === ch.period && y.c === ch.cls, left = out.filter(at);
+        for (const x of left) { out.splice(out.indexOf(x), 1); gone.push({ key: x.tid || x.t, d: x.d, p: x.p, c: x.c, s: x.s, to: '다른 시간' }); }
+        out.push(...ch.lines.after.map(n => ({ d: ch.day, p: ch.period, g: ch.grade, c: ch.cls, t: n.name, tid: n.id, s: n.subject, b: n.block, k: n.block ? '블록' : '수업', r: n.room || '', swp: true })));
+        continue;
+      }
+      const x = out.find(y => y.d === ch.day && y.p === ch.period && y.c === ch.cls && (y.k === '수업' || y.k === '블록') && (y.tid || y.t) === ch.beforeKey);
       if (!x) continue;
       gone.push({ key: ch.beforeKey, d: ch.day, p: ch.period, c: ch.cls, s: ch.beforeSubject, to: ch.afterName });
       Object.assign(x, { t: ch.afterName, tid: ch.afterId, s: ch.afterSubject, swp: true, was: ch.beforeName });

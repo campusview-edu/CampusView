@@ -8,6 +8,9 @@ The confirmed NEIS timetable (timetable.py) stays as it is. Changes for particul
 * The teacher sends the bundle. Every other teacher it touches accepts or declines the changes that involve
   them. A decline sends the bundle back as 「고칠 것 있음」; when it is sent again, only the changes that are
   new are asked again.
+* 「하루 비우기」 (clear_day) proposes something for every lesson of an absent day at once; the teacher looks it over first.
+* A 선택군 is taught by several teachers at the same time, so one of its lessons can be covered but not swapped alone. The
+  whole 선택군 can change places with what the same classes have at another time ('group'); every teacher in it is asked.
 * When everyone has accepted, the timetable officer approves (one or many bundles at once). Approval checks the
   bundle again against today's timetable and writes the changes for those dates. 「승인 취소」 takes them back.
 * The officer (or the administrator) can also put changes straight in without asking anyone (「바로 반영」).
@@ -35,12 +38,15 @@ features = None
 bookings = None          # set by server.py
 hours = None             # set by server.py: the semester's first and last day
 staff = None
+presence = None          # set by server.py: who is not here all week
 
 STATUS = {'draft': '작성 중', 'asked': '수락 기다림', 'fix': '고칠 것 있음', 'agreed': '승인 기다림', 'approved': '승인됨',
           'rejected': '반려됨', 'cancelled': '취소됨', 'expired': '만료됨', 'revoked': '승인 취소됨'}
 OPEN = ('asked', 'fix', 'agreed')
 EDITABLE = ('draft', 'fix')
-TYPES = {'swap': '교체', 'cover': '보강'}
+TYPES = {'swap': '교체', 'cover': '보강', 'group': '선택군 교체'}
+TAUGHT = ('수업', '블록')
+REST = 30                # minutes between two periods from which they no longer follow each other (lunch)
 # 보강 선생님을 늘어놓는 기준. 어느 것을 먼저 볼지는 학교가 정하고, 마지막은 언제나 이름순입니다.
 COVER_ORDER = {'subject': '같은 교과', 'count': '이번 학기 보강 적은 순', 'today': '그날 수업 적은 순', 'week': '주당 시수 적은 순',
                'grade': '같은 학년 수업'}
@@ -92,6 +98,7 @@ def initialize(db):
             cls TEXT NOT NULL, grade INTEGER NOT NULL, before_id TEXT NOT NULL, before_name TEXT NOT NULL, before_subject TEXT NOT NULL,
             after_id TEXT NOT NULL, after_name TEXT NOT NULL, after_subject TEXT NOT NULL, kind TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS sw_changes_date ON sw_changes(date);
+        CREATE TABLE IF NOT EXISTS sw_lines(bundle_id INTEGER NOT NULL, seq INTEGER NOT NULL, lines TEXT NOT NULL, PRIMARY KEY(bundle_id, seq));
         CREATE TABLE IF NOT EXISTS sw_template(id INTEGER PRIMARY KEY CHECK(id = 1), name TEXT NOT NULL, data BLOB NOT NULL,
             tokens TEXT NOT NULL, uploaded_at TEXT NOT NULL, uploaded_by TEXT NOT NULL);
     ''')
@@ -100,7 +107,7 @@ def initialize(db):
 # ------------------------------------------------------------------ settings (학교마다 다름)
 def default_settings():
     return {'requests': 'on', 'approval': 'manager', 'expire': 'lesson', 'title': '수업 교체 신청서',
-            'signers': ['담당', '부장', '교감', '교장'], 'coverOrder': list(COVER_ORDER)}
+            'signers': ['담당', '부장', '교감', '교장'], 'coverOrder': list(COVER_ORDER), 'maxRun': 3}
 
 
 def settings(db):
@@ -142,6 +149,10 @@ def clean_settings(data, current):
         if not isinstance(order, list) or not all(isinstance(x, str) and x in COVER_ORDER for x in order) or len(set(order)) != len(order):
             raise ValueError('보강 선생님 추천 순서가 올바르지 않습니다.')
         out['coverOrder'] = order
+    if 'maxRun' in data:
+        if isinstance(data['maxRun'], bool) or data['maxRun'] not in (0, 2, 3, 4, 5, 6):
+            raise ValueError('이어지는 수업 수를 다시 고르세요.')
+        out['maxRun'] = data['maxRun']
     return out
 
 
@@ -153,6 +164,11 @@ def key_of(x):
 def lesson(x):
     """A cell a swap or cover can move: an ordinary lesson with a teacher (not a block, 창체 or 동아리)."""
     return x['kind'] == '수업' and not x['block'] and x['teacher'] and x['cls']
+
+
+def taught(x):
+    """An ordinary lesson or one line of a 선택군."""
+    return x['kind'] in TAUGHT and x['teacher'] and x['cls']
 
 
 def fmt(iso):
@@ -183,9 +199,12 @@ class Plan:
 
     def find(self, iso, period, cls, key):
         for x in self.day(iso):
-            if x['period'] == period and x['cls'] == cls and lesson(x) and key_of(x) == key:
+            if x['period'] == period and x['cls'] == cls and taught(x) and key_of(x) == key:
                 return x
         return None
+
+    def cell(self, iso, period, cls):
+        return [x for x in self.day(iso) if x['period'] == period and x['cls'] == cls]
 
     def lessons_at(self, iso, period, cls):
         return [x for x in self.day(iso) if x['period'] == period and x['cls'] == cls and lesson(x)]
@@ -194,6 +213,15 @@ class Plan:
         return [x for x in self.day(iso) if x['period'] == period and x['teacher'] and key_of(x) == key]
 
     def apply(self, ch):
+        if ch.get('lines'):                 # a whole cell (선택군): all of its lines are as they were, or nothing is done
+            now, day = self.cell(ch['date'], ch['period'], ch['cls']), self.day(ch['date'])
+            if sorted(map(_mark, map(line_of, now))) != sorted(map(_mark, ch['lines']['before'])):
+                return False
+            day[:] = [x for x in day if not (x['period'] == ch['period'] and x['cls'] == ch['cls'])] + [
+                {'day': date.fromisoformat(ch['date']).weekday(), 'period': ch['period'], 'grade': ch['grade'], 'cls': ch['cls'], 'teacher': n['name'],
+                 'teacherId': n['id'], 'subject': n['subject'], 'block': n['block'], 'kind': '블록' if n['block'] else '수업', 'changed': True}
+                for n in ch['lines']['after']]
+            return True
         x = self.find(ch['date'], ch['period'], ch['cls'], ch['beforeKey'])
         if not x:
             return False
@@ -204,7 +232,7 @@ class Plan:
         """Teachers in two classes, and classes with two teachers, at one period on one date."""
         out, by_teacher, by_class = [], {}, {}
         for x in self.day(iso):
-            if x['period'] != period or x['kind'] != '수업':
+            if x['period'] != period or x['kind'] not in TAUGHT:
                 continue
             if x['teacher']:
                 by_teacher.setdefault(key_of(x), []).append(x)
@@ -212,13 +240,30 @@ class Plan:
                 by_class.setdefault(x['cls'], []).append(x)
         for items in by_teacher.values():
             classes = sorted({i['cls'] for i in items})
-            if len(classes) > 1 and any(i['changed'] for i in items):
+            if len({(i['grade'], i['block'], i['subject']) if i['block'] else i['cls'] for i in items}) > 1 and any(i['changed'] for i in items):
                 out.append(f'{fmt(iso)} {period}교시에 {items[0]["teacher"]} 선생님이 {", ".join(classes)}에 함께 들어갑니다.')
         for cls, items in by_class.items():
             teachers = sorted({i['teacher'] for i in items if i['teacher']})
             if len(teachers) > 1 and any(i['changed'] for i in items) and not any(i['block'] for i in items):
                 out.append(f'{fmt(iso)} {period}교시 {cls}에 {", ".join(teachers)} 선생님이 함께 들어갑니다.')
         return out
+
+
+def line_of(x):
+    return {'id': x['teacherId'], 'name': x['teacher'], 'subject': x['subject'], 'block': x['block']}
+
+
+def _mark(n):
+    return (n['id'] or n['name'], n['subject'], n['block'])
+
+
+def _title(lines):
+    """(subject, teacher) of a cell, short enough for one line."""
+    if len(lines) == 1:
+        return lines[0]['subject'], lines[0]['name']
+    blocks = {n['block'] for n in lines}
+    return (f'선택군 {blocks.pop()}' if len(blocks) == 1 and '' not in blocks else '·'.join(dict.fromkeys(n['subject'] for n in lines)),
+            f'{lines[0]["name"]} 외 {len(lines) - 1}명')
 
 
 def _by_day(db, row):
@@ -256,34 +301,45 @@ def base(db, iso=''):
 
 
 def change_row(r):
-    return {'date': r['date'], 'period': r['period'], 'cls': r['cls'], 'grade': r['grade'],
+    out = {'date': r['date'], 'period': r['period'], 'cls': r['cls'], 'grade': r['grade'],
             'beforeKey': r['before_id'] or r['before_name'], 'beforeId': r['before_id'], 'beforeName': r['before_name'],
             'beforeSubject': r['before_subject'], 'afterId': r['after_id'], 'afterName': r['after_name'],
             'afterSubject': r['after_subject'], 'kind': r['kind'], 'bundleId': r['bundle_id']}
+    if r['lines']:
+        out['lines'] = json.loads(r['lines'])
+    return out
 
 
 def approved_changes(db, exclude=None):
-    rows = db.execute('''SELECT c.* FROM sw_changes c JOIN sw_bundles b ON b.id = c.bundle_id WHERE b.status = 'approved'
+    rows = db.execute('''SELECT c.*, l.lines FROM sw_changes c JOIN sw_bundles b ON b.id = c.bundle_id
+                         LEFT JOIN sw_lines l ON l.bundle_id = c.bundle_id AND l.seq = c.seq WHERE b.status = 'approved'
                          ORDER BY b.decided_at, b.id, c.seq''').fetchall()
     return [change_row(r) for r in rows if r['bundle_id'] != exclude]
 
 
-def cover_counts(db, start, end):
-    """{teacher key: {'name', 'count'}}: approved 보강 periods between two dates. When a covered lesson is covered again only
-    the teacher who ends up with it counts, and a lesson that comes back to its own teacher counts for nobody."""
+def covers_held(db, start, end):
+    """[{'key', 'name', 'date', 'period', 'cls': [], 'subject', 'from'}]: approved 보강 between two dates, one for each teacher and
+    period (a 선택군 lesson has several classes). When a covered lesson is covered again only the teacher who ends up with it
+    counts, and a lesson that comes back to its own teacher counts for nobody."""
     held = {}
     for ch in approved_changes(db):
         if ch['kind'] != '보강' or not start <= ch['date'] <= end:
             continue
         cell, after = (ch['date'], ch['period'], ch['cls']), ch['afterId'] or ch['afterName']
-        first = held.pop((*cell, ch['beforeKey']), (ch['beforeKey'],))[0]
-        if after != first:
-            held[(*cell, after)] = (first, ch['afterName'])
-    out, seen = {}, set()
-    for (iso, period, _, key), (_, name) in held.items():
-        if (key, iso, period) not in seen:
-            seen.add((key, iso, period))
-            out.setdefault(key, {'name': name, 'count': 0})['count'] += 1
+        first = held.pop((*cell, ch['beforeKey']), (ch['beforeKey'], ch['beforeName']))
+        if after != first[0]:
+            held[(*cell, after)] = (*first[:2], ch['afterName'], ch['afterSubject'])
+    out = {}
+    for (iso, period, cls, key), (_, own, name, subject) in sorted(held.items()):
+        out.setdefault((iso, period, key), {'key': key, 'name': name, 'date': iso, 'period': period, 'cls': [], 'subject': subject, 'from': own})['cls'].append(cls)
+    return list(out.values())
+
+
+def cover_counts(db, start, end):
+    """{teacher key: {'name', 'count'}} of covers_held()."""
+    out = {}
+    for c in covers_held(db, start, end):
+        out.setdefault(c['key'], {'name': c['name'], 'count': 0})['count'] += 1
     return out
 
 
@@ -327,6 +383,13 @@ def changes_of(item):
     out = []
     for shift in shifts(item):
         d1 = (date.fromisoformat(item['date']) + shift).isoformat()
+        if item['type'] == 'group':
+            for c in item['cells']:
+                (s1, n1), (s2, n2) = _title(c['before']), _title(c['after'])
+                out.append({'date': (date.fromisoformat(c['date']) + shift).isoformat(), 'period': c['period'], 'cls': c['cls'], 'grade': item['grade'],
+                            'beforeKey': '', 'beforeId': '', 'beforeName': n1, 'beforeSubject': s1, 'afterId': '', 'afterName': n2, 'afterSubject': s2,
+                            'kind': '교체', 'lines': {'before': c['before'], 'after': c['after']}})
+            continue
         a = item['teacher']
         if item['type'] == 'swap':
             b = item['teacher2']
@@ -339,13 +402,16 @@ def changes_of(item):
                         'afterId': a['id'], 'afterName': a['name'], 'afterSubject': item['subject'], 'kind': '교체'})
         else:
             c = item['cover']
-            out.append({'date': d1, 'period': item['period'], 'cls': item['cls'], 'grade': item['grade'],
+            for cls in item.get('classes') or [item['cls']]:
+                out.append({'date': d1, 'period': item['period'], 'cls': cls, 'grade': item['grade'],
                         'beforeKey': a['key'], 'beforeId': a['id'], 'beforeName': a['name'], 'beforeSubject': item['subject'],
                         'afterId': c['id'], 'afterName': c['name'], 'afterSubject': item['subject'], 'kind': '보강'})
     return out
 
 
 def people(item):
+    if item['type'] == 'group':
+        return item['people']
     out = [item['teacher']]
     out.append(item['teacher2'] if item['type'] == 'swap' else item['cover'])
     return out
@@ -375,6 +441,8 @@ def apply_item(plan, item, s, row, earliest):
         check_date(plan.weeks.settings(ch['date']) if plan.weeks else s, row, ch['date'], ch['period'], ch['grade'], earliest)
     for ch in chs:
         if not plan.apply(ch):
+            if ch.get('lines'):
+                raise ValueError(f'{fmt(ch["date"])} {ch["period"]}교시 {ch["cls"]} 수업이 그사이 바뀌었습니다.')
             raise ValueError(f'{fmt(ch["date"])} {ch["period"]}교시 {ch["cls"]}은 이제 {ch["beforeName"]} 선생님 수업이 아닙니다.')
     for d, p in sorted({(ch['date'], ch['period']) for ch in chs}):
         found = plan.clashes(d, p)
@@ -394,6 +462,29 @@ def who_is(db, plan, iso, key):
     return None
 
 
+def group_cells(plan, a, d1, p1, d2, p2):
+    """The cells that change when the 선택군 of line a changes places with what the same classes have at another time."""
+    of = lambda iso, p, x: {y['cls'] for y in plan.day(iso) if y['period'] == p and y['block'] == x['block'] and y['grade'] == x['grade'] and y['cls']}
+    classes, cells = sorted(of(d1, p1, a), key=lambda c: [int(v) for v in c.split('-')]), []
+    for cls in classes:
+        here, there = plan.cell(d1, p1, cls), plan.cell(d2, p2, cls)
+        if not there or not all(taught(x) for x in here + there):
+            raise ValueError(f'{fmt(d2)} {p2}교시 {cls}에는 바꿀 수업이 없습니다.')
+        for x in there:
+            if x['block'] == a['block']:
+                raise ValueError(f'{fmt(d2)} {p2}교시도 같은 선택군입니다.')
+            if x['block'] and not of(d2, p2, x) <= set(classes):
+                raise ValueError(f'{fmt(d2)} {p2}교시 선택군 {x["block"]}은 다른 반도 함께 듣는 수업입니다.')
+        one, two = [line_of(x) for x in here], [line_of(x) for x in there]
+        cells += [{'date': d1, 'period': p1, 'cls': cls, 'before': one, 'after': two}, {'date': d2, 'period': p2, 'cls': cls, 'before': two, 'after': one}]
+    return cells
+
+
+def people_in(cells):
+    found = {n['id'] or n['name']: {'key': n['id'] or n['name'], 'id': n['id'], 'name': n['name']} for c in cells for n in c['before']}
+    return sorted(found.values(), key=lambda p: (p['name'], p['key']))
+
+
 def new_item(db, plan, data):
     """Turn what the screen sends into a stored item, reading names and subjects from the practice timetable."""
     if not isinstance(data, dict) or data.get('type') not in TYPES:
@@ -410,6 +501,8 @@ def new_item(db, plan, data):
         raise ValueError(f'{fmt(d1)} {p1}교시 {cls}에 그 선생님 수업이 없습니다.')
     item = {'id': secrets.token_hex(4), 'type': data['type'], 'cls': cls, 'grade': a['grade'], 'date': d1, 'period': p1,
             'teacher': {'key': key, 'id': a['teacherId'], 'name': a['teacher']}, 'subject': a['subject'], 'until': ''}
+    if a['block'] and data['type'] == 'swap':
+        raise ValueError(f'선택군 {a["block"]} 수업은 여러 선생님이 함께 하므로 하나만 바꿀 수 없습니다. 보강을 부탁하거나 선택군 전체를 바꾸세요.')
     until = data.get('until') or ''
     if until:
         until = _iso(until, '반복 끝 날짜')
@@ -431,8 +524,20 @@ def new_item(db, plan, data):
         b = cands[0]
         if key_of(b) == key:
             raise ValueError('같은 선생님 수업끼리는 바꿀 수 없습니다.')
+        if b['block']:
+            raise ValueError('선택군 수업과는 하나씩 바꿀 수 없습니다.')
         item.update(date2=d2, period2=p2, teacher2={'key': key_of(b), 'id': b['teacherId'], 'name': b['teacher']}, subject2=b['subject'])
+    elif data['type'] == 'group':
+        d2, p2 = _iso(data.get('date2'), '바꿀 날짜'), _period(data.get('period2'))
+        if not a['block']:
+            raise ValueError('선택군 수업이 아닙니다.')
+        if (d2, p2) == (d1, p1) or abs((date.fromisoformat(d2) - date.fromisoformat(d1)).days) > 6:
+            raise ValueError('선택군은 일주일 안의 다른 시간과 바꾸세요.')
+        cells = group_cells(plan, a, d1, p1, d2, p2)
+        item.update(date2=d2, period2=p2, block=a['block'], cells=cells, classes=list(dict.fromkeys(c['cls'] for c in cells)), people=people_in(cells))
     else:
+        if a['block']:
+            item['classes'] = classes_with(plan, d1, a)
         key3 = data.get('cover')
         if not isinstance(key3, str) or not KEY_TEXT.fullmatch(key3):
             raise ValueError('보강할 선생님을 고르세요.')
@@ -445,14 +550,23 @@ def new_item(db, plan, data):
     return item
 
 
+def classes_with(plan, iso, a):
+    """The classes that sit in this one lesson of a 선택군."""
+    return sorted({x['cls'] for x in plan.busy(iso, a['period'], key_of(a)) if x['cls'] and x['block'] == a['block'] and x['subject'] == a['subject'] and x['grade'] == a['grade']},
+                  key=lambda c: [int(v) for v in c.split('-')])
+
+
 def describe_item(item):
     a = item['teacher']
     if item['type'] == 'swap':
         b = item['teacher2']
         text = (f'{item["cls"]} {fmt(item["date"])} {item["period"]}교시 {item["subject"]}({a["name"]}) ↔ '
                 f'{fmt(item["date2"])} {item["period2"]}교시 {item["subject2"]}({b["name"]})')
+    elif item['type'] == 'group':
+        text = (f'{item["grade"]}학년 선택군 {item["block"]} 전체({", ".join(item["classes"])}) {fmt(item["date"])} {item["period"]}교시 ↔ '
+                f'{fmt(item["date2"])} {item["period2"]}교시')
     else:
-        text = f'{item["cls"]} {fmt(item["date"])} {item["period"]}교시 {item["subject"]}({a["name"]}) → 보강 {item["cover"]["name"]}'
+        text = f'{", ".join(item.get("classes") or [item["cls"]])} {fmt(item["date"])} {item["period"]}교시 {item["subject"]}({a["name"]}) → 보강 {item["cover"]["name"]}'
     if item.get('until'):
         text += f' · 매주 {fmt(item["until"])}까지'
     return text
@@ -565,7 +679,9 @@ def sweep(db):
 
 def approve(db, b, by, s):
     changes = recheck(db, b, s)
-    db.execute('DELETE FROM sw_changes WHERE bundle_id=?', (b['id'],))
+    for table in ('sw_changes', 'sw_lines'):
+        db.execute(f'DELETE FROM {table} WHERE bundle_id=?', (b['id'],))
+    db.executemany('INSERT INTO sw_lines VALUES(?,?,?)', [(b['id'], n, json.dumps(c['lines'], ensure_ascii=False)) for n, c in enumerate(changes) if c.get('lines')])
     db.executemany('INSERT INTO sw_changes VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
                    [(b['id'], n, c['date'], c['period'], c['cls'], c['grade'], c['beforeId'], c['beforeName'], c['beforeSubject'],
                      c['afterId'], c['afterName'], c['afterSubject'], c['kind']) for n, c in enumerate(changes)])
@@ -615,7 +731,7 @@ def tell_moved(db, before):
                                       ('back', back, '빠졌던 교체가 다시 들어갔습니다', '교체한 대로 수업합니다')):
         lines = {}
         for c in sorted(changes, key=lambda c: (c['date'], c['period'], c['cls'])):
-            for uid in {c['beforeId'], c['afterId']} - {''}:
+            for uid in {n['id'] for side in c['lines'].values() for n in side} - {''} if c.get('lines') else {c['beforeId'], c['afterId']} - {''}:
                 lines.setdefault(uid, []).append(f'{fmt(c["date"])} {c["period"]}교시 {c["cls"]} {c["beforeSubject"]}: {what}')
         for uid, mine in lines.items():
             if reminders:
@@ -664,13 +780,20 @@ def tell(db, bid, changes, undone=False):
     if not reminders:
         return
     ahead = sorted((c for c in changes if c['date'] >= today().isoformat()), key=lambda c: (c['date'], c['period'], c['cls']))
-    lines = {}
+    said = {}                             # one line for a lesson with several classes: {teacher: {(when, what): [class]}}
     for c in ahead:
-        at = f'{fmt(c["date"])} {c["period"]}교시 {c["cls"]}'
+        at, note = f'{fmt(c["date"])} {c["period"]}교시', lambda uid, text: said.setdefault(uid, {}).setdefault((at, text), []).append(c['cls'])
+        if c.get('lines'):
+            for side, text in (('before', '원래대로 수업합니다' if undone else '다른 시간으로 옮겼습니다'), ('after', '이제 수업이 없습니다' if undone else '이 시간으로 옮겨 왔습니다')):
+                for n in c['lines'][side]:
+                    if n['id']:
+                        note(n['id'], f'{n["subject"]}: {text}')
+            continue
         if c['beforeId']:
-            lines.setdefault(c['beforeId'], []).append(f'{at} {c["beforeSubject"]}: 원래대로 수업합니다' if undone else f'{at} {c["beforeSubject"]}: {c["afterName"]} 선생님이 대신합니다')
+            note(c['beforeId'], f'{c["beforeSubject"]}: 원래대로 수업합니다' if undone else f'{c["beforeSubject"]}: {c["afterName"]} 선생님이 대신합니다')
         if c['afterId'] and c['afterId'] != c['beforeId']:
-            lines.setdefault(c['afterId'], []).append(f'{at} {c["afterSubject"]}: 이제 맡지 않습니다' if undone else f'{at} {c["afterSubject"]}: 새로 맡은 수업입니다')
+            note(c['afterId'], f'{c["afterSubject"]}: 이제 맡지 않습니다' if undone else f'{c["afterSubject"]}: 새로 맡은 수업입니다')
+    lines = {uid: [f'{at} {", ".join(classes)} {text}' for (at, text), classes in mine.items()] for uid, mine in said.items()}
     for uid, mine in lines.items():
         more = f'\n외 {len(mine) - 6}건은 시간표에서 확인해 주세요.' if len(mine) > 6 else ''
         reminders.notify(db, uid, f'swap:{bid}', '수업 교체가 취소되었습니다' if undone else '시간표가 바뀌었습니다', '\n'.join(mine[:6]) + more, ahead[-1]['date'])
@@ -729,6 +852,9 @@ def get(handler, db, path, ctx=None):
                 own[iso] = json.loads(row['hours'])            # periods and times of that day
             if row and row['status'] == 'past':
                 old[iso] = [tt.short(x, room_of) for x in plan.week_of(iso).get(date.fromisoformat(iso).weekday(), [])]
+        for ch in applied:
+            for n in ch['lines']['after'] if ch.get('lines') else ():
+                n['room'] = room_of({**n, 'cls': ch['cls'], 'kind': '블록' if n['block'] else '수업'})
         off = {iso: title for iso, (_, title) in bookings.off_days(db, dates).items()} if bookings else {}
         return handler.reply(200, {'dates': dates, 'off': off, 'changes': [{**c, 'day': date.fromisoformat(c['date']).weekday()} for c in applied],
                                    'old': old, 'hours': own, 'stale': len(stale) if ctx['manage'] else 0})
@@ -752,6 +878,22 @@ def get(handler, db, path, ctx=None):
                                    'waiting': sum(len(x['waitingMe']) for x in inbox), 'toApprove': agreed})
     if path == '/api/swaps/candidates':
         return candidates(handler, db, ctx, q, s)
+    if path == '/api/swaps/day':
+        return clear_day(handler, db, ctx, q, s)
+    if path in ('/api/swaps/presence', '/api/swaps/covers.xlsx') and not ctx['manage']:
+        return handler.fail(403, '관리자 또는 시간표 담당 선생님만 볼 수 있습니다.')
+    if path == '/api/swaps/presence':
+        return handler.reply(200, presence.listing(db))
+    if path == '/api/swaps/covers.xlsx':
+        term = hours.settings(db)
+        try:
+            start, end = _iso(one('from') or term['from'], '시작 날짜'), _iso(one('to') or term['to'], '끝 날짜')
+            if not start <= end or (date.fromisoformat(end) - date.fromisoformat(start)).days > 400:
+                raise ValueError('기간은 1년 안에서 고르세요.')
+        except ValueError as e:
+            return handler.fail(400, str(e))
+        return handler.devices.send_file(handler, covers_xlsx(db, start, end), f'보강 횟수_{start}_{end}.xlsx',
+                                         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     if path in ('/api/swaps/bundle', '/api/swaps/form.xlsx', '/api/swaps/form.hwpx'):
         b = bundle(db, int(one('id'))) if one('id').isdigit() else None
         if not b or not visible(db, b, ctx):
@@ -783,74 +925,239 @@ def get(handler, db, path, ctx=None):
     return handler.fail(404, '요청한 기능이 없습니다.')
 
 
-def candidates(handler, db, ctx, q, s):
-    """Swap partners and cover teachers for one lesson, on the practice timetable."""
+def _minute(hhmm):
+    return int(hhmm[:2]) * 60 + int(hhmm[3:5])
+
+
+class Pool:
+    """Who and what could take the place of a lesson, on a practice timetable. Made once for a whole day of lessons."""
+
+    def __init__(self, db, s, plan, row, earliest):
+        self.db, self.s, self.plan, self.row, self.earliest = db, s, plan, row, earliest
+        self.term = hours.settings(db)
+        self.counts = {k: c['count'] for k, c in cover_counts(db, self.term['from'], self.term['to']).items()}
+        self.planned = {}                       # covers proposed for the same day: they decide the order, but have not been held
+        self.staff = {p['id']: {'key': p['id'], 'name': p['name'], 'subject': p.get('subject', '')} for p in staff.staff_public(db) if p.get('active') is not False}
+        self.rules = presence.load(db) if presence else {}
+
+    def periods(self, iso):
+        out = {}
+        for x in self.plan.day(iso):
+            if x['teacher']:
+                out.setdefault(key_of(x), set()).add(x['period'])
+        return out
+
+    def run(self, iso, period, held):
+        """How many lessons in a row somebody with these periods has around this one. A long break ends a row."""
+        tts = self.plan.weeks.settings(iso)
+        at = lambda p: tts['times'][p - 1] if p <= len(tts['times']) else ''
+        follows = lambda p: not at(p) or not at(p + 1) or _minute(at(p + 1)) - _minute(at(p)) - tts['length'] < REST
+        n, low, high = 1, period, period
+        while low - 1 in held and follows(low - 1):
+            low, n = low - 1, n + 1
+        while high + 1 in held and follows(high):
+            high, n = high + 1, n + 1
+        return n
+
+    def long(self, iso, period, held):
+        n = self.run(iso, period, held)
+        return n if self.s['maxRun'] and n >= self.s['maxRun'] else 0
+
+    def offers(self, iso, period, cls, key, gone=None):
+        """gone: the periods of this date the teacher is away, so that nothing is moved into them."""
+        plan, a = self.plan, self.plan.find(iso, period, cls, key)
+        if not a:
+            return None
+        d = date.fromisoformat(iso)
+        week = [(d - timedelta(days=d.weekday()) + timedelta(days=k)).isoformat() for k in range(7)]
+        off = bookings.off_days(self.db, week) if bookings else {}
+        open_days = [x for x in week if x not in off and not (self.earliest and x < self.earliest) and not (self.row and self.row['base_date'] and x < self.row['base_date'])]
+        held = {x: self.periods(x) for x in {iso, *open_days}}
+        fits = lambda d2, p2: (d2, p2) != (iso, period) and not (gone and d2 == iso and p2 in gone)
+        swaps, groups = [], []
+        for d2 in open_days:
+            for y in plan.day(d2) if not a['block'] else ():
+                if y['cls'] != cls or not lesson(y) or key_of(y) == key or not fits(d2, y['period']):
+                    continue
+                if plan.busy(iso, period, key_of(y)) or plan.busy(d2, y['period'], key):
+                    continue
+                other, own = set(held[iso].get(key_of(y), ())), set(held[d2].get(key, ()))
+                if d2 == iso:
+                    other, own = other - {y['period']}, own - {period}
+                swaps.append({'date': d2, 'dateText': fmt(d2), 'period': y['period'], 'teacher': key_of(y), 'teacherName': y['teacher'],
+                              'teacherId': y['teacherId'], 'subject': y['subject'], 'sameDay': d2 == iso, 'sameSubject': y['subject'] == a['subject'],
+                              'run': self.long(iso, period, other), 'ownRun': self.long(d2, y['period'], own),
+                              'away': bool(presence) and not presence.here(self.rules, key_of(y), iso, period)})
+            for p2 in sorted({y['period'] for y in plan.day(d2)}) if a['block'] else ():
+                if fits(d2, p2):
+                    found = self._group(a, iso, period, d2, p2)
+                    groups += [found] if found else []
+        swaps.sort(key=lambda x: (x['away'], not x['sameDay'], x['date'], x['period']))
+        return {'lesson': {'date': iso, 'dateText': fmt(iso), 'period': period, 'cls': cls, 'classes': classes_with(plan, iso, a) if a['block'] else [cls], 'block': a['block'],
+                           'subject': a['subject'], 'teacher': key, 'teacherName': a['teacher']},
+                'swaps': swaps[:60], 'groups': groups, 'covers': self._covers(a, iso, period, key, held[iso])}
+
+    def _group(self, a, d1, p1, d2, p2):
+        """The whole 선택군 moved to another time, if nobody ends up in two places."""
+        plan, saved = self.plan, {iso: [dict(x) for x in self.plan.day(iso)] for iso in {d1, d2}}
+        try:
+            cells = group_cells(plan, a, d1, p1, d2, p2)
+            item = {'type': 'group', 'date': d1, 'grade': a['grade'], 'cells': cells}
+            if not all(plan.apply(ch) for ch in changes_of(item)) or plan.clashes(d1, p1) or plan.clashes(d2, p2):
+                return None
+        except ValueError:
+            return None
+        finally:
+            plan.days.update(saved)
+        there = list(dict.fromkeys(n['subject'] for c in cells if (c['date'], c['period']) == (d2, p2) for n in c['before']))
+        return {'date': d2, 'dateText': fmt(d2), 'period': p2, 'subjects': there, 'people': len(people_in(cells)), 'sameDay': d1 == d2}
+
+    def _covers(self, a, iso, period, key, held):
+        teachers = dict(self.staff)
+        for x in self.plan.day(iso):
+            if x['teacher']:
+                teachers.setdefault(key_of(x), {'key': key_of(x), 'name': x['teacher'], 'subject': x['subject']})
+        weekly, in_grade = {}, set()
+        for x in (x for xs in self.plan.week_of(iso).values() for x in xs):
+            if x['teacher'] and x['kind'] in TAUGHT:
+                weekly.setdefault(key_of(x), set()).add((x['day'], x['period']))
+                if x['grade'] == a['grade']:
+                    in_grade.add(key_of(x))
+        covers = []
+        for t in teachers.values():
+            mine = held.get(t['key'], set())
+            if t['key'] == key or period in mine:
+                continue
+            covers.append({**t, 'lessons': len(mine), 'sameSubject': bool(t['subject']) and t['subject'] == a['subject'], 'sameGrade': t['key'] in in_grade,
+                           'weekly': len(weekly.get(t['key'], ())), 'covered': self.counts.get(t['key'], 0), 'run': self.long(iso, period, mine),
+                           'away': bool(presence) and not presence.here(self.rules, t['key'], iso, period)})
+        rank = {'subject': lambda t: not t['sameSubject'], 'grade': lambda t: not t['sameGrade'], 'today': lambda t: t['lessons'],
+                'week': lambda t: t['weekly'], 'count': lambda t: t['covered'] + self.planned.get(t['key'], 0)}
+        # Office staff can be chosen, but come after every teacher; after them whoever is not at the school then.
+        covers.sort(key=lambda t: (t['away'], not t['subject'] and not t['weekly'], bool(t['run']), [rank[k](t) for k in self.s['coverOrder']], t['name'], t['key']))
+        return covers[:60]
+
+    def about(self, iso):
+        return {'coverOrder': [COVER_ORDER[k] for k in self.s['coverOrder']] + ['이름순'], 'maxRun': self.s['maxRun'],
+                'term': {'fromText': fmt(self.term['from']), 'toText': fmt(self.term['to']), 'inside': self.term['from'] <= iso <= self.term['to']}}
+
+
+def _pool(handler, db, ctx, q, s):
+    """The practice timetable with the changes of the bundle being written, or None after the answer was sent."""
     one = lambda k: q.get(k, [''])[0]
-    bid = int(one('bundle')) if one('bundle').isdigit() else None
-    b = bundle(db, bid) if bid else None
+    b = bundle(db, int(one('bundle'))) if one('bundle').isdigit() else None
     if b and (b['owner'] != ctx['uid'] or b['status'] not in EDITABLE):
         return handler.fail(404, '고칠 수 있는 교체 묶음이 아닙니다.')
-    try:
-        iso, cls, key = _iso(one('date'), '날짜'), one('cls'), one('teacher')
-    except ValueError as e:
-        return handler.fail(400, str(e))
-    period = int(one('period')) if one('period').isdigit() else 0
-    d = date.fromisoformat(iso)
-    week = [(d - timedelta(days=d.weekday()) + timedelta(days=k)).isoformat() for k in range(7)]
     row, plan, items = practice(db, b)
     try:
         for i in items:
-            apply_item(plan, i, s, row, None)
+            apply_item(plan, i, tt.settings(db), row, None)
     except ValueError:
         pass
-    a = plan.find(iso, period, cls, key)
-    if not a:
+    direct = (b['direct'] if b else one('direct') == '1') and ctx['manage']
+    pool = Pool(db, s, plan, row, None if direct else today().isoformat())
+    pool.direct = bool(direct)
+    return pool
+
+
+def candidates(handler, db, ctx, q, s):
+    """Swap partners and cover teachers for one lesson, on the practice timetable."""
+    one = lambda k: q.get(k, [''])[0]
+    try:
+        iso = _iso(one('date'), '날짜')
+    except ValueError as e:
+        return handler.fail(400, str(e))
+    pool = _pool(handler, db, ctx, q, s)
+    if not pool:
+        return None
+    found = pool.offers(iso, int(one('period')) if one('period').isdigit() else 0, one('cls'), one('teacher'))
+    if not found:
         return handler.fail(404, '그 시간에 고른 수업이 없습니다.')
-    direct = (b['direct'] if b else q.get('direct') == ['1']) and ctx['manage']
-    earliest = None if direct else today().isoformat()
-    swaps = []
-    for d2 in week:
-        if earliest and d2 < earliest or (row and row['base_date'] and d2 < row['base_date']):
-            continue
-        for y in plan.day(d2):
-            if y['cls'] != cls or not lesson(y) or key_of(y) == key or (d2, y['period']) == (iso, period):
+    return handler.reply(200, {**found, **pool.about(iso)})
+
+
+def _choose(found, first):
+    """What to propose for one lesson: the same subject, an exchange, or anybody free; never somebody who would teach too
+    many lessons in a row, is away, or is office staff. None when only those are left."""
+    covers = [('cover', c) for c in found['covers'] if not c['away'] and not c['run'] and (c['subject'] or c['weekly'])]
+    same = [c for c in covers if c[1]['sameSubject']]
+    swaps = sorted((('swap', x) for x in found['swaps'] if not x['away'] and not x['run'] and not x['ownRun']), key=lambda x: not x[1]['sameSubject'])
+    return (swaps + same if first == 'swap' else same + swaps) + covers
+
+
+def clear_day(handler, db, ctx, q, s):
+    """하루 비우기: every lesson of one teacher in some periods of a day, each with a proposal. Nothing is stored here."""
+    one = lambda k: q.get(k, [''])[0]
+    try:
+        iso = _iso(one('date'), '날짜')
+    except ValueError as e:
+        return handler.fail(400, str(e))
+    low, high = (int(one(k)) if one(k).isdigit() else v for k, v in (('from', 1), ('to', tt.MAX_PERIODS)))
+    if not 1 <= low <= high <= tt.MAX_PERIODS:
+        return handler.fail(400, '빠지는 교시를 다시 고르세요.')
+    pool = _pool(handler, db, ctx, q, s)
+    if not pool:
+        return None
+    if pool.earliest and iso < pool.earliest:
+        return handler.fail(400, '지난 날짜입니다.')
+    key, plan, gone = one('teacher') if pool.direct else ctx['uid'], pool.plan, range(low, high + 1)
+    rows, seen, others = [], set(), []
+    for x in sorted((x for x in plan.day(iso) if x['teacher'] and key_of(x) == key and x['period'] in gone), key=lambda x: (x['period'], x['cls'])):
+        if not taught(x):
+            others.append(f'{x["period"]}교시 {x["subject"] or x["kind"]}')
+        elif (x['period'], x['block'] or x['cls']) not in seen:
+            seen.add((x['period'], x['block'] or x['cls']))
+            rows.append((x['period'], x['cls']))
+    out = []
+    for period, cls in rows:
+        found, pick = pool.offers(iso, period, cls, key, gone), None
+        for kind, x in _choose(found, one('first')) if found else ():
+            wish = {'type': kind, 'date': iso, 'period': period, 'cls': cls, 'teacher': key}
+            wish.update({'cover': x['key']} if kind == 'cover' else {'date2': x['date'], 'period2': x['period'], 'teacher2': x['teacher']})
+            saved = {d: [dict(y) for y in plan.day(d)] for d in {iso, wish.get('date2', iso)}}
+            try:                                    # the next lessons are looked at as if this one were settled
+                apply_item(plan, new_item(db, plan, wish), tt.settings(db), pool.row, pool.earliest)
+            except ValueError:
+                plan.days.update(saved)
                 continue
-            if plan.busy(iso, period, key_of(y)) or plan.busy(d2, y['period'], key):
-                continue
-            swaps.append({'date': d2, 'dateText': fmt(d2), 'period': y['period'], 'teacher': key_of(y), 'teacherName': y['teacher'],
-                          'teacherId': y['teacherId'], 'subject': y['subject'], 'sameDay': d2 == iso})
-    swaps.sort(key=lambda x: (not x['sameDay'], x['date'], x['period']))
-    teachers = {}
-    for p in staff.staff_public(db):
-        if p.get('active') is not False:
-            teachers[p['id']] = {'key': p['id'], 'name': p['name'], 'subject': p.get('subject', '')}
-    for x in plan.day(iso):
-        if x['teacher'] and key_of(x) not in teachers:
-            teachers[key_of(x)] = {'key': key_of(x), 'name': x['teacher'], 'subject': x['subject']}
-    term = hours.settings(db)
-    counts = cover_counts(db, term['from'], term['to'])
-    weekly, in_grade = {}, set()
-    for x in (x for xs in plan.week_of(iso).values() for x in xs):
-        if x['teacher'] and x['kind'] in ('수업', '블록'):
-            weekly.setdefault(key_of(x), set()).add((x['day'], x['period']))
-            if x['grade'] == a['grade']:
-                in_grade.add(key_of(x))
-    covers = []
-    for t in teachers.values():
-        if t['key'] == key or plan.busy(iso, period, t['key']):
-            continue
-        load = len({y['period'] for y in plan.day(iso) if y['teacher'] and key_of(y) == t['key']})
-        covers.append({**t, 'lessons': load, 'sameSubject': bool(t['subject']) and t['subject'] == a['subject'],
-                       'sameGrade': t['key'] in in_grade, 'weekly': len(weekly.get(t['key'], ())), 'covered': counts.get(t['key'], {}).get('count', 0)})
-    rank = {'subject': lambda t: not t['sameSubject'], 'grade': lambda t: not t['sameGrade'], 'today': lambda t: t['lessons'],
-            'week': lambda t: t['weekly'], 'count': lambda t: t['covered']}
-    order = s['coverOrder']
-    # People who teach nothing (office staff) can be chosen, but come after every teacher.
-    covers.sort(key=lambda t: (not t['subject'] and not t['weekly'], [rank[k](t) for k in order], t['name'], t['key']))
-    return handler.reply(200, {'lesson': {'date': iso, 'dateText': fmt(iso), 'period': period, 'cls': cls, 'subject': a['subject'],
-                                          'teacher': key, 'teacherName': a['teacher']},
-                               'swaps': swaps[:60], 'covers': covers[:60], 'coverOrder': [COVER_ORDER[k] for k in order] + ['이름순'],
-                               'term': {'fromText': fmt(term['from']), 'toText': fmt(term['to']), 'inside': term['from'] <= iso <= term['to']}})
+            if kind == 'cover':
+                pool.planned[x['key']] = pool.planned.get(x['key'], 0) + 1
+            pick = {'type': kind, 'at': (found['covers'] if kind == 'cover' else found['swaps']).index(x)}
+            break
+        if found:
+            out.append({**found, 'pick': pick})
+    off = (bookings.off_days(db, [iso]) if bookings else {}).get(iso, ('', ''))[1]
+    return handler.reply(200, {'date': iso, 'dateText': fmt(iso), 'rows': out, 'others': others, 'off': off, **pool.about(iso)})
+
+
+def covers_xlsx(db, start, end):
+    """보강 periods month by month for each teacher, and the list they were counted from. No reasons: some are private."""
+    held, months = covers_held(db, start, end), []
+    first = date.fromisoformat(start).replace(day=1)
+    while first.isoformat() <= end:
+        months.append(first.isoformat()[:7])
+        first = (first + timedelta(days=32)).replace(day=1)
+    by, names = {}, {}
+    for c in held:
+        names[c['key']] = c['name']
+        by.setdefault(c['key'], {}).setdefault(c['date'][:7], []).append(c)
+    school = tt._school_name(db)
+    title = f'{school + " " if school else ""}보강 횟수 ({fmt(start)} ~ {fmt(end)})'
+    several = len({m[:4] for m in months}) > 1
+    head = ['선생님'] + [(f'{m[2:4]}년 ' if several else '') + f'{int(m[5:])}월' for m in months] + ['합계']
+    rows = [[(title, 4)], [(h, 1) for h in head]]
+    for key in sorted(by, key=lambda k: (names[k], k)):
+        n = [len(by[key].get(m, ())) for m in months]
+        rows.append([(names[key], 1)] + [(str(v) if v else '', 2) for v in n] + [(str(sum(n)), 2)])
+    if by:
+        n = [sum(len(v.get(m, ())) for v in by.values()) for m in months]
+        rows.append([('모두', 1)] + [(str(v), 1) for v in n] + [(str(sum(n)), 1)])
+    rows += [[], [('승인된 보강만 한 교시를 1회로 셉니다. 취소한 것은 빠지고, 여러 번 바뀌었으면 마지막에 맡은 분만 셉니다.', 0)]]
+    detail = [[(title, 4)], [(h, 1) for h in ('날짜', '교시', '학급', '과목', '원래 선생님', '보강 선생님')]]
+    detail += [[(fmt(c['date']), 2), (str(c['period']), 2), (', '.join(c['cls']), 2), (c['subject'], 2), (c['from'], 2), (c['name'], 2)] for c in held]
+    return tt.write_xlsx([
+        {'name': '월별 횟수', 'rows': rows, 'widths': [16] + [9] * len(months) + [9], 'heights': {0: 24}, 'freeze': (2, 1), 'page': {'fit': True, 'portrait': len(months) < 8, 'titles': 2}},
+        {'name': '보강 내역', 'rows': detail, 'widths': [17, 7, 16, 16, 14, 14], 'heights': {0: 24}, 'freeze': (2, 0), 'page': {'fit': True, 'portrait': True, 'titles': 2}}])
 
 
 # ------------------------------------------------------------------ 업무데스크 오르빗 (/api/agent/swaps/*, bearer token)
@@ -891,7 +1198,10 @@ def mutate(handler, db, path, data, agent=None):
     s = settings(db)
     tts = tt.settings(db)
     try:
-        if path == '/api/swaps/item/add':
+        if path in ('/api/swaps/item/add', '/api/swaps/day/add'):
+            wanted = data.get('items') if path.endswith('day/add') else [data.get('item')]
+            if not isinstance(wanted, list) or not 0 < len(wanted) <= MAX_ITEMS:
+                return handler.fail(400, '담을 교체나 보강을 고르세요.')
             direct = data.get('direct') is True
             if direct and not ctx['manage']:
                 return handler.fail(403, '바로 반영은 관리자나 시간표 담당 선생님만 할 수 있습니다.')
@@ -907,28 +1217,34 @@ def mutate(handler, db, path, data, agent=None):
             if b is None:
                 b = db.execute("SELECT * FROM sw_bundles WHERE owner=? AND status='draft' AND direct=? ORDER BY id DESC LIMIT 1",
                                (ctx['uid'], int(direct))).fetchone()
-            if b is not None and len(items_of(b)) >= MAX_ITEMS:
+            if (len(items_of(b)) if b is not None else 0) + len(wanted) > MAX_ITEMS:
                 return handler.fail(400, f'한 묶음에는 {MAX_ITEMS}건까지 담을 수 있습니다.')
             row, plan, items = practice(db, b)
             if not row:
                 return handler.fail(409, '확정된 시간표가 없습니다.')
             for i in items:
                 apply_item(plan, i, tts, row, None)
-            item = new_item(db, plan, data.get('item'))
-            if not direct and ctx['uid'] not in {p['id'] for p in people(item)}:
-                return handler.fail(403, '선생님 수업이 들어간 교체·보강만 요청할 수 있습니다.')
-            if not direct and any(not p['id'] for p in people(item)):
-                return handler.fail(400, '교직원 명렬에 없는 선생님과의 교체는 시간표 담당 선생님께 부탁해 주세요.')
-            apply_item(plan, item, tts, row, None if direct else today().isoformat())
+            added = []
+            for one in wanted:
+                item = new_item(db, plan, one)
+                if not direct and ctx['uid'] not in {p['id'] for p in people(item)}:
+                    return handler.fail(403, '선생님 수업이 들어간 교체·보강만 요청할 수 있습니다.')
+                if not direct and any(not p['id'] for p in people(item)):
+                    return handler.fail(400, '교직원 명렬에 없는 선생님과의 교체는 시간표 담당 선생님께 부탁해 주세요.')
+                try:
+                    apply_item(plan, item, tts, row, None if direct else today().isoformat())
+                except ValueError as e:
+                    raise ValueError(f'{describe_item(item)}: {e}' if len(wanted) > 1 else str(e)) from None
+                added.append(item)
             db.execute('BEGIN IMMEDIATE')
             if b is None:
                 cur = db.execute('INSERT INTO sw_bundles(status,direct,owner,owner_name,reason,items,created_at,updated_at,note) VALUES(?,?,?,?,?,?,?,?,?)',
                                  ('draft', int(direct), ctx['uid'], ctx['name'], '', '[]', stamp(), stamp(), ''))
                 b = bundle(db, cur.lastrowid)
             db.execute('UPDATE sw_bundles SET items=?, updated_at=? WHERE id=?',
-                       (json.dumps(items_of(b) + [item], ensure_ascii=False), stamp(), b['id']))
+                       (json.dumps(items_of(b) + added, ensure_ascii=False), stamp(), b['id']))
             db.commit()
-            return handler.reply(200, {'bundle': describe(db, bundle(db, b['id']), ctx), 'added': describe_item(item)})
+            return handler.reply(200, {'bundle': describe(db, bundle(db, b['id']), ctx), 'added': ' / '.join(describe_item(i) for i in added)})
         if path == '/api/swaps/item/remove':
             b = _own(db, ctx, data.get('bundleId'))
             iid = data.get('itemId')
@@ -1059,10 +1375,9 @@ def mutate(handler, db, path, data, agent=None):
             status = 'rejected' if path.endswith('reject') else 'revoked'
             db.execute('BEGIN IMMEDIATE')
             if status == 'revoked':
-                tell(db, b['id'], [{'date': r['date'], 'period': r['period'], 'cls': r['cls'], 'beforeId': r['before_id'], 'beforeSubject': r['before_subject'],
-                                    'afterId': r['after_id'], 'afterName': r['after_name'], 'afterSubject': r['after_subject']}
-                                   for r in db.execute('SELECT * FROM sw_changes WHERE bundle_id=?', (b['id'],))], undone=True)
-            db.execute('DELETE FROM sw_changes WHERE bundle_id=?', (b['id'],))
+                tell(db, b['id'], [c for c in approved_changes(db) if c['bundleId'] == b['id']], undone=True)
+            for table in ('sw_changes', 'sw_lines'):
+                db.execute(f'DELETE FROM {table} WHERE bundle_id=?', (b['id'],))
             db.execute('UPDATE sw_bundles SET status=?, note=?, decided_at=?, decided_by=?, updated_at=? WHERE id=?',
                        (status, _CTRL.sub('', note).strip(), stamp(), ctx['label'], stamp(), b['id']))
             if status == 'rejected':
@@ -1072,6 +1387,13 @@ def mutate(handler, db, path, data, agent=None):
             tt.log(db, ctx['label'], '교체 반려' if status == 'rejected' else '교체 승인 취소', f'#{b["id"]} {b["owner_name"]} {note[:80]}')
             db.commit()
             return handler.reply(200, {'bundle': describe(db, bundle(db, b['id']), ctx)})
+        if path == '/api/swaps/presence':
+            if not ctx['manage']:
+                return handler.fail(403, '관리자나 시간표 담당 선생님만 바꿀 수 있습니다.')
+            saved = presence.save(db, data.get('people'))
+            tt.log(db, ctx['label'], '근무 조건', f'{len(saved)}명')
+            db.commit()
+            return handler.reply(200, presence.listing(db))
         if path == '/api/swaps/settings':
             if not ctx['manage']:
                 return handler.fail(403, '관리자나 시간표 담당 선생님만 바꿀 수 있습니다.')
