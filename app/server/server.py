@@ -1256,7 +1256,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.fail(400, '요청 형식 또는 크기가 올바르지 않습니다.')
         if self.trial and int(self.headers.get('Content-Length') or 0) > 4096 and self.server.trials.full(self.trial):
             return self.refuse_unread(507, '체험 학교에 넣을 수 있는 양을 다 썼습니다. 위쪽 [처음으로 되돌리기]를 눌러 주세요.')
-        gate = next((m for m in (training, collect) if path in m.UPLOAD_PATHS), None)
+        gate = next((m for m in (training, collect, elective) if path in m.UPLOAD_PATHS), None)
         if not gate:
             if int(self.headers.get('Content-Length') or 0) > MAX_OUTSIDE and not self.known_sender(path):
                 return self.refuse_unread(401, '로그인한 뒤에 보낼 수 있습니다. 화면을 새로 열어 로그인해 주세요.')

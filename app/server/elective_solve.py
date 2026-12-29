@@ -491,6 +491,8 @@ def exhaust(search, deadline, want=6):
             if not board.total:
                 break
             board.student_move(0.3)
+            if n % 500 == 499:
+                check()                                     # one layout of a large grade takes seconds: yield, and obey [멈추기]
         if not board.total:
             search.keep(board)
             return

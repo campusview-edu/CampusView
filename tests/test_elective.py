@@ -4,7 +4,10 @@ import base64
 import io
 import json
 import random
+import shutil
+import socket
 import sqlite3
+import subprocess
 import tempfile
 import time
 import unittest
@@ -219,7 +222,87 @@ class Elective(PlanningBase):
         self.assertEqual((r['status'], r['proven']), ('none', True))
         self.assertIn('물리학', next(iter(r['pools'].values()))['reasons'][0])
 
+    def test_typed_section_numbers_are_named_as_the_reason(self):
+        self.small(['물리학', '화학', '윤리', '지리'], 2, [(('물리학', '화학'), 56), (('윤리', '지리'), 56)])
+        key = self.view()['pools'][0]['key']
+        r = self.run_search(10, rooms={key: {'물리학': 1}})['result']
+        told = r['pools'][key]
+        self.assertEqual(r['status'], 'none')
+        self.assertEqual(told['fixed'], [{'subject': '물리학', 'rooms': 1, 'auto': 2}])
+        self.assertGreater(told['auto'], 0)
+        asked = {x['subject']: x['asked'] for x in self.view()['subjects'][key]}
+        self.assertEqual(asked, {'물리학': 1, '화학': None, '윤리': None, '지리': None})
+
+    def test_pool_names_ending_in_digits(self):
+        rows = ['학년,학기,구분,교과,과목,주당시수,선택묶음,고르는 수']
+        for pool, names in (('선택1', ['물리학', '화학']), ('탐구1', ['윤리', '지리']), ('A1', ['일본어', '중국어'])):
+            rows += [f'2,1,선택,탐구,{s},2,{pool},1' for s in names]
+        self.ready('\n'.join(rows))
+        heads = self.tt.read_workbook(self.a.get('/api/maker/elective/template/2.xlsx')[1])[0]['rows'][1]
+        filled = self.tt.write_xlsx([{'name': '수요조사', 'rows': [[(c, 1) for c in heads], [(v, 2) for v in ('20101', '화학', '윤리', '중국어')]]}])
+        self.assertEqual(self.ask('upload', {'grade': 2, 'file': b64(filled)})['count'], 1)
+
     # ---------------------------------------------------------------- uploads
+    def headers_only(self, client, length):
+        """Send the headers of an upload and none of its body: what is answered without it?"""
+        cookie = '; '.join(f'{k}={v}' for k, v in client.cookies.items())
+        s = socket.create_connection(('127.0.0.1', self.port), timeout=6)
+        s.sendall((f'POST /api/maker/elective/upload HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nOrigin: http://127.0.0.1:{self.port}\r\n'
+                   f'Content-Type: application/json\r\nCookie: {cookie}\r\nX-CSRF-Token: {client.csrf}\r\nContent-Length: {length}\r\n\r\n').encode())
+        return s
+
+    def status_of(self, s):
+        try:
+            return int(s.recv(200).split()[1])
+        except socket.timeout:
+            self.fail('the server waits for the body before it answers')
+        finally:
+            s.close()
+
+    def test_who_and_how_much_is_settled_before_the_body(self):
+        self.ready()
+        t = self.staff('T001')
+        self.assertEqual(self.status_of(self.headers_only(t, 30 * 1024 * 1024)), 403)
+        self.assertEqual(self.status_of(self.headers_only(t, 1000)), 403)
+        self.assertEqual(self.status_of(self.headers_only(self.client(), 1000)), 401)
+        self.assertEqual(self.status_of(self.headers_only(self.a, 4 * 1024 * 1024)), 413)
+
+    def test_uploads_wait_for_a_place(self):
+        self.ready()
+        training = self.server_mod.training
+        wait, training.UPLOAD_WAIT = training.UPLOAD_WAIT, 1
+        held = []
+        try:
+            held = [self.headers_only(self.a, 1000) for _ in range(training.UPLOAD_SLOTS)]
+            time.sleep(0.5)
+            self.assertEqual(self.status_of(self.headers_only(self.a, 1000)), 503)
+        finally:
+            training.UPLOAD_WAIT = wait
+            for s in held:
+                s.close()
+            time.sleep(0.3)
+
+    def test_the_file_is_read_without_holding_the_database(self):
+        self.ready()
+        real, locked = self.elective.read_students, []
+
+        def reading(rows, pools):
+            db = sqlite3.connect(self.db_path, timeout=0.2)
+            try:
+                db.execute('BEGIN IMMEDIATE')
+                db.rollback()
+            except sqlite3.OperationalError:
+                locked.append(True)
+            finally:
+                db.close()
+            return real(rows, pools)
+        self.elective.read_students = reading
+        try:
+            self.ask('upload', {'grade': 2, 'text': survey(3)})
+        finally:
+            self.elective.read_students = real
+        self.assertEqual(locked, [])
+
     def test_bad_uploads_store_nothing(self):
         self.ready()
         self.ask('clear', {'grade': 2})
@@ -274,9 +357,15 @@ class Elective(PlanningBase):
         blob = self.a.get('/api/maker/elective/assignment/2.xlsx')[1]
         z = zipfile.ZipFile(io.BytesIO(blob))
         self.assertNotIn('가상이름', ''.join(z.read(n).decode() for n in z.namelist()))
-        for path in self.db_path.parent.glob(self.db_path.name + '*'):
-            self.assertNotIn('가상이름'.encode(), path.read_bytes(), path.name)
-            self.assertNotIn(json.dumps('가상이름')[1:-1].encode(), path.read_bytes(), path.name)
+        # the journals first, the database last: what a checkpoint moves while we read is then seen in the database
+        for path in sorted(self.db_path.parent.glob(self.db_path.name + '?*')) + [self.db_path]:
+            try:
+                data = path.read_bytes()
+            except FileNotFoundError:
+                self.assertNotEqual(path, self.db_path)          # SQLite takes its side files away when it is done with them
+                continue
+            self.assertNotIn('가상이름'.encode(), data, path.name)
+            self.assertNotIn(json.dumps('가상이름')[1:-1].encode(), data, path.name)
 
     def test_a_pool_without_a_number_of_picks_is_not_guessed(self):
         self.assertEqual(self.a.post('/api/maker/curriculum/settings', {'year': 2027, 'term': 1, 'size': 28, 'split': 2})[0], 200)
@@ -347,6 +436,40 @@ class Elective(PlanningBase):
             self.a.post('/api/grants', {'cap': 'maker', 'rules': []})
 
 
+SCREEN = r'''
+const sent = [], els = {};
+const view = { grade: 2, grades: [2], cap: 28, pools: [{ key: 'p', label: 'a', pick: 1, names: ['A'], decided: true, subjects: ['물리', '화학'] }],
+  subjects: { p: [{ subject: '물리', people: 56, rooms: 2, least: 2, asked: null }, { subject: '화학', people: 28, rooms: 3, least: 1, asked: 3 }] },
+  survey: { count: 84, at: '2027-01-01T00:00:00+00:00', fits: true }, run: { running: false }, result: null, adopted: null, oldResult: false };
+globalThis.document = { querySelector: () => null, querySelectorAll: () => [] };
+globalThis.confirm = () => true;
+globalThis.window = { CampusUI: { h: String, el: () => null, readFile: null,
+  call: async (url, body) => { if (body) sent.push(structuredClone(body)); return url.endsWith('/start') ? { run: { running: false } } : structuredClone(view); } } };
+require(process.argv[1]);
+const E = window.CampusElective, m = { save: async () => {}, ui: { act: f => f() } };
+const wait = () => new Promise(r => setTimeout(r, 20));
+(async () => {
+  E.section({ curriculum: { year: 2027, term: 1, size: 28, pools: [{ grade: 2 }] }, plan: { rows: [] } }); await wait();
+  E.change({ dataset: { el: 'cap' }, value: '24' }, m);
+  E.click({ dataset: { el: 'start' } }, m); await wait();
+  E.change({ dataset: { el: 'rooms', key: 'p', subject: '물리' }, value: '4' }, m);
+  E.change({ dataset: { el: 'rooms', key: 'p', subject: '화학' }, value: '' }, m);
+  E.click({ dataset: { el: 'start' } }, m); await wait();
+  console.log(JSON.stringify(sent)); process.exit(0);
+})();
+'''
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 화면 스크립트 시험을 건너뜁니다.')
+class Screen(unittest.TestCase):
+    def test_only_numbers_the_officer_typed_are_sent(self):
+        res = subprocess.run(['node', '-e', SCREEN, str(REPO / 'app/web/elective.js')], capture_output=True, text=True, encoding='utf-8', timeout=60)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        first, second = json.loads(res.stdout)
+        self.assertEqual((first['cap'], first['rooms']), (24, {'p': {'화학': 3}}))      # 물리 follows the new 정원
+        self.assertEqual(second['rooms'], {'p': {'물리': 4}})                           # an emptied box is automatic again
+
+
 class Trial(test_trial.Base):
     """A trial school takes no student data."""
 
@@ -358,9 +481,17 @@ class Trial(test_trial.Base):
         for path in ('2', 'run', 'template/2.xlsx', 'assignment/2.xlsx'):
             status, out = b.get('/api/maker/elective/' + path)
             self.assertEqual(status, 403, path)
-        for action in ('upload', 'start', 'stop', 'adopt', 'clear'):
+        for action in ('start', 'stop', 'adopt', 'clear'):          # upload: below, refused before its body
             status, out = b.post('/api/maker/elective/' + action, {'grade': 2, 'text': '번호\n1'}, csrf)
             self.assertEqual(status, 403, (action, out))
+        s = socket.create_connection(('127.0.0.1', b.port), timeout=6)
+        cookie = '; '.join(f'{k}={v}' for k, v in b.cookies.items())
+        s.sendall((f'POST /api/maker/elective/upload HTTP/1.1\r\nHost: 127.0.0.1:{b.port}\r\nOrigin: http://127.0.0.1:{b.port}\r\n'
+                   f'Content-Type: application/json\r\nCookie: {cookie}\r\nContent-Length: 8000000\r\n\r\n').encode())
+        try:
+            self.assertEqual(int(s.recv(200).split()[1]), 403)
+        finally:
+            s.close()
 
 
 class Checker(unittest.TestCase):
@@ -392,6 +523,22 @@ class Checker(unittest.TestCase):
 
 
 class Solver(unittest.TestCase):
+    def test_a_long_check_of_one_layout_can_be_stopped(self):
+        moves, pauses, stop = [], [], []
+        real_move, real_need = solve.Board.student_move, solve.need_rooms
+
+        def move(board, temperature):                        # never seats anybody: the layout is checked to the end
+            moves.append(1)
+            stop.append(True)
+        solve.Board.student_move, solve.need_rooms = move, lambda people, cap: 0
+        try:
+            search = solve.Search(solve.Problem(2, ['물리', '화학'], [1, 1], 1, [[0, 1]] * 300), 1, lambda: bool(stop), lambda: pauses.append(1))
+            self.assertFalse(solve.exhaust(search, time.monotonic() + 30))
+        finally:
+            solve.Board.student_move, solve.need_rooms = real_move, real_need
+        self.assertLessEqual(len(moves), 600)
+        self.assertTrue(pauses)
+
     def test_a_student_who_cannot_be_seated_is_found_at_once(self):
         k = 12
         left = [[1] * (k - 1) + [0] for _ in range(k)]          # twelve picks, eleven groups with room

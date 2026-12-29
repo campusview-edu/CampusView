@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 
 from test_staff import REPO, Client, load
-from test_trial import package
+from test_trial import Whole, package
 
 ADMIN = {'username': 'demo-admin', 'password': 'sample-admin-password'}
 JSON_COLUMNS = {'payload': '{}', 'answer': '{}', 'spec': '{}', 'rules': '{}', 'names': '{}', 'layouts': '[]', 'notes': '[]', 'hours': None,
@@ -731,6 +731,7 @@ class Refusals(Base):
     def test_the_trial_school_refuses(self):
         before = self.dump('sessions')
         c = Client(self.port)
+        c.connection = Whole                                  # refused without the body being read
         status, out = c.post('/api/trial/enter', {'role': 'admin'})
         self.assertEqual(status, 200, out)
         for status, out in (c.get('/api/reset'), c.post('/api/reset/backup', {}), self.run_reset(c, 'all')):

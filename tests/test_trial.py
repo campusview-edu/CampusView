@@ -27,13 +27,22 @@ def package(tmp):
     shutil.copytree(REPO / 'schools/sample', tmp / 'demo', ignore=shutil.ignore_patterns('presets'))
 
 
+class Whole(http.client.HTTPConnection):
+    """Headers and body leave in one piece. The server turns some requests away without reading their body, and a body that
+    is still on its way then makes Windows reset the connection (WinError 10053) before the answer is read."""
+    def _send_output(self, message_body=None, encode_chunked=False):
+        head = b'\r\n'.join(self._buffer + [b'', b''])
+        del self._buffer[:]
+        self.send(head + (message_body or b''))
+
+
 class Browser:
     """Keeps cookies like a browser does."""
     def __init__(self, port):
         self.port, self.cookies = port, {}
 
     def ask(self, method, path, data=None, csrf=''):
-        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=60)
+        conn = Whole('127.0.0.1', self.port, timeout=60)
         headers = {'Origin': f'http://127.0.0.1:{self.port}', 'Content-Type': 'application/json', 'X-CSRF-Token': csrf}
         if self.cookies:
             headers['Cookie'] = '; '.join(f'{k}={v}' for k, v in self.cookies.items())

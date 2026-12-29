@@ -4,12 +4,29 @@
 window.CampusElective = (function () {
   const { h, el, call, readFile } = window.CampusUI;
   const API = '/api/maker/elective/';
-  let grade = 0, info = null, stamp = '', asked = '', failure = '', problem = '', note = '', pasted = '', cap = 0, rooms = {}, seconds = 30, timer = 0;
+  let grade = 0, info = null, stamp = '', asked = '', failure = '', problem = '', note = '', pasted = '', cap = 0, fixed = {}, seconds = 30, timer = 0;
 
   const fit = view => {
     info = view; grade = view.grade; cap = view.cap; failure = '';
-    rooms = {};
-    Object.entries(view.subjects || {}).forEach(([key, list]) => { rooms[key] = {}; list.forEach(s => { rooms[key][s.subject] = s.rooms; }); });
+    // 직접 적은 분반 수만 기억합니다. 나머지는 정원이 바뀌면 다시 계산합니다.
+    fixed = {};
+    Object.entries(view.subjects || {}).forEach(([key, list]) => list.forEach(s => { if (s.asked != null) fix(key, s.subject, s.asked); }));
+  };
+  const fix = (key, subject, n) => { (fixed[key] ||= {})[subject] = n; };
+  const unfix = (key, subject) => { delete fixed[key]?.[subject]; if (!Object.keys(fixed[key] || {}).length) delete fixed[key]; };
+  const auto = people => (cap > 0 ? Math.ceil(people / cap) : '');
+  const typed = (key, x) => fixed[key]?.[x.subject] !== undefined;
+  const roomsOf = (key, x) => (typed(key, x) ? fixed[key][x.subject] : auto(x.people));
+  // 정원이나 분반 수를 고치면 표만 고쳐 씁니다(접어 둔 부분이 닫히지 않게).
+  const refill = () => {
+    document.querySelectorAll('#elBox input[data-el="rooms"]').forEach(i => {
+      const x = info.subjects[i.dataset.key].find(v => v.subject === i.dataset.subject), tr = i.closest('tr');
+      i.value = roomsOf(i.dataset.key, x);
+      tr.querySelector('[data-least]').textContent = auto(x.people);
+      tr.querySelector('[data-typed]').hidden = !typed(i.dataset.key, x);
+    });
+    const b = document.querySelector('#elBox [data-el="auto"]');
+    if (b) b.hidden = !Object.keys(fixed).length;
   };
   const when = at => new Date(at).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
   const paint = () => { const box = el('elBox'); if (box) box.innerHTML = inner(); };
@@ -61,17 +78,22 @@ window.CampusElective = (function () {
   function conditions() {
     const run = info.run;
     const table = p => `<h4>묶음 ${h(p.label)}</h4><div class="ui-scroll"><table class="ui-table el-need"><thead><tr><th>과목</th><th class="num">신청 인원</th><th class="num">분반 수</th><th class="num">적어도</th></tr></thead>
-      <tbody>${info.subjects[p.key].map(x => `<tr><td>${h(x.subject)}</td><td class="num">${x.people}</td><td class="num"><input type="number" inputmode="numeric" min="0" max="40" data-el="rooms" data-key="${h(p.key)}" data-subject="${h(x.subject)}" value="${rooms[p.key][x.subject]}" aria-label="${h(x.subject)} 분반 수"></td><td class="num">${x.least}</td></tr>`).join('')}</tbody></table></div>`;
+      <tbody>${info.subjects[p.key].map(x => `<tr><td>${h(x.subject)}</td><td class="num">${x.people}</td><td class="num"><input type="number" inputmode="numeric" min="0" max="40" data-el="rooms" data-key="${h(p.key)}" data-subject="${h(x.subject)}" value="${roomsOf(p.key, x)}" aria-label="${h(x.subject)} 분반 수"> <span class="ui-note" data-typed ${typed(p.key, x) ? '' : 'hidden'}>직접 정함</span></td><td class="num" data-least>${auto(x.people)}</td></tr>`).join('')}</tbody></table></div>`;
     return `<h3>2. 안 만들기</h3>
       <div class="ui-fields"><label class="ui-field">한 분반은 많아도(명)<input type="number" inputmode="numeric" min="5" max="60" data-el="cap" value="${cap}"></label>
         <label class="ui-field">찾는 시간<select data-el="seconds">${[10, 30, 60, 180].map(n => `<option value="${n}" ${n === seconds ? 'selected' : ''}>${n < 60 ? n + '초까지' : n / 60 + '분까지'}</option>`).join('')}</select></label></div>
-      <details><summary>과목별 신청 인원과 분반 수</summary><p class="ui-note">분반 수는 신청 인원을 정원으로 나눠 정합니다. 선생님과 교실이 더 있으면 늘려 적을 수 있습니다.</p>${info.pools.map(table).join('')}</details>
+      <details ${Object.keys(fixed).length ? 'open' : ''}><summary>과목별 신청 인원과 분반 수</summary><p class="ui-note">분반 수는 신청 인원을 정원으로 나눠 정합니다. 선생님과 교실이 더 있으면 늘려 적을 수 있습니다. 직접 적은 칸만 그 값으로 고정하고, 칸을 비우면 다시 자동으로 정합니다.</p>${info.pools.map(table).join('')}
+        <div class="ui-bar"><button type="button" data-el="auto" ${Object.keys(fixed).length ? '' : 'hidden'} ${run.running ? 'disabled' : ''}>분반 수 모두 자동으로</button></div></details>
       ${run.running ? `<p role="status">${h(run.phase || '편성 중')}${run.left ? ` (${Math.ceil(run.left)}초 안)` : ''}</p><progress class="mk-bar"></progress><div class="ui-bar"><button type="button" data-el="stop">멈추기</button></div>`
         : `${run.error ? `<p class="ui-status bad">${h(run.error)}</p>` : ''}<div class="ui-bar"><button type="button" class="primary" data-el="start">${info.result || info.oldResult ? '다시 만들기' : '안 만들기'}</button></div>`}`;
   }
 
   function headline(r) {
     const n = info.survey.count, k = r.plans.length;
+    if (r.status !== 'ok' && Object.values(r.pools).some(t => t.auto > t.count)) {
+      const got = r.status === 'one' ? '안이 하나뿐입니다' : r.proven ? '모든 학생이 고른 과목을 다 들을 수 없습니다' : '안을 못 찾았습니다';
+      return ['bad', `직접 정한 분반 수 때문입니다. 적어 둔 분반 수로는 ${got}. 자동으로 두면 안이 더 나옵니다.`];
+    }
     if (r.status === 'ok') return ['good', `학생 ${n}명 모두가 고른 과목을 다 듣는 안을 ${k}개 만들었습니다. 안마다 ${n}명 전원을 다시 확인했습니다.`];
     if (r.status === 'one') return ['bad', r.proven ? '가능한 안이 하나뿐입니다. 모든 배치를 확인했지만 다른 안은 없습니다.' : `안을 하나만 ${r.stopped ? '찾고 멈췄습니다' : '찾았습니다'}. 시간 안에 더 찾지 못했을 뿐, 없다는 뜻은 아닙니다.`];
     if (r.proven) return ['bad', '불가능: 이 조건으로는 모든 학생이 고른 과목을 다 들을 수 없습니다. 아래 걸리는 곳을 확인해 주세요.'];
@@ -79,6 +101,14 @@ window.CampusElective = (function () {
   }
 
   const subjectList = x => x.map(h).join(' + ');
+  // 직접 정한 분반 수가 자동 값과 다를 때: 무엇이 다른지, 자동이면 어떤지
+  function byHand(p, t) {
+    if (!t.fixed) return '';
+    const list = t.fixed.map(x => `「${h(x.subject)}」 ${x.rooms}개(자동이면 ${x.auto}개)`).join(', ');
+    const then = t.auto > t.count ? `<b>자동으로 두면 안이 ${t.auto >= 2 ? '2개 이상' : '1개'} 나옵니다.</b>` : '자동으로 두었을 때 안이 더 나오는 것은 확인하지 못했습니다.';
+    return `<p class="ui-status bad">묶음 ${h(p.label)}에 직접 정한 분반 수가 있습니다: ${list}. ${then}</p><div class="ui-bar"><button type="button" data-el="auto" data-again="1">분반 수를 모두 자동으로 두고 다시 찾기</button></div>`;
+  }
+
   function why(r) {
     const parts = info.pools.map(p => {
       const t = r.pools[p.key], s = t.stuck;
@@ -86,14 +116,15 @@ window.CampusElective = (function () {
       const items = t.reasons.map(h);
       s.pairs.forEach(x => items.push(`분반이 하나뿐인 두 과목(${x.subjects.map(h).join(', ')})을 함께 고른 학생 ${x.students}명`));
       const left = s.combos.length ? `<p>가장 많이 앉힌 편성에서도 <b>${s.left}명</b>이 자리를 받지 못했습니다. 그 학생들이 고른 조합입니다.</p><ul class="cu-list">${s.combos.map(c => `<li>${subjectList(c.subjects)}: ${c.students}명</li>`).join('')}</ul>` : '';
-      return items.length || left ? `<h4>묶음 ${h(p.label)}에서 걸리는 곳</h4>${items.length ? `<ul class="cu-list bad">${items.map(t2 => `<li>${t2}</li>`).join('')}</ul>` : ''}${left}` : '';
+      const hand = byHand(p, t);
+      return items.length || left || hand ? `<h4>묶음 ${h(p.label)}에서 걸리는 곳</h4>${hand}${items.length ? `<ul class="cu-list bad">${items.map(t2 => `<li>${t2}</li>`).join('')}</ul>` : ''}${left}` : '';
     }).join('');
     const fix = r.suggestions.map((x, i) => {
       const label = info.pools.find(p => p.key === x.key)?.label || '';
-      const what = x.kind === 'cap' ? `묶음 ${h(label)}를 볼 때 정원을 ${x.value}명으로 올리면` : x.kind === 'rooms' ? `「${h(x.subject)}」 분반을 ${x.value}개로 늘리면` : `「${h(x.subject)}」 선생님이 한 분 더 있으면`;
+      const what = x.kind === 'cap' ? `묶음 ${h(label)}를 볼 때, 분반 수는 지금대로 두고 정원만 ${x.value}명으로 올리면` : x.kind === 'rooms' ? `「${h(x.subject)}」 분반을 ${x.value}개로 늘리면` : `「${h(x.subject)}」 선생님이 한 분 더 있으면`;
       return `<li><span>${what} 이 묶음의 안이 ${x.count >= 2 ? '2개 이상' : '1개'} 나옵니다.</span>${x.kind === 'teacher' ? ' <span class="ui-note">시수표에 선생님을 더 적어 주세요.</span>' : ` <button type="button" data-el="apply" data-i="${i}">이렇게 바꿔 다시 찾기</button>`}</li>`;
     }).join('');
-    const nothing = r.status !== 'ok' && !fix && !r.stopped ? '<p>한 가지만 바꿔서는 안이 더 나오지 않았습니다. 분반 수를 여러 과목에서 늘리거나 고를 수 있는 과목을 조정해 보세요.</p>' : '';
+    const nothing = r.status !== 'ok' && !fix && !r.stopped && !Object.values(r.pools).some(t => t.auto > t.count) ? '<p>한 가지만 바꿔서는 안이 더 나오지 않았습니다. 분반 수를 여러 과목에서 늘리거나 고를 수 있는 과목을 조정해 보세요.</p>' : '';
     return parts + (fix ? `<h4>이렇게 바꾸면 안이 더 나옵니다</h4><ul class="el-fix">${fix}</ul>` : '') + nothing;
   }
 
@@ -157,7 +188,7 @@ window.CampusElective = (function () {
   async function start(m) {
     await m.save();
     problem = note = '';
-    const out = await call(API + 'start', { grade, cap, seconds, rooms });
+    const out = await call(API + 'start', { grade, cap, seconds, rooms: fixed });
     info.run = out.run; info.result = null; info.oldResult = false; paint(); watch();
   }
 
@@ -171,8 +202,14 @@ window.CampusElective = (function () {
     else if (d.el === 'stop') m.ui.act(async () => { await call(API + 'stop', {}); });
     else if (d.el === 'apply') {
       const x = info.result.suggestions[+d.i];
-      if (x.kind === 'cap') cap = x.value; else rooms[x.key][x.subject] = x.value;
+      if (x.kind === 'cap') {             // 시험해 본 그대로: 지금 분반 수를 두고 정원만 바꿉니다
+        Object.entries(info.subjects).forEach(([key, list]) => list.forEach(s => { if (s.people) fix(key, s.subject, s.rooms); }));
+        cap = x.value;
+      } else fix(x.key, x.subject, x.value);
       m.ui.act(() => start(m));
+    } else if (d.el === 'auto') {
+      fixed = {};
+      if (d.again) m.ui.act(() => start(m)); else refill();
     } else if (d.el === 'adopt') {
       if (confirm(`${+d.i + 1}안을 「선택 과목 묶기」 표에 넣을까요? ${grade}학년 과목군의 분반 수가 이 안으로 바뀝니다.`)) m.ui.act(async () => {
         await m.save();
@@ -192,9 +229,12 @@ window.CampusElective = (function () {
       else t.value = '';
     } else if (t.id === 'elText') pasted = t.value;
     else if (d.el === 'grade') { grade = +t.value; info = null; problem = note = pasted = ''; m.draw(); }
-    else if (d.el === 'cap') cap = +t.value;
+    else if (d.el === 'cap') { cap = +t.value; refill(); }
     else if (d.el === 'seconds') seconds = +t.value;
-    else if (d.el === 'rooms') rooms[d.key][d.subject] = +t.value || 0;
+    else if (d.el === 'rooms') {
+      if (String(t.value).trim() === '') unfix(d.key, d.subject); else fix(d.key, d.subject, +t.value || 0);
+      refill();
+    }
     else return false;
     return true;
   }

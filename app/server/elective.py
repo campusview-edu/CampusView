@@ -11,6 +11,7 @@ import binascii
 import csv
 import difflib
 import hashlib
+import hmac
 import io
 import json
 import random
@@ -19,6 +20,7 @@ import secrets
 import threading
 import time
 import unicodedata
+import zipfile
 
 tt = None
 maker = None
@@ -27,12 +29,17 @@ solve = None
 check = None
 
 MAX_FILE = 2 * 1024 * 1024
+MAX_UNZIPPED = 10 * 1024 * 1024        # 1500 students fill a few MB
+UPLOAD_PATHS = frozenset(('/api/maker/elective/upload',))
+UPLOAD_BODY = MAX_FILE * 4 // 3 + 64 * 1024      # the file as base64, or the pasted text, inside JSON
+TOO_BIG = '수요조사 파일은 2MB 이하만 올릴 수 있습니다.'
 MAX_TEXT = 400000
 MAX_STUDENTS = 1500
 MAX_ERRORS = 30
 SECONDS = (5, 180)
 SUGGEST_EACH = 1.5         # seconds for trying one change: a change that helps shows it quickly
 NAME_HEADS = ('이름', '성명', '성함', '학생명')
+CHOICE = r'(?:선택과목|선택|과목)\d{0,2}'
 LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ가나다라마바사아자차카타파하'
 XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 TRIAL = '체험 학교에서는 선택과목 편성을 쓸 수 없습니다. 학생 자료를 받지 않습니다.'
@@ -41,6 +48,19 @@ TRIAL = '체험 학교에서는 선택과목 편성을 쓸 수 없습니다. 학
 def bind(timetable_module, maker_module, curriculum_module, solve_module, check_module):
     global tt, maker, curriculum, solve, check
     tt, maker, curriculum, solve, check = timetable_module, maker_module, curriculum_module, solve_module, check_module
+
+
+def upload_refusal(handler, db, path):
+    """(status, message) when the headers alone show that the upload will not be taken, else None (server.mutate)."""
+    tier, _, me, manage = tt.roles(handler, db)
+    if not tt.can_make(db, me, manage):
+        return 401 if tier == 'public' else 403, '관리자 또는 권한을 받은 선생님만 바꿀 수 있습니다.'
+    csrf = handler.session(db)['csrf'] if tier == 'admin' else me['csrf']
+    if not hmac.compare_digest(handler.headers.get('X-CSRF-Token', ''), csrf):
+        return 403, '요청 인증을 확인할 수 없습니다. 다시 로그인하세요.'
+    if int(handler.headers.get('Content-Length') or 0) > UPLOAD_BODY:
+        return 413, TOO_BIG
+    return None
 
 
 # ------------------------------------------------------------------ the 묶음 of one grade
@@ -122,12 +142,15 @@ def read_students(rows, pools):
         if any(w in head for w in NAME_HEADS):
             names_seen = True                                # never read below
             continue
-        m = re.fullmatch(r'(?:묶음(.+?))?(?:제?\d{0,2})(?:선택과목|선택|과목)\d{0,2}', head)
-        if m:
-            label = m[1]
-            if label is not None and label not in labels:
-                raise ValueError(f'「{head[:30]}」 열의 묶음이 지금 편제표에 없습니다. 수요조사 양식을 새로 받아 주세요.')
-            choices.append((i, labels.get(label)))
+        # a 묶음 may be called 선택1 or A1: the label is looked up whole, never cut out of the head by its digits
+        label = next((v for v in sorted(labels, key=len, reverse=True)
+                      if head.startswith('묶음' + v) and re.fullmatch(r'(?:제\d{1,2})?' + CHOICE, head[2 + len(v):])), None)
+        if label is not None:
+            choices.append((i, labels[label]))
+        elif re.fullmatch(r'제?\d{0,2}' + CHOICE, head):
+            choices.append((i, None))
+        elif head.startswith('묶음') and re.search(CHOICE + '$', head):
+            raise ValueError(f'「{head[:30]}」 열의 묶음이 지금 편제표에 없습니다. 수요조사 양식을 새로 받아 주세요.')
         elif head in ('반', '학급'):
             class_at = i
     if not choices:
@@ -204,7 +227,13 @@ def _rows_of(data):
     except (binascii.Error, ValueError):
         raise ValueError('파일을 읽을 수 없습니다.') from None
     if len(blob) > MAX_FILE:
-        raise ValueError('수요조사 파일은 2MB 이하만 올릴 수 있습니다.')
+        raise ValueError(TOO_BIG)
+    try:
+        with zipfile.ZipFile(io.BytesIO(blob)) as z:
+            if sum(i.file_size for i in z.infolist()) > MAX_UNZIPPED:
+                raise ValueError('엑셀 파일 내용이 너무 큽니다.')
+    except zipfile.BadZipFile:
+        pass                                                # read_workbook says what is wrong
     for sheet in tt.read_workbook(blob):
         if _head(sheet['rows']):
             return sheet['rows']
@@ -278,8 +307,11 @@ def _inputs(db, grade, entry, pools):
     options = entry.get('options', {})
     cap = options.get('cap') or curriculum._settings(curriculum._load(db))['size']
     rooms = _rooms(survey['students'], pools, cap, options.get('rooms', {}))
+    auto = _rooms(survey['students'], pools, cap, {})
+    # the numbers typed by hand that are not what the program would take itself
+    fixed = {k: [{'subject': s, 'rooms': n, 'auto': auto[k][s]} for s, n in v.items() if n != auto[k][s]] for k, v in rooms.items()}
     teachers, unknown = teachers_of(maker._load(db, 'plan', maker.default_plan()), pools, grade)
-    return {'students': survey['students'], 'cap': cap, 'rooms': rooms, 'teachers': teachers, 'unknown': unknown,
+    return {'students': survey['students'], 'cap': cap, 'rooms': rooms, 'auto': auto, 'fixed': fixed, 'teachers': teachers, 'unknown': unknown,
             'fp': _mark(pools, survey['students'], cap, rooms, teachers)}
 
 
@@ -365,13 +397,16 @@ def _suggest(pool, students, rooms, cap, teachers, have, stuck, deadline, seed, 
             continue
         search = solve.Search(problem, seed + n, lambda: run['stop'], lambda: time.sleep(0.001))
         search.run(time.monotonic() + min(left, SUGGEST_EACH), want=2, patience=0)
-        good = 0
-        for found in search.found.values():
-            made = _named(pool, students, found)
-            good += not check.verify(_checking([pool], new_cap, {pool['key']: new_teachers}), _only(students, pool), {pool['key']: made})
+        good = _good(pool, students, new_cap, new_teachers, search.found.values())
         if good > have:
             out.append({'key': pool['key'], 'kind': kind, 'subject': subject, 'value': value, 'count': min(good, 2)})
     return sorted(out, key=lambda x: -x['count'])[:5]
+
+
+def _good(pool, students, cap, teachers, found):
+    """How many of these layouts the separate check accepts."""
+    return sum(not check.verify(_checking([pool], cap, {pool['key']: teachers}), _only(students, pool), {pool['key']: _named(pool, students, x)})
+               for x in found)
 
 
 def _only(students, pool):
@@ -393,6 +428,13 @@ def work(pools, inputs, seconds, seed, run=None):
         found[p['key']] = [_named(p, students, x) for x in plans]
         told[p['key']] = {'count': len(plans), 'complete': bool(result['complete']), 'reasons': result['reasons'],
                           'stuck': _stuck(problem, result, seed) if len(plans) < 2 else None}
+        # too few plans with numbers typed by hand: would the program's own numbers do better?
+        typed = inputs['fixed'].get(p['key'])
+        if len(plans) < 2 and typed and not run['stop']:
+            run['phase'] = f'묶음 {p["label"]}: 분반 수를 자동으로 두면 어떤지 확인하는 중'
+            own = _problem(p, students, inputs['auto'][p['key']], cap, teachers)
+            again = solve.solve(own, min(per, 5.0), seed + n, lambda: run['stop'], lambda: time.sleep(0.001))
+            told[p['key']].update(fixed=typed, auto=min(2, _good(p, students, cap, teachers, solve.pick_plans(again['found'], len(p['names'])))))
         run['placed'] = n + 1
     # one plan of the grade takes one plan of every 묶음
     total = min(len(v) for v in found.values())
@@ -485,7 +527,9 @@ def view(db, grade, run):
     if not inputs:
         return out
     out['cap'] = inputs['cap']
-    out['subjects'] = {p['key']: [{'subject': s, 'people': people, 'rooms': inputs['rooms'][p['key']][s], 'least': solve.need_rooms(people, inputs['cap'])}
+    typed = entry.get('options', {}).get('rooms', {})
+    out['subjects'] = {p['key']: [{'subject': s, 'people': people, 'rooms': inputs['rooms'][p['key']][s], 'least': solve.need_rooms(people, inputs['cap']),
+                                   'asked': typed.get(p['key'], {}).get(s) if people else None}
                                   for s, people in _demand(inputs['students'], p).items()] for p in pools}
     out['teachers'] = {'checked': sorted({s for v in inputs['teachers'].values() for s in v}), 'unchecked': sorted(set(inputs['unknown']))}
     result = entry.get('result')
@@ -654,12 +698,19 @@ def mutate(handler, db, path, data, by):
         grade = _grade(data.get('grade'))
         if action == 'start':
             return _start(handler, db, grade, data, by, run)
+        if action == 'upload':
+            # the file is opened and read before the database is locked
+            read_for = _context(db, grade)[2]
+            _usable(read_for)
+            students, names = read_students(_rows_of(data), read_for)
         db.execute('BEGIN IMMEDIATE')
         kept, now, pools = _context(db, grade)
         state, key, extra = _all(db), _key(now, grade), {}
+        if run['running']:                                  # a search may have started since maker.mutate looked
+            raise LookupError('만드는 중입니다. 끝나거나 멈춘 뒤에 바꿔 주세요.')
         if action == 'upload':
-            _usable(pools)
-            students, names = read_students(_rows_of(data), pools)
+            if pools != read_for:
+                raise LookupError('읽는 동안 편제표가 바뀌었습니다. 다시 올려 주세요.')
             # a new survey: the plans and the 배정표 of the old one no longer belong to anybody
             state[key] = {'survey': {'at': tt.now(), 'students': students}}
             # numbers of students who have long moved on are not kept: this year and the one before
