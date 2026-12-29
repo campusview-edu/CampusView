@@ -114,7 +114,30 @@ class Base(unittest.TestCase):
         status, out = c.post('/api/reset/run', {'stage': stage, 'password': password, 'phrase': phrase}, **more)
         if status == 200:
             c.csrf = out['csrfToken']
+            self.reload(c)
         return status, out
+
+    def screen(self):
+        """What a page loaded now sends with everything it saves (the meta of index.html, sync.js)."""
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=60)
+        conn.request('GET', '/', headers={'Cookie': 'campusview_guest=1'})
+        html = conn.getresponse().read().decode()
+        conn.close()
+        found = re.search(r'<meta name="campus-epoch" content="([0-9a-f]*)">', html)
+        return found[1] if found else ''
+
+    def reload(self, c):
+        c.extra = {'X-Campus-Epoch': self.screen()}
+
+    def teacher(self, nth=0):
+        c = Client(self.port)
+        db = self.db()
+        with db:
+            sid = db.execute('SELECT id FROM staff ORDER BY id').fetchall()[nth]['id']
+            token, csrf = self.mod.staff.issue_session(db, sid)
+        db.close()
+        c.cookies[self.mod.staff.COOKIE], c.csrf = token, csrf
+        return c
 
     def fill_every_table(self):
         """A row in each table that the filled school leaves empty, and two real attached files."""
@@ -271,7 +294,8 @@ class MapOnly(Base):
         for f in self.files:
             self.assertEqual(f.read_bytes(), FILE)
         old, new = before['settings'], after['settings']
-        self.assertEqual({r for r in old if "'setupSteps'" not in r}, {r for r in new if "'setupSteps'" not in r and "'mapResetRevision'" not in r})
+        added = ("'mapResetRevision'", "'screenEpoch'")
+        self.assertEqual({r for r in old if "'setupSteps'" not in r}, {r for r in new if "'setupSteps'" not in r and not any(k in r for k in added)})
 
         # What still refers to the old map opens without errors.
         for path in ('/api/state', '/api/faults/data', '/api/loans/data', '/api/bookings/data', '/api/devices/assets', '/api/devices/printers',
@@ -282,6 +306,17 @@ class MapOnly(Base):
         steps = c.get('/api/setup-steps')[1]
         self.assertFalse(steps['done']['map'], 'an emptied map is not a drawn one')
         self.assertTrue(steps['done']['staff'])
+
+    def test_the_shipped_map_is_not_the_one_to_go_back_to(self):
+        """「최초 구조로 복원」 takes what /api/state calls defaultStructure."""
+        c = self.admin()
+        self.sql("INSERT OR REPLACE INTO settings VALUES('schoolBase','package')")
+        self.stop()
+        self.start()
+        c = self.admin()
+        self.assertNotEqual(c.get('/api/state')[1]['defaultStructure'], self.mod.MINIMAL_STRUCTURE, 'the shipped map, before')
+        self.assertEqual(self.run_reset(c, 'map')[0], 200)
+        self.assertEqual(c.get('/api/state')[1]['defaultStructure'], self.mod.MINIMAL_STRUCTURE)
 
     def test_the_screen_stops_drawing_the_packages_rooms(self):
         self.assertFalse(self.admin().get('/api/state')[1]['emptied'])
@@ -296,6 +331,9 @@ class MapOnly(Base):
         old_csrf = c.csrf
         self.assertEqual(self.run_reset(c, 'map')[0], 200)
         # Another window of another login, and another tab of this browser holding the old token.
+        status, out = other.call('PUT', '/api/state', old)
+        self.assertEqual((status, out['reload']), (409, True))
+        self.reload(other)
         status, _ = other.call('PUT', '/api/state', old)
         self.assertEqual(status, 401)
         status, _ = c.call('PUT', '/api/state', old, csrf=old_csrf)
@@ -313,7 +351,7 @@ class MapOnly(Base):
         conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=60)
         conn.request('PUT', '/api/state', json.dumps(state), {
             'Cookie': '; '.join(f'{k}={v}' for k, v in c.cookies.items()), 'Content-Type': 'application/json',
-            'Origin': f'http://127.0.0.1:{self.port}', 'X-CSRF-Token': c.csrf, 'If-Match': str(revision)})
+            'Origin': f'http://127.0.0.1:{self.port}', 'X-CSRF-Token': c.csrf, 'If-Match': str(revision), **c.extra})
         status = conn.getresponse().status
         conn.close()
         return status
@@ -324,6 +362,202 @@ class MapOnly(Base):
         self.assertEqual(self.run_reset(c, 'map')[0], 200)
         self.restore_with_the_tool()
         self.assertEqual(self.dump('sessions', 'staff_access_log'), before)
+
+
+class BackupFolder(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == 'win32', '8.3 names are a Windows thing')
+    def test_a_short_path_leads_to_the_same_folder(self):
+        """The server, started with --db written short (RUNNER~1), and 05-Restore.cmd must look in one place."""
+        import ctypes
+        root = Path(tempfile.mkdtemp(prefix='campusview a long folder name ')).resolve()
+        self.addCleanup(shutil.rmtree, root, True)
+        (root / 'runtime').mkdir()
+        (root / 'runtime/campus.sqlite3').write_bytes(b'x')
+        short = ctypes.create_unicode_buffer(600)
+        ctypes.windll.kernel32.GetShortPathNameW(str(root), short, 600)
+        if short.value == str(root):
+            self.skipTest('this disk makes no 8.3 names')
+        backups = load('campus_backups_short', REPO / 'app/server/backups.py')
+        db = Path(short.value) / 'runtime/campus.sqlite3'
+        self.assertEqual(backups.folder_for(db, root), root / 'backups')
+        self.assertEqual(backups.folder_for(root / 'runtime/campus.sqlite3', Path(short.value)).resolve(), root / 'backups')
+
+
+class NothingComesBack(Base):
+    def setUp(self):
+        super().setUp()
+        self.fill_every_table()
+
+    def pause_inside_the_reset(self):
+        """The reset stops just before its commit until the returned event is set."""
+        inside, go, real = threading.Event(), threading.Event(), self.mod.reset._empty_map
+        def waiting(db, by):
+            real(db, by)
+            inside.set()
+            go.wait(8)
+        self.mod.reset._empty_map = waiting
+        self.addCleanup(setattr, self.mod.reset, '_empty_map', real)
+        return inside, go
+
+    def in_thread(self, call, *args, **kwargs):
+        out = []
+        t = threading.Thread(target=lambda: out.append(call(*args, **kwargs)), daemon=True)
+        t.start()
+        return t, out
+
+    def test_a_screen_opened_before_cannot_save(self):
+        """Another tab of the same browser gets the new cookie and, from /api/session, the new token."""
+        tab = self.admin()
+        self.reload(tab)                                        # the page was opened now
+        other = Client(self.port)
+        other.cookies, other.csrf, other.extra = tab.cookies, tab.csrf, dict(tab.extra)     # one cookie jar, two tabs
+        self.assertEqual(self.run_reset(other, 'map')[0], 200)
+        tab.csrf = tab.get('/api/session')[1]['csrfToken']
+        room = 'main|2|r1'
+        writes = (('/api/devices/seats', {'room': room, 'seats': [{'id': 'a1', 'name': '옛 자리', 'x': 1, 'y': 1, 'w': 5, 'd': 5}]}),
+                  ('/api/devices/furniture', {'room': room, 'items': []}),
+                  ('/api/devices/assets', {'kind': '데스크톱', 'name': '옛 화면의 기기', 'qty': 1, 'status': '사용'}),
+                  ('/api/staff/admin/save', {'kind': 'staff', 'item': {'id': 'OLD1', 'name': '옛 교직원', 'dept': '교무부'}}),
+                  ('/api/login-screen', {'show': False}))
+        before = self.dump('sessions', 'staff_access_log')
+        for path, body in writes:
+            status, out = tab.post(path, body)
+            self.assertEqual((status, out.get('reload')), (409, True), (path, out))
+        self.assertEqual(self.dump('sessions', 'staff_access_log'), before)
+        self.reload(tab)
+        self.assertEqual(tab.post(*writes[0])[0], 200, 'after reloading')
+        self.assertIn("'X-Campus-Epoch':epoch", (REPO / 'app/web/sync.js').read_text(encoding='utf-8'))
+
+    def test_the_sign_in_window_still_works_afterwards(self):
+        """lock.html carries no mark of a screen; neither does a sign-in from it."""
+        self.assertEqual(self.run_reset(self.admin(), 'map')[0], 200)
+        for path, body in (('/api/staff/login', {'id': 'nobody', 'password': 'wrong-password-123'}), ('/api/login', ADMIN),
+                           ('/api/view-login', {'password': 'x'})):
+            status, out = Client(self.port).post(path, body)
+            self.assertNotEqual(status, 409, (path, out))
+        called = re.findall(r"post\('(/api/[a-z/-]+)'", (REPO / 'app/web/lock.js').read_text(encoding='utf-8'))
+        self.assertEqual(set(called) - set(self.mod.reset.UNGATED) - set(self.mod.reset.NO_EPOCH), set())
+
+    def test_saves_waiting_behind_a_reset_are_not_written(self):
+        """They were let in before the commit; the web and the tray alike."""
+        admin, other, teacher = self.admin(), self.admin(), self.teacher()
+        for c in (admin, other, teacher):
+            self.reload(c)
+        status, code = teacher.post('/api/reminders/code', {})
+        self.assertEqual(status, 200, code)
+
+        def agent(path, body, token=None):
+            c = Client(self.port)
+            c.extra = {'Authorization': 'Bearer ' + token} if token else {}
+            return c.post(path, body)
+        token = agent('/api/agent/connect', {'code': code['code'], 'name': '교무실 PC'})[1]['token']
+        inside, go = self.pause_inside_the_reset()
+        resetting, done = self.in_thread(self.run_reset, admin, 'map')
+        self.assertTrue(inside.wait(20))
+        info = {'name': 'T-ROOM-01', 'maker': 'SampleCo', 'model': 'Desk', 'serial': 'SN-WAIT', 'os': 'Windows 11'}
+        waiting = [self.in_thread(other.post, '/api/devices/seats',
+                                  {'room': 'main|2|r1', 'seats': [{'id': 'a1', 'name': '기다린 자리', 'x': 1, 'y': 1, 'w': 5, 'd': 5}]}),
+                   self.in_thread(teacher.post, '/api/home', {'home': {'order': [], 'hidden': [], 'links': []}}),
+                   self.in_thread(agent, '/api/agent/pc', {'info': info, 'mgmtNo': '기다림-1', 'place': {'b': 'main', 'f': 2, 'room': '2층'}}, token)]
+        time.sleep(1.5)
+        before_release = self.sql("SELECT * FROM pc_devices WHERE mgmt_no='기다림-1'")
+        go.set()
+        resetting.join(30)
+        self.assertEqual(done[0][0], 200, done)
+        for t, out in waiting:
+            t.join(30)
+            self.assertEqual(out[0][0], 409, out)
+        self.assertEqual(before_release, [])
+        self.assertEqual(self.sql('SELECT * FROM seats'), [])
+        self.assertNotIn('"order": []', ''.join(str(r) for r in self.sql('SELECT * FROM hm_prefs')))
+        self.assertEqual(self.sql("SELECT * FROM pc_devices WHERE mgmt_no='기다림-1'"), [])
+        self.assertEqual(agent('/api/agent/pc', {'info': info}, token)[0], 200, 'the tray itself goes on')
+
+    def test_not_while_a_plan_is_read(self):
+        c = self.admin()
+        before = self.dump('sessions')
+        self.mod.plans.LOCK.acquire()
+        try:
+            status, out = self.run_reset(c, 'map')
+        finally:
+            self.mod.plans.LOCK.release()
+        self.assertEqual(status, 409, out)
+        self.assertIn('도면', out['error'])
+        self.assert_nothing_deleted(before)
+        self.assertEqual(self.run_reset(c, 'map')[0], 200)
+
+    def signed_away_while_waiting(self, act):
+        c = self.admin()
+        second = Client(self.port)
+        second.cookies, second.csrf = dict(c.cookies), c.csrf
+        before = self.dump('sessions', 'admins')
+        self.mod.faults._busy.acquire()
+        try:
+            resetting, done = self.in_thread(self.run_reset, c, 'all')
+            time.sleep(1.5)                                     # past the password, waiting
+            self.assertEqual(done, [])
+            act(second)
+        finally:
+            self.mod.faults._busy.release()
+        resetting.join(30)
+        self.assertEqual(done[0][0], 409, done)
+        after = self.dump('sessions', 'admins')
+        self.assertEqual({t: v for t, v in after.items() if t != 'staff_access_log'}, {t: v for t, v in before.items() if t != 'staff_access_log'})
+
+    def test_signing_out_while_it_waits_stops_it(self):
+        self.signed_away_while_waiting(lambda c: self.assertEqual(c.post('/api/logout', {})[0], 200))
+
+    def test_a_new_password_while_it_waits_stops_it(self):
+        self.signed_away_while_waiting(lambda c: self.assertEqual(
+            c.post('/api/password', {'currentPassword': ADMIN['password'], 'newPassword': 'another-password-123'})[0], 200))
+
+    def test_what_was_deleted_cannot_be_read_from_the_files(self):
+        mark, older = 'ZZ-PERSON-7f3a', 'ZZ-EARLIER-91bc'
+        db = self.db()
+        with db:
+            db.execute("UPDATE assets SET payload=json_set(payload, '$.owner', ?)", (mark,))
+            db.execute("INSERT OR REPLACE INTO history VALUES(9999,'x','x',?)", (older * 500,))
+        db.execute('PRAGMA secure_delete=OFF')
+        with db:
+            db.execute('DELETE FROM history WHERE revision=9999')        # left in a free page by an ordinary delete
+        db.execute('SELECT COUNT(*) FROM state').fetchall()              # stays open: the -wal stays too
+        self.addCleanup(db.close)
+
+        def on_disk(text):
+            return [p.name for p in (self.db_path, Path(str(self.db_path) + '-wal')) if p.exists() and text.encode() in p.read_bytes()]
+        self.assertTrue(on_disk(mark) and on_disk(older))
+        status, out = self.run_reset(self.admin(), 'all')
+        self.assertEqual((status, out['warnings']), (200, []), out)
+        self.assertEqual((on_disk(mark), on_disk(older)), ([], []))
+
+    def test_files_without_a_record(self):
+        runtime, own = self.tmp / 'runtime', self.tmp / 'school-share'
+        stray = {runtime / 'training/가상교사2/옛.pdf': b'%PDF- orphan one', runtime / f'collect/{"c" * 16}/{"d" * 16}.hwp': b'orphan two',
+                 runtime / f'training/.{"e" * 16}.tmp': b'half'}
+        kept = {runtime / 'training/메모.txt': b'not ours', runtime / 'training/가/나/깊은.pdf': b'not ours either',
+                own / '학교문서.pdf': b'the school share', own / '가상교사/다른.pdf': b'the school share'}
+        for path, body in {**stray, **kept}.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(body)
+        (runtime / 'training/빈교사').mkdir()
+        self.sql("INSERT OR REPLACE INTO settings VALUES('trainingFolder', ?)", json.dumps(str(own)))
+        status, out = self.run_reset(self.admin(), 'all')
+        self.assertEqual(status, 200, out)
+        warnings = ' '.join(out['warnings'])
+        for path in stray:
+            self.assertFalse(path.exists(), path)
+        for path, body in kept.items():
+            self.assertEqual(path.read_bytes(), body, path)
+        for name in ('training/가상교사2', 'training/빈교사', f'collect/{"c" * 16}', 'training/연수'):
+            self.assertFalse((runtime / name).is_dir() and not any((runtime / name).iterdir()), name)
+        self.assertFalse((runtime / 'training/빈교사').exists())
+        copies = self.tmp / 'backups/orphans' / Path(out['backup']['name']).stem
+        self.assertIn(str(copies.resolve()), warnings)
+        self.assertIn(str(own), warnings)
+        self.assertIn(str((runtime / 'training').resolve()), warnings)
+        self.restore_with_the_tool()
+        for path, body in stray.items():
+            self.assertEqual(path.read_bytes(), body, path)
 
 
 class Everything(Base):

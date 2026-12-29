@@ -43,7 +43,7 @@ def load(name, path):
 
 class Client:
     def __init__(self, port):
-        self.port, self.cookies, self.csrf = port, {}, ''
+        self.port, self.cookies, self.csrf, self.extra = port, {}, '', {}
 
     def call(self, method, path, body=None, csrf=None):
         conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=60)
@@ -53,6 +53,7 @@ class Client:
             data = json.dumps(body).encode()
             headers.update({'Content-Type': 'application/json', 'Origin': f'http://127.0.0.1:{self.port}',
                             'X-CSRF-Token': self.csrf if csrf is None else csrf})
+        headers.update(self.extra)
         conn.request(method, path, data, headers)
         res = conn.getresponse()
         raw = res.read()

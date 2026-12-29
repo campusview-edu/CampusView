@@ -134,7 +134,7 @@ staff.newyear.bind(staff, grants)
 staff.training = training
 staff.duties = reminders.duties = duties       # whoever reads their notices is told of tomorrow's duty
 reset = _module('reset')
-reset.bind(staff, handover, faults, maker, backups, devices, setup, update_install)
+reset.bind(staff, handover, faults, maker, backups, devices, setup, update_install, plans)
 SCHEMA = 'campusview-v3'
 # 예전(v2) 백업·저장본을 알아보기 위한 식별자 값이다. 학교 이름(지명)과 무관하며, 값을 바꾸면 옛 백업을 못 읽는다.
 LEGACY_SCHEMA = 'geoje-jungang-v2'
@@ -542,6 +542,7 @@ class Store:
         self.package = package
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.limit_lock, self.line = threading.Lock(), threading.Lock()
+        self.gate = reset.Gate()
         self.attempts = {}
         with self.connect() as db:
             db.executescript('''
@@ -896,7 +897,10 @@ class Handler(BaseHTTPRequestHandler):
         file = (self.trial['store'].package if self.trial and name in SCHOOL_FILES else ROOT / 'dist') / name
         body, cache = file.read_bytes(), 'no-store'
         if file.suffix == '.html':
-            body = VERSIONED.sub(lambda m: f'{m[1]}.{file_mark(m[2])}', body.decode()).encode()
+            body = VERSIONED.sub(lambda m: f'{m[1]}.{file_mark(m[2])}', body.decode())
+            if name == 'index.html':        # sync.js sends it back with everything it saves
+                body = body.replace('<head>', f'<head><meta name="campus-epoch" content="{self.screen_epoch()}">', 1)
+            body = body.encode()
         elif file.suffix in ('.js', '.css') and name not in SCHOOL_FILES:
             asked = parse_qs(urlsplit(self.path).query).get('v', [''])[0].partition('.')[2]
             if asked and asked == hashlib.sha256(body).hexdigest()[:12]:
@@ -1160,8 +1164,10 @@ class Handler(BaseHTTPRequestHandler):
                     if hidden:
                         payload['cameras'] = []
                     emptied = db.execute("SELECT 1 FROM settings WHERE key='mapResetRevision'").fetchone() is not None      # reset.py
+                    # After a reset the shipped map is not the one to go back to (「최초 구조로 복원」).
+                    default = json.loads(json.dumps(MINIMAL_STRUCTURE)) if emptied else self.store.default_structure()
                     return self.reply(200, {**payload, 'emptied': emptied, 'camerasHidden': hidden, 'revision': row['revision'], 'updatedAt': row['updated_at'], 'updatedBy': row['updated_by'],
-                                            'defaultStructure': self.store.default_structure()})
+                                            'defaultStructure': default})
                 if path == '/api/backups' or re.fullmatch(r'/api/backups/\d+', path):
                     if not self.require_admin(db):
                         return
@@ -1224,6 +1230,15 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, OSError):
             pass
 
+    def screen_epoch(self):
+        """Changes at every school reset: a screen opened before it holds things that are gone and may not save them."""
+        with self.store.connect() as db:
+            row = db.execute("SELECT value FROM settings WHERE key='screenEpoch'").fetchone()
+        return json.loads(row['value']) if row else ''
+
+    def stale(self):
+        return self.reply(409, {'error': reset.STALE, 'reload': True})
+
     def mutate(self):
         if not self.mutation_origin():
             return self.fail(403, '같은 서버의 관리자 화면에서 요청하세요.')
@@ -1232,6 +1247,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.trial_post(path)
         if not self.enter_trial(path):
             return
+        self.arrived = self.store.gate.generation        # before anyone is checked (reset.Gate)
         if not re.fullmatch(r'[0-9]{0,12}', self.headers.get('Content-Length') or ''):
             return self.fail(400, '요청 형식 또는 크기가 올바르지 않습니다.')
         if self.trial and int(self.headers.get('Content-Length') or 0) > 4096 and self.server.trials.full(self.trial):
@@ -1268,6 +1284,18 @@ class Handler(BaseHTTPRequestHandler):
             data = self.read_body(training.UPLOAD_BODY, training.UPLOAD_TIMEOUT, training.UPLOAD_DEADLINE) if upload else self.read_body(demo.MAX_BODY if self.trial else MAX_BODY)
         except (ValueError, OSError):
             return self.fail(400, '요청 형식 또는 크기가 올바르지 않습니다.')
+        # Every write of the web and the tray passes here, so a school reset is held off in this one place (reset.py).
+        if path in reset.UNGATED:
+            return self.dispatch(path, data)
+        try:
+            with self.store.gate.request(self.arrived):
+                if not path.startswith('/api/agent/') and path not in reset.NO_EPOCH and self.headers.get('X-Campus-Epoch', '') != self.screen_epoch():
+                    return self.stale()
+                return self.dispatch(path, data)
+        except reset.Stale:
+            return self.stale()
+
+    def dispatch(self, path, data):
         with self.store.connect() as db:
             staff.turn(db)
             timetable.turn(db)
