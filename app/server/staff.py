@@ -1141,7 +1141,8 @@ def release(db, sid, name=None):
                 if not rule['staff']:
                     rule['managers'] = True      # 받는 사람이 없는 규칙이 되지 않게 담당 선생님·관리자에게
         return s
-    for key, fix in (('timetable', managers), ('calendarAlerts', receivers), ('grants', lambda s: grants.forget(s, sid))):
+    for key, fix in (('timetable', managers), ('calendarAlerts', receivers), ('grants', lambda s: grants.forget(s, sid)),
+                     ('presence', lambda s: {who: days for who, days in s.items() if who != sid})):
         row = db.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()
         if row:
             db.execute('UPDATE settings SET value=? WHERE key=?', (_dump(fix(json.loads(row['value']))), key))
@@ -1154,17 +1155,23 @@ def release(db, sid, name=None):
             db.execute('UPDATE tt_versions SET names=? WHERE id=?', (_dump({**json.loads(v['names']), **left}), v['id']))
     for table, column in (('tt_slots', 'teacher_id'), ('sw_changes', 'before_id'), ('sw_changes', 'after_id')):
         db.execute(f"UPDATE {table} SET {column}='' WHERE {column}=?", (sid,))
+    for r in db.execute('SELECT rowid AS n, lines FROM sw_lines').fetchall():
+        lines = json.loads(r['lines'])
+        for line in lines['before'] + lines['after']:
+            line['id'] = '' if line['id'] == sid else line['id']
+        db.execute('UPDATE sw_lines SET lines=? WHERE rowid=?', (_dump(lines), r['n']))
     _rewrite(db, 'tt_versions', 'id', 'names', lambda names: {n: v for n, v in names.items() if v != sid})
 
     # 교체 요청은 기록으로 남깁니다. 진행 중이던 것은 취소합니다.
     for b in db.execute('SELECT id, owner, status, items FROM sw_bundles').fetchall():
         items, involved = json.loads(b['items']), b['owner'] == sid
-        for item in items:
-            for role in ('teacher', 'teacher2', 'cover'):
-                person = item.get(role)
-                if person and person.get('id') == sid:
-                    person.update(id=kept, key=kept)
-                    involved = True
+        stack = [items]
+        while stack:                             # 사람은 교체 한 건의 여러 곳(선택군은 칸마다)에 적혀 있습니다
+            x = stack.pop()
+            stack += [v for v in (x.values() if isinstance(x, dict) else x) if isinstance(v, (dict, list))]
+            if isinstance(x, dict) and x.get('id') == sid:
+                x.update({k: kept for k in ('id', 'key') if k in x})
+                involved = True
         if not involved:
             continue
         db.execute('UPDATE sw_bundles SET owner=?, items=? WHERE id=?',

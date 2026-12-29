@@ -66,14 +66,15 @@ window.CampusProctor = (function () {
   const saveBar = next => `<div class="ui-bar end"><button type="button" data-save ${dirty ? '' : 'disabled'}>저장</button><button type="button" class="primary" data-tab="${next}">다음: ${TABS.find(t => t[0] === next)[1]}</button></div>`;
 
   // ---------------------------------------------------------------- 시험 시간
+  const EXTRA = [['hall', 'halls', '복도'], ['roam', 'roams', '순회'], ['study', 'studies', '자습']];      // 고사실 밖의 감독 자리
   const grades = () => [...new Set(plan.places.map(p => p.grade).filter(Boolean))].sort((a, b) => a - b);
   function daysTab() {
     const gs = grades();
-    return `<section class="ui-section"><label class="ui-field px-title">시험 이름<input maxlength="40" data-title value="${h(x.name)}"></label><h2>날짜와 교시</h2><p>과목은 학년마다 다르게 적습니다. 과목을 비운 학년은 그 교시에 시험이 없는 것으로 보고 감독을 넣지 않습니다. 자습에도 감독이 필요하면 「자습」이라고 적으세요. 과목을 하나도 안 적은 교시는 모든 고사실에 감독을 넣습니다.</p>
+    return `<section class="ui-section"><label class="ui-field px-title">시험 이름<input maxlength="40" data-title value="${h(x.name)}"></label><h2>날짜와 교시</h2><p>과목은 학년마다 다르게 적습니다. 과목을 비운 학년은 그 교시에 시험이 없는 것으로 보고 감독을 넣지 않습니다. 자습에도 감독이 필요하면 「자습」이라고 적으세요. 과목을 하나도 안 적은 교시는 모든 고사실에 감독을 넣습니다. 고사실을 돌아보는 분은 「순회 감독」, 자습실처럼 따로 모인 곳을 맡는 분은 「자습 감독」에 몇 명인지 적습니다.</p>
       ${plan.days.map((d, i) => `<div class="px-day"><div class="ui-bar"><input type="date" data-day="${i}" value="${h(d.date)}" aria-label="시험 날짜"><b>${h(nice(d.date))}</b><span class="ui-fill"></span><button type="button" data-px="period" data-i="${i}">교시 더하기</button><button type="button" class="ui-danger" data-px="day-del" data-i="${i}">날짜 지우기</button></div>
-        <div class="ui-scroll"><table class="ui-table px-edit"><thead><tr><th>교시</th><th>시작</th><th>끝</th>${gs.map(g => `<th>${g}학년 과목</th>`).join('')}<th>복도 감독</th><th></th></tr></thead><tbody>${d.periods.map((p, k) => { const at = `data-day="${i}" data-p="${k}"`; return `<tr>
+        <div class="ui-scroll"><table class="ui-table px-edit"><thead><tr><th>교시</th><th>시작</th><th>끝</th>${gs.map(g => `<th>${g}학년 과목</th>`).join('')}<th>복도 감독</th><th>순회 감독</th><th>자습 감독</th><th></th></tr></thead><tbody>${d.periods.map((p, k) => { const at = `data-day="${i}" data-p="${k}"`; return `<tr>
           <td><input type="number" inputmode="numeric" min="1" max="12" ${at} data-k="no" value="${p.no}" aria-label="교시"></td><td><input type="time" ${at} data-k="start" value="${h(p.start)}" aria-label="시작"></td><td><input type="time" ${at} data-k="end" value="${h(p.end)}" aria-label="끝"></td>
-          ${gs.map(g => `<td><input maxlength="40" ${at} data-g="${g}" value="${h(p.subjects[g] || '')}" aria-label="${g}학년 과목"></td>`).join('')}<td><input type="number" inputmode="numeric" min="0" max="20" ${at} data-k="halls" value="${p.halls}" aria-label="복도 감독 수"></td>
+          ${gs.map(g => `<td><input maxlength="40" ${at} data-g="${g}" value="${h(p.subjects[g] || '')}" aria-label="${g}학년 과목"></td>`).join('')}${EXTRA.map(([, k, t]) => `<td><input type="number" inputmode="numeric" min="0" max="20" ${at} data-k="${k}" value="${p[k] || 0}" aria-label="${t} 감독 수"></td>`).join('')}
           <td><button type="button" class="ui-danger" data-px="period-del" data-i="${i}" data-p="${k}">지우기</button></td></tr>`; }).join('')}</tbody></table></div></div>`).join('') || '<p class="ui-empty">시험 날짜가 없습니다. [날짜 더하기]를 누르세요.</p>'}
       <button type="button" data-px="day">날짜 더하기</button>${saveBar('places')}</section>`;
   }
@@ -88,7 +89,7 @@ window.CampusProctor = (function () {
   function placesTab() {
     const all = [...new Set(list.classes.map(c => +c.split('-')[0]))], has = new Set(plan.places.map(p => p.cls));
     return `<section class="ui-section"><h2>고사실 <small>${plan.places.length}곳, 교시마다 감독 ${plan.places.reduce((n, p) => n + p.need, 0)}명</small></h2>
-      <p>학급은 확정 시간표에서 가져옵니다. 시험을 안 보는 학년은 빼고, 별도 고사실은 더해 주세요.</p>
+      <p>학급은 확정 시간표에서 가져옵니다. 시험을 안 보는 학년은 빼고, 별도 고사실은 더해 주세요. 감독 수가 2명 이상이면 첫 분이 정감독, 나머지가 부감독입니다.</p>
       <div class="ui-bar">${all.map(g => { const on = list.classes.filter(c => +c.split('-')[0] === g).every(c => has.has(c)); return `<button type="button" data-px="grade" data-g="${g}" data-on="${on ? 1 : ''}">${g}학년 학급 ${on ? '빼기' : '넣기'}</button>`; }).join('') || '<span class="ui-note">확정한 시간표나 학교 정보에 학급이 없어 직접 더해야 합니다.</span>'}
         <span class="ui-fill"></span>${plan.places.length ? '<label class="px-all">감독 수 한꺼번에 <input type="number" inputmode="numeric" id="pxNeedAll" min="0" max="5" placeholder="1"></label>' : ''}<button type="button" data-px="place">고사실 더하기</button></div>
       ${plan.places.length ? `<div class="ui-scroll"><table class="ui-table px-edit"><thead><tr><th>고사실</th><th>시험 보는 학년</th><th>감독 수</th><th></th></tr></thead><tbody>${plan.places.map((p, i) => `<tr><td><input maxlength="20" data-place="${i}" data-k="name" value="${h(p.name)}" aria-label="고사실 이름"></td>
@@ -106,16 +107,30 @@ window.CampusProctor = (function () {
         <select name="when" aria-label="언제">${plan.days.map(d => `<option value="${h(d.id || d.date)}|0">${h(nice(d.date))} 하루 종일</option>${d.periods.map(p => `<option value="${h(d.id || d.date)}|${p.no}">${h(nice(d.date))} ${p.no}교시</option>`).join('')}`).join('')}</select>
         <input name="note" maxlength="30" placeholder="까닭(선택)" aria-label="까닭"><button ${plan.days.length ? '' : 'disabled'}>시간 빼기</button></form>
       ${plan.off.length ? `<ul class="ui-rows">${plan.off.map((o, i) => { const d = plan.days.find(q => q.id === o.day); return `<li class="ui-row wide"><div><b>${h(name(o.who))}</b><small>${d ? h(nice(d.date)) : ''} ${o.no ? o.no + '교시' : '하루 종일'}${o.note ? ` · ${h(o.note)}` : ''}</small></div><button type="button" data-px="off-del" data-i="${i}">지우기</button></li>`; }).join('')}</ul>` : '<p class="ui-empty">뺀 시간이 없습니다.</p>'}</section>
+      <section class="ui-section"><h2>선생님별 조건</h2><p>시간강사나 순회교사처럼 이번 시험에서 다르게 맡길 분만 적습니다. 학교에 안 오는 요일과 시간은 「시간표」의 「교체」 탭 아래 「순회교사·시간강사의 근무 요일」에서 정하고, 그 시간에는 언제나 넣지 않습니다${x.part.length ? `(지금 정한 분: ${h(x.part.join(', '))})` : ''}.</p>
+      <form class="ui-bar" id="pxLimit"><select name="who" required aria-label="선생님"><option value="">선생님 고르기</option>${x.people.filter(isIn).map(p => `<option value="${h(p.id)}">${h(p.name)}</option>`).join('')}</select>
+        <label class="px-all">많아도 <input type="number" name="max" inputmode="numeric" min="1" max="99" aria-label="많아도 몇 교시"> 교시</label><label class="px-all"><input type="checkbox" name="sub"> 정감독 빼기</label><button>조건 넣기</button></form>
+      ${Object.keys(plan.limits ||= {}).length ? `<ul class="ui-rows">${Object.entries(plan.limits).map(([id, v]) => `<li class="ui-row wide"><div><b>${h(name(id))}</b><small>${[v.max ? `많아도 ${v.max}교시` : '', v.sub ? '정감독과 혼자 하는 감독은 되도록 빼기' : ''].filter(Boolean).join(' · ')}</small></div><button type="button" data-px="limit-del" data-id="${h(id)}">지우기</button></li>`).join('')}</ul>` : '<p class="ui-empty">따로 정한 조건이 없습니다.</p>'}</section>
       <section class="ui-section"><h2>감독할 선생님 <small>${on}명</small></h2><p>담당 과목이나 수업이 있는 선생님이 처음부터 들어 있습니다. 이번 시험 내내 빼려면 표시를 지우세요. 휴직이거나 쉬는 선생님은 나오지 않습니다.</p>
       ${x.people.length ? `<div class="ui-people px-who">${x.people.map(p => `<label><input type="checkbox" data-in="${h(p.id)}" ${isIn(p) ? 'checked' : ''}><span>${h(p.name)}<small>${h([p.dept, p.homeroom && p.homeroom + ' 담임'].filter(Boolean).join(' · '))}</small></span></label>`).join('')}</div>` : '<p class="ui-empty">교직원 명렬이 비어 있습니다. 관리자가 「학교 생활 안내」에서 명렬을 올리면 나옵니다.</p>'}
       ${saveBar('rules')}</section>`;
   }
 
   // ---------------------------------------------------------------- 기준
+  // 배정하기 전에 보는 한 사람 몫: 자리마다 실제 시간에 학교가 정한 비율을 곱해 나눕니다.
+  const KINDS = [['main', '정감독·혼자 하는 감독'], ['sub', '부감독'], ['hall', '복도 감독'], ['roam', '순회 감독'], ['study', '자습 감독']];
+  const weight = k => plan.rules.weights?.[k] ?? 100;
+  function share() {
+    const seats = KINDS.reduce((n, [k]) => n + x.raw[k][0], 0), minutes = KINDS.reduce((n, [k]) => n + x.raw[k][1] * weight(k) / 100, 0);
+    return seats && x.pool ? `<b>한 분에 평균 ${(seats / x.pool).toFixed(1)}교시, 인정 시간 ${Math.round(minutes / x.pool)}분</b>입니다. 감독 ${seats}자리를 ${x.pool}명이 나눕니다.` : '날짜와 고사실, 선생님을 넣으면 한 분의 평균이 여기에 나옵니다.';
+  }
   function rulesTab() {
     const r = plan.rules, box = (k, t, note) => `<label><input type="checkbox" data-rule="${k}" ${r[k] ?? true ? 'checked' : ''}><span>${t}<small>${note}</small></span></label>`;
     return `<section class="ui-section"><h2>되도록 지킬 기준</h2><p>한 사람이 같은 시간에 두 곳을 맡지 않고, 빼 달라고 한 시간은 언제나 지킵니다. 아래 기준은 사람이 모자라면 어길 수 있고, 어긴 자리는 배정표에 까닭이 나옵니다.</p>
       <div class="px-rules">${box('fair', '감독 시간을 고르게', '지난 시험의 누적까지 더해 비슷하게 맞춥니다')}${box('homeroom', '담임 반 피하기', '명렬의 담임 학급을 봅니다')}${box('subject', '자기 과목 시험 시간 피하기', '확정 시간표에서 그 학년에 그 과목을 가르치는 선생님입니다')}${box('run', '이어서 맡는 교시 제한', '쉬는 시간이 30분보다 길면 이어지지 않은 것으로 봅니다')}</div>
+      <h2>감독 시간을 세는 비율</h2><p>감독 종류마다 얼마로 셀지 학교가 정합니다. 100%면 50분 감독을 50분으로, 50%면 25분으로 셉니다. 고르게 나눌 때와 누적에 이 시간을 씁니다.</p>
+      <p class="px-share" id="pxShare">${share()}</p>
+      <div class="ui-scroll"><table class="ui-table px-edit"><thead><tr><th>감독</th><th class="num">이번 시험 자리</th><th>세는 비율(%)</th></tr></thead><tbody>${KINDS.map(([k, t]) => `<tr><td>${t}</td><td class="num">${x.raw[k][0]}</td><td><input type="number" inputmode="numeric" min="0" max="200" step="10" data-weight="${k}" value="${weight(k)}" aria-label="${t} 비율"></td></tr>`).join('')}</tbody></table></div>
       <h2>수업 시간 빼기</h2><div class="px-rules">${box('lessons', '시험이 없는 학년의 수업 시간에는 넣지 않기', '그날 과목을 하나도 안 적은 학년은 평소처럼 수업하는 것으로 봅니다. 그 학년이 등교하지 않는 날이면 끄세요. 이 기준은 사람이 모자라도 어기지 않습니다')}</div>
       <div class="ui-form"><div class="ui-fields"><label class="ui-field">이어서 맡는 것은 되도록 몇 교시까지<input type="number" inputmode="numeric" min="1" max="12" data-rule="maxRun" value="${r.maxRun}"></label>
         <label class="ui-field">누적을 세기 시작할 날 <small>비우면 학년도 첫날(3월 1일)</small><input type="date" data-rule="since" value="${h(r.since)}"></label></div></div>${saveBar('board')}</section>
@@ -125,17 +140,19 @@ window.CampusProctor = (function () {
   }
 
   // ---------------------------------------------------------------- 배정표
-  const rooms = p => [...p.places.map(q => [q.id, q.name, q.grade]), ...(p.days.some(d => d.periods.some(q => q.halls)) ? [['hall', '복도', 0]] : [])];
+  const rooms = p => [...p.places.map(q => [q.id, q.name, q.grade]), ...EXTRA.filter(([, k]) => p.days.some(d => d.periods.some(q => q[k]))).map(([id, , t]) => [id, t, 0])];
+  // 한 고사실에 둘 이상이면 첫 자리가 정감독입니다.
+  const role = (s, all) => EXTRA.some(([id]) => id === s.room) || all.filter(q => q.day === s.day && q.no === s.no && q.room === s.room).length < 2 ? '' : s.seat.endsWith('|0') ? '정' : '부';
   // cell: 자리 하나를 어떻게 그릴지. 화면과 인쇄가 같이 씁니다.
   function table(v, d, cell) {
     const at = {}; v.seats.forEach(s => { if (s.day === d.id) (at[`${s.no}|${s.room}`] ||= []).push(s); });
-    return `<table class="px-board"><thead><tr><th>고사실</th>${d.periods.map(p => `<th>${p.no}교시<br><small>${h(p.start)}~${h(p.end)}</small></th>`).join('')}</tr></thead><tbody>${rooms(v).map(([id, name, g]) => `<tr><th>${h(name)}</th>${d.periods.map(p => { const s = at[`${p.no}|${id}`]; return s ? `<td>${p.subjects[g] ? `<small>${h(p.subjects[g])}</small>` : ''}${s.map(cell).join('')}</td>` : '<td class="none"></td>'; }).join('')}</tr>`).join('')}</tbody></table>`;
+    return `<table class="px-board"><thead><tr><th>고사실</th>${d.periods.map(p => `<th>${p.no}교시<br><small>${h(p.start)}~${h(p.end)}</small></th>`).join('')}</tr></thead><tbody>${rooms(v).map(([id, name, g]) => `<tr><th>${h(name)}</th>${d.periods.map(p => { const s = at[`${p.no}|${id}`]; return s ? `<td>${p.subjects[g] ? `<small>${h(p.subjects[g])}</small>` : ''}${s.map(q => cell(q, role(q, s))).join('')}</td>` : '<td class="none"></td>'; }).join('')}</tr>`).join('')}</tbody></table>`;
   }
-  const where = s => { const d = x.plan.days.find(q => q.id === s.day); return `${nice(d.date)} ${s.no}교시 ${s.room === 'hall' ? '복도' : x.plan.places.find(p => p.id === s.room).name}`; };
-  function seat(s) {
+  const where = s => { const d = x.plan.days.find(q => q.id === s.day); return `${nice(d.date)} ${s.no}교시 ${EXTRA.find(([id]) => id === s.room)?.[2] || x.plan.places.find(p => p.id === s.room).name}${{ 정: ' 정감독', 부: ' 부감독' }[role(s, x.seats)] || ''}`; };
+  function seat(s, r) {
     const off = held && s.seat !== held.seat ? held.swaps[s.seat] : '';
     return `<button type="button" class="px-seat ${s.who ? '' : 'gap'} ${s.bad ? 'bad' : ''} ${(held ? held.seat === s.seat : s.who && s.who === x.me) ? 'on' : ''} ${off ? 'dim' : ''}" data-seat="${h(s.seat)}" ${off ? `title="${h(off)}" aria-disabled="true"` : ''}>
-      <b>${s.who ? h(s.name) : '빈자리'}</b>${s.pin ? '<span class="ui-pill accent">고정</span>' : ''}${s.bad || s.soft.length ? `<small>${h(s.bad || s.soft.join(', '))}</small>` : ''}</button>`;
+      ${r ? `<span class="px-role">${r}</span>` : ''}<b>${s.who ? h(s.name) : '빈자리'}</b>${s.pin ? '<span class="ui-pill accent">고정</span>' : ''}${s.bad || s.soft.length ? `<small>${h(s.bad || s.soft.join(', '))}</small>` : ''}</button>`;
   }
   function boardTab() {
     const any = x.seats.some(s => s.who), bad = x.seats.filter(s => s.bad), soft = x.seats.filter(s => s.soft.length), over = x.people.filter(p => p.note);
@@ -143,6 +160,7 @@ window.CampusProctor = (function () {
     const done = any && x.state !== 'open' && !bad.length;
     return `<section class="ui-section"><h2>${any ? '배정표' : `감독 ${x.seats.length}자리를 선생님 ${x.pool}명에게 나눕니다`}</h2>
       <p>${any ? '이름을 누르면 다른 선생님으로 바꾸거나 두 칸을 맞바꿉니다. 고정한 칸은 다시 배정해도 그대로 있습니다.' : '배정한 뒤에 손으로 바꿀 수 있고, 확정하기 전에는 다른 선생님에게 보이지 않습니다.'}</p>
+      ${any ? '' : `<p class="px-share">${share()}</p>`}
       <div class="ui-bar"><button type="button" ${done ? '' : any ? '' : 'class="primary"'} data-px="assign">${any ? '다시 배정하기' : '감독 배정하기'}</button>${any && x.state !== 'open' ? `<button type="button" ${done ? 'class="primary"' : 'disabled'} data-px="confirm">${x.state === 'changed' ? '바뀐 내용으로 다시 확정' : '확정하고 알리기'}</button>` : ''}${x.state !== 'draft' ? '<button type="button" class="ui-danger" data-px="hide">확정 취소</button>' : ''}</div>
       ${x.state === 'changed' ? '<p class="notice">확정한 뒤에 바뀐 내용이 있습니다. 다시 확정하기 전까지 다른 선생님은 전에 확정한 배정표를 봅니다.</p>' : ''}
       ${x.gaps && any ? `<p class="ui-status bad">맡을 수 있는 선생님이 모자라거나 비워 둔 자리가 ${x.gaps}곳 있습니다. 억지로 채우지 않았습니다.</p>` : ''}
@@ -158,7 +176,7 @@ window.CampusProctor = (function () {
       ${rows.map(p => `<tr><td>${h(p.name)}</td><td class="num">${p.count}</td><td class="num">${p.minutes}</td><td class="num">${p.before}</td><td class="num">${p.total}</td><td>${p.duties.map(d => h(duty(d))).join(', ')}</td></tr>`).join('')}</tbody></table></div></section>`;
   }
   // 확정한 배정표: 로그인한 선생님 모두
-  const plain = s => `<span class="px-seat ${s.name ? '' : 'gap'} ${s.mine ? 'on' : ''}"><b>${s.name ? h(s.name) : '빈자리'}</b></span>`;
+  const plain = (s, r) => `<span class="px-seat ${s.name ? '' : 'gap'} ${s.mine ? 'on' : ''}">${r ? `<span class="px-role">${r}</span>` : ''}<b>${s.name ? h(s.name) : '빈자리'}</b></span>`;
   function shownView() {
     const mine = x.seats.filter(s => s.mine).length;
     return `<section class="ui-section"><h2>${h(x.name)}</h2><p>${mine ? `내가 맡은 감독은 ${mine}번입니다. 배정표에서 파랗게 보입니다.` : '이 시험에서 내가 맡은 감독은 없습니다.'}</p>
@@ -210,6 +228,7 @@ window.CampusProctor = (function () {
       }
       case 'place': { let n = 1; while (plan.places.some(p => p.name === `별도 고사실 ${n}`)) n++; plan.places.push({ name: `별도 고사실 ${n}`, cls: '', grade: 0, need: 1 }); break; }
       case 'place-del': plan.places.splice(i, 1); break;
+      case 'limit-del': delete plan.limits[d.id]; break;
       case 'off-del': plan.off.splice(i, 1); break;
       case 'unhold': held = null; return draw();
       case 'assign': if (x.seats.some(s => s.who && !s.pin) && !confirm('고정하지 않은 칸을 모두 새로 배정합니다. 손으로 바꾼 칸도 고정하지 않았으면 바뀝니다.')) return; return assign();
@@ -252,6 +271,7 @@ window.CampusProctor = (function () {
     else if (d.place) { const p = plan.places[+d.place]; p[d.k] = d.k === 'grade' ? +v : v; if (d.k === 'grade' && p.cls && +p.cls.split('-')[0] !== +v) p.cls = ''; }
     else if (d.p) { const p = plan.days[+d.day].periods[+d.p]; if (d.g) p.subjects[d.g] = v; else p[d.k] = v; }
     else if (d.rule) plan.rules[d.rule] = t.type === 'checkbox' ? t.checked : v;
+    else if (d.weight) { plan.rules.weights = { ...plan.rules.weights, [d.weight]: v }; el('pxShare').innerHTML = share(); }
     else if (d.in) plan.who[d.in] = t.checked;
     else return false;
     touch(); return true;
@@ -264,6 +284,12 @@ window.CampusProctor = (function () {
     else if (t.dataset.day && !t.dataset.p && t.value) { plan.days[+t.dataset.day].date = t.value; dirty = true; draw(); }
   });
   ui.body.addEventListener('submit', e => {
+    if (e.target.id === 'pxLimit') {
+      e.preventDefault(); const f = e.target, max = +f.max.value || 0, sub = f.sub.checked, id = f.who.value;
+      if (!max && !sub) return ui.say('많아도 몇 교시인지 적거나 「정감독 빼기」를 고르세요.', true);
+      const was = plan.limits[id];
+      return void run(async () => { plan.limits[id] = { max, sub }; dirty = true; try { await store(); } catch (err) { if (was) plan.limits[id] = was; else delete plan.limits[id]; throw err; } });
+    }
     if (e.target.id !== 'pxOff') return;
     e.preventDefault(); const f = e.target, [d, no] = f.when.value.split('|');
     run(async () => { plan.off.push({ who: f.who.value, day: d, no: +no, note: f.note.value }); dirty = true; try { await store(); } catch (err) { plan.off.pop(); throw err; } });

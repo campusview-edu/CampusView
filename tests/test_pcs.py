@@ -1,4 +1,6 @@
 """교사 PC 자동 등록 (tray → 정보화기기). Fictional sample school and made-up computers only."""
+import http.client
+import json
 import shutil
 import sqlite3
 import tempfile
@@ -201,6 +203,44 @@ class Registering(PcBase):
         self.assertEqual(self.boss.post('/api/features', {'features': {**self.boss.get('/api/features')[1]['features'], 'assets': 'off'}})[0], 200)
         self.assertEqual(self.agent('GET', '/api/agent/pc', token=token)[0], 404)
         self.assertEqual(self.send(token)[0], 404)
+
+    def test_buildings_returns_rooms_saved_under_colon_keys(self):
+        def put_state(body, revision):
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=20)
+            conn.request('PUT', '/api/state', json.dumps(body).encode(), {
+                'Cookie': '; '.join(f'{k}={v}' for k, v in self.boss.cookies.items()), 'Content-Type': 'application/json',
+                'Origin': f'http://127.0.0.1:{self.port}', 'X-CSRF-Token': self.boss.csrf, 'If-Match': str(revision)})
+            res = conn.getresponse()
+            out = json.loads(res.read())
+            conn.close()
+            return res.status, out
+
+        orig = self.boss.get('/api/state')[1]
+        base = {k: orig[k] for k in ('schema', 'cameras', 'structure', 'interiors')}
+        edited = json.loads(json.dumps(base))
+        for b in edited['structure']['buildings']:
+            if b['id'] == 'main':
+                b['bf'] = 1
+        room = lambda rid, name, kind='classroom': {'id': rid, 'name': name, 'type': kind, 'x': 0, 'y': 0, 'w': 20, 'd': 20}
+        edited['interiors'] = {
+            **edited['interiors'],
+            'main:-1': [room('b1', '기계실', 'other')],
+            'main:1': [room('r1', '1-1'), room('r2', '행정실', 'office'), {'id': 'd1', 'name': '정문', 'type': 'door', 'x': 45, 'y': 99, 'w': 10, 'd': 1, 'wall': 's', 'span': 10, 'offset': 50}],
+            'main:2': [room('r3', '교무실', 'office')],
+            'main:99': [room('rf', '옥탑 계단실', 'stairs')],
+        }
+        status, saved = put_state(edited, orig['revision'])
+        self.assertEqual(status, 200, saved)
+        try:
+            token = self.connect(self.teacher('T001'))
+            status, out = self.agent('GET', '/api/agent/pc', token=token)
+            self.assertEqual(status, 200, out)
+            main = next(b for b in out['buildings'] if b['id'] == 'main')
+            self.assertEqual(main['floors'], [-1, 1, 2, 3])
+            self.assertEqual(main['rooms'], {'-1': ['기계실'], '1': ['1-1', '행정실'], '2': ['교무실']})
+        finally:
+            status, restored = put_state(base, saved['revision'])
+            self.assertEqual(status, 200, restored)
 
 
 class Tray(unittest.TestCase):

@@ -143,7 +143,7 @@ class Order(CoverBase):
         self.assertEqual(self.a.get('/api/swaps/manage')[1]['settings']['coverOrder'], DEFAULT)
         self.assertEqual(out['coverOrder'], ['같은 교과', '이번 학기 보강 적은 순', '그날 수업 적은 순', '주당 시수 적은 순', '같은 학년 수업', '이름순'])
         idle = lambda x: not x['subject'] and not x['weekly']      # office staff come after every teacher
-        key = lambda x: (idle(x), not x['sameSubject'], x['covered'], x['lessons'], x['weekly'], not x['sameGrade'], x['name'], x['key'])
+        key = lambda x: (idle(x), bool(x['run']), not x['sameSubject'], x['covered'], x['lessons'], x['weekly'], not x['sameGrade'], x['name'], x['key'])
         self.assertEqual(out['covers'], sorted(out['covers'], key=key))
         self.assertTrue(any(x['sameGrade'] for x in out['covers']) and any(not x['sameGrade'] for x in out['covers']))
         self.assertTrue(out['covers'][0]['sameSubject'])
@@ -164,17 +164,18 @@ class Order(CoverBase):
             with self.subTest(rule=k):
                 self.assertEqual(self.order([k])[0], 200)
                 found = self.covers()['covers']
-                self.assertEqual(found, sorted(found, key=lambda x: (not x['subject'] and not x['weekly'], rule(x), x['name'], x['key'])))
+                self.assertEqual(found, sorted(found, key=lambda x: (not x['subject'] and not x['weekly'], bool(x['run']), rule(x), x['name'], x['key'])))
         self.assertEqual(self.order([])[0], 200)
         out = self.covers()
         self.assertEqual(out['coverOrder'], ['이름순'])
-        names = [x['name'] for x in out['covers'] if x['subject'] or x['weekly']]
-        self.assertEqual(names, sorted(names))
+        teaching = [x for x in out['covers'] if x['subject'] or x['weekly']]
+        self.assertEqual(teaching, sorted(teaching, key=lambda x: (bool(x['run']), x['name'])), 'a third lesson in a row goes last')
+        names = [x['name'] for x in teaching]
         self.assertEqual(names, [x['name'] for x in out['covers'][:len(names)]])
         self.assertLess(len(names), len(out['covers']))
 
     def test_whoever_covered_moves_back(self):
-        self.order(['count'])
+        self.a.post('/api/swaps/settings', {'settings': {'coverOrder': ['count'], 'maxRun': 0}})
         first = self.free()[0]
         self.publish(first)
         found = [x for x in self.covers()['covers'] if x['subject'] or x['weekly']]

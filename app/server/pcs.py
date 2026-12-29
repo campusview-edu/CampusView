@@ -65,7 +65,7 @@ def buildings(db):
         if b.get('deleted'):
             continue
         floors = [-n for n in range(int(b.get('bf') or 0), 0, -1)] + sorted(f for f in b['fs'] if f > 0)
-        rooms = {str(f): [r['name'] for r in (state.get('interiors') or {}).get(f'{b["id"]}|{f}', []) if r.get('type') != 'door' and r.get('name')] for f in floors}
+        rooms = {str(f): [r['name'] for r in (state.get('interiors') or {}).get(f'{b["id"]}:{f}', []) if r.get('type') != 'door' and r.get('name')] for f in floors}
         out.append({'id': b['id'], 'name': b['name'], 'floors': floors, 'rooms': {k: v for k, v in rooms.items() if v}})
     return out
 
