@@ -85,6 +85,10 @@ def initialize(db):
             done INTEGER NOT NULL DEFAULT 0, taken TEXT NOT NULL DEFAULT '', told INTEGER NOT NULL DEFAULT 0, saved TEXT NOT NULL DEFAULT '',
             rev INTEGER NOT NULL DEFAULT 1);
         CREATE INDEX IF NOT EXISTS ho_sheets_duty ON ho_sheets(duty_id);''')
+    start(db)
+
+
+def start(db):
     # Written down now, so that a server that is off on that day still knows afterwards that it has to ask.
     # 'missed': it was first switched on in the winter, after the usual day. The administrator is asked about it (nudge()).
     t = staff.today()

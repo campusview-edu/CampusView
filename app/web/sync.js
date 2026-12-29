@@ -6,9 +6,18 @@
  // 연결이 끊기면 브라우저는 영어로만 알려 줍니다. 어느 화면에서든 같은 우리말로, 무엇을 하면 되는지까지 적습니다.
  const raw=window.fetch.bind(window),send=(url,opt={})=>raw(url,opt).catch(e=>{if(e.name==='AbortError'||typeof url!=='string'||!url.startsWith('/api/'))throw e;
   throw Error(CUT+((opt.method||'GET').toUpperCase()==='GET'?'잠시 뒤 다시 열어 주세요.':'적은 내용은 그대로 있습니다. 잠시 뒤 다시 눌러 주세요.'))});
+ // 학교를 새로 만들기(초기화) 전에 열린 화면은 저장하지 못합니다. 열 때 받은 표시를 저장할 때마다 함께 보내고, 거절되면 새로고침을 안내합니다.
+ const epoch=typeof document!=='undefined'&&document.querySelector?.('meta[name="campus-epoch"]')?.content||'';
+ const stale=text=>{if(document.getElementById('staleScreen'))return;const box=document.createElement('dialog');box.id='staleScreen';
+  const p=document.createElement('p'),go=document.createElement('button');p.textContent=text;go.type='button';go.className='primary';go.textContent='새로고침';go.onclick=()=>location.reload();
+  box.append(p,go);document.body.append(box);box.showModal()};
+ const save=(url,opt)=>{
+  const mine=epoch&&typeof url==='string'&&url.startsWith('/api/')?{...opt,headers:{...opt.headers,'X-Campus-Epoch':epoch}}:opt;
+  return send(url,mine).then(r=>{if(r.status===409)r.clone().json().then(d=>{if(d.reload)stale(d.error)},()=>{});return r});
+ };
  const live=new Map(),KEEP=10000;
  window.fetch=(url,opt={})=>{
-  if((opt.method||'GET').toUpperCase()!=='GET'){live.clear();return send(url,opt).finally(()=>live.clear())}
+  if((opt.method||'GET').toUpperCase()!=='GET'){live.clear();return save(url,opt).finally(()=>live.clear())}
   if(typeof url!=='string'||!url.startsWith('/api/'))return send(url,opt);
   const key=url+JSON.stringify(opt.headers||{}),{signal,...rest}=opt;
   let one=live.get(key);const first=!one||Date.now()-one.at>KEEP;

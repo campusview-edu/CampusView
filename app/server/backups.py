@@ -34,8 +34,11 @@ class BackupError(Exception):
 
 
 def folder_for(db_path, root):
-    db_path = Path(db_path)
-    return Path(root) / 'backups' if db_path == Path(root) / 'runtime/campus.sqlite3' else db_path.parent / 'backups'
+    # Both sides resolved: the same file can be written two ways (a short 8.3 name such as RUNNER~1, a junction), and the
+    # server and 05-Restore.cmd must arrive at the same folder or the tool does not find what the server saved.
+    db_path, root = Path(db_path), Path(root)
+    usual = db_path.resolve() == (root / 'runtime/campus.sqlite3').resolve()
+    return root / 'backups' if usual else db_path.resolve().parent / 'backups'
 
 
 def _read(path):
@@ -224,7 +227,17 @@ def restore(name, folder, db_path):
         fresh.unlink(missing_ok=True)
         raise BackupError('지금 자료 파일을 옮기지 못했습니다. 서버 창이 닫혀 있는지 확인해 주세요.') from e
     back, missing = _restore_pdfs(db_path, folder / 'certificates')
+    _restore_loose(db_path, folder / 'orphans' / source.stem)
     return {'aside': str(aside) if moved else '', 'pdfs': back, 'missing': missing}
+
+
+def _restore_loose(db_path, kept):
+    """Attached files no record pointed to, which a reset took away with this backup (reset.py). Nothing is overwritten."""
+    for f in (kept.rglob('*') if kept.is_dir() else []):
+        target = db_path.parent / f.relative_to(kept)
+        if f.is_file() and not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            _copy(f, target)
 
 
 def _restore_pdfs(db_path, store):

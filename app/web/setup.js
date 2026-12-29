@@ -227,3 +227,126 @@
   window.CampusSetup = { reload: load, open, version: () => version };
   loadVersion(); setTimeout(load, 500);
 })();
+
+// 학교 설정 › 처음부터 다시 만들기(app/server/reset.py). 「지도만」과 「전체」 두 가지입니다.
+// 순서: 지워지는 것 확인 → 백업 → 관리자 비밀번호 → 확인 문구. 끝나면 되돌리는 방법을 보여 주고 「학교 시작하기」로 잇습니다.
+(function () {
+  const el = id => document.getElementById(id);
+  const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const AFTER = 'campusview-after-reset';
+  const dialog = el('settingsDialog');
+  if (!dialog || window.CampusTrial?.on) return;
+
+  document.head.insertAdjacentHTML('beforeend', `<style>
+  #rsBox fieldset{border:1px solid #e2e8f0;border-radius:8px;padding:10px 14px;margin:0 0 14px}#rsBox legend{font-weight:600;padding:0 4px}
+  #rsBox .rs-pick{display:flex;gap:8px;align-items:flex-start;margin:8px 0}#rsBox .rs-pick input{width:auto;margin:4px 0 0}#rsBox .rs-pick small{display:block;color:#64748b}
+  #rsBox ul.rs-count{columns:2;column-gap:24px;margin:4px 0 10px;padding-left:18px}#rsBox ul.rs-count li{break-inside:avoid}
+  #rsBox .rs-danger{margin-top:12px;background:#b91c1c;border-color:#b91c1c;color:#fff}#rsBox .rs-danger:disabled{opacity:.45}
+  #rsBox code{word-break:break-all}@media(max-width:700px){#rsBox ul.rs-count{columns:1}}
+  </style>`);
+  el('setMenu').insertAdjacentHTML('beforeend', '<button data-sec="reset">처음부터 다시 만들기</button>');
+  dialog.querySelector('.hm-set-body').insertAdjacentHTML('beforeend', `<section data-sec="reset" hidden><h3>처음부터 다시 만들기</h3><div id="rsBox">
+   <div id="rsForm">
+    <p class="hm-lead">학교를 다시 만들 때만 씁니다. 지우기 전에 백업을 만들고, 관리자 비밀번호와 확인 문구를 넣어야 지웁니다.</p>
+    <fieldset><legend>무엇을 새로 만들까요</legend>
+     <label class="rs-pick"><input type="radio" name="rsStage" value="map" checked><span><b>지도만 새로 만들기</b><small>건물·실·통로·외부 시설·CCTV·자리·가구를 지웁니다. 교직원·시간표·대장은 남습니다.</small></span></label>
+     <label class="rs-pick"><input type="radio" name="rsStage" value="all"><span><b>전체 처음부터</b><small>교직원·시간표·대장·기록·올린 파일·학교 이름까지 학교 자료를 모두 지웁니다.</small></span></label></fieldset>
+    <div id="rsWhat" aria-live="polite"></div>
+    <fieldset><legend>1. 백업</legend><button type="button" id="rsBackup">백업 만들기</button><p id="rsBackupMsg" role="status"></p></fieldset>
+    <form id="rsRun" autocomplete="off"><fieldset id="rsConfirm" disabled><legend>2. 확인</legend>
+     <label>관리자 비밀번호<input type="password" id="rsPass" maxlength="128" autocomplete="current-password" required></label>
+     <label>아래 칸에 <b id="rsPhraseText"></b> 를 그대로 입력하세요<input id="rsPhrase" maxlength="40" autocomplete="off" required></label>
+     <button class="rs-danger" id="rsGo" disabled></button></fieldset></form>
+    <p id="rsMsg" role="alert"></p>
+   </div>
+   <div id="rsDone" hidden></div>
+  </div></section>`);
+
+  const stage = () => dialog.querySelector('input[name=rsStage]:checked').value;
+  const LABEL = { map: '지도 지우고 새로 만들기', all: '학교 자료 모두 지우기' };
+  let info = null, backed = false, busy = false, done = false;
+
+  // 파일이 많으면 오래 걸리므로 시간 제한을 두지 않습니다.
+  async function send(path, body) {
+    const response = await fetch(path, { method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store',
+      headers: body ? { 'Content-Type': 'application/json', 'X-CSRF-Token': authState.csrfToken } : {}, body: body && JSON.stringify(body) });
+    let data; try { data = await response.json(); } catch { throw new Error('서버의 답을 확인하지 못했습니다. 화면을 새로 열어 상태를 확인하세요.'); }
+    if (!response.ok) throw new Error(data.error || '요청에 실패했습니다.');
+    return data;
+  }
+
+  const list = rows => `<ul class="rs-count">${rows.map(r => `<li>${h(r.label)} <b>${h(r.count)}${h(r.unit)}</b></li>`).join('')}</ul>`;
+  function paintWhat() {
+    const k = stage();
+    el('rsPhraseText').textContent = info ? `「${info.phrases[k]}」` : '';
+    el('rsGo').textContent = LABEL[k];
+    if (!info) return;
+    const x = info[k];
+    el('rsWhat').innerHTML = `<h4>지워지는 것</h4>${list(x.delete)}` + (k === 'map'
+      ? `<h4>남지만 지도 위치와 실 연결만 비워지는 것</h4>${list(x.clear)}<h4>그대로 남는 것</h4>${list(x.keep)}
+         <p class="hm-lead">학교 이름과 다른 설정도 남습니다. 새 지도는 빈 「본관」 1동에서 시작하며, 건물을 더하거나 이름을 바꿔 씁니다.</p>`
+      : `<p class="hm-lead">그 밖의 운영 기록과 설정(사용할 기능, 권한, NEIS 연결, 기사님 연결 등)도 지워집니다.</p>
+         <h4>남는 것</h4><p class="hm-lead">관리자 계정과 지금 이 로그인, 서버 운영 설정(조회 비밀번호·로그인 창, 접속 주소, 업데이트, 이수증 저장 폴더, AI 연결 키), 암호화 키, 백업.
+         연결한 선생님 PC의 알림 프로그램은 끊깁니다.</p>`);
+  }
+  const ready = () => { el('rsGo').disabled = busy || !backed || !info || !el('rsPass').value || el('rsPhrase').value.trim() !== info.phrases[stage()]; };
+  function clear() {
+    backed = false; el('rsRun').reset(); el('rsConfirm').disabled = true; el('rsBackupMsg').textContent = ''; el('rsMsg').textContent = ''; ready();
+  }
+  async function load() {
+    if (done) return;
+    clear(); info = null; el('rsWhat').textContent = '지워지는 것을 세는 중…'; paintWhat();
+    try { info = await send('/api/reset'); paintWhat(); } catch (e) { el('rsWhat').textContent = e.message; }
+    ready();
+  }
+  el('setMenu').addEventListener('click', e => { if (e.target.closest('[data-sec="reset"]')) load(); });
+  dialog.querySelectorAll('input[name=rsStage]').forEach(r => { r.onchange = () => { el('rsPhrase').value = ''; el('rsMsg').textContent = ''; paintWhat(); ready(); }; });
+  el('rsPass').oninput = el('rsPhrase').oninput = ready;
+
+  el('rsBackup').onclick = async () => {
+    clear(); el('rsBackup').disabled = true; el('rsBackupMsg').textContent = '백업하는 중…';
+    try {
+      const b = await send('/api/reset/backup', {});
+      backed = true; el('rsConfirm').disabled = false;
+      el('rsBackupMsg').innerHTML = `백업했습니다. <code>${h(b.name)}</code> (올린 파일 ${h(b.files)}개 포함)${b.missing ? ` · 저장 폴더에서 찾지 못한 파일 ${h(b.missing)}개는 백업에 없고, 지우지도 않습니다.` : ''}`;
+    } catch (e) { el('rsBackupMsg').textContent = e.message; }
+    el('rsBackup').disabled = false; ready();
+  };
+
+  el('rsRun').onsubmit = async e => {
+    e.preventDefault(); ready(); if (el('rsGo').disabled) return;
+    busy = true; ready(); el('rsMsg').textContent = '백업을 한 번 더 만들고 지우는 중입니다. 창을 닫지 마세요…';
+    try {
+      const out = await send('/api/reset/run', { stage: stage(), password: el('rsPass').value, phrase: el('rsPhrase').value });
+      done = true; authState.csrfToken = out.csrfToken; show(out);
+    } catch (err) { el('rsMsg').textContent = err.message; el('rsPass').value = ''; }
+    busy = false; ready();
+  };
+
+  function show(out) {
+    el('rsForm').hidden = true; el('rsDone').hidden = false;
+    if (!dialog.open) dialog.showModal();       // 지우는 동안 창을 닫았어도 백업 위치와 되돌리는 방법은 보여 줍니다.
+    el('rsDone').innerHTML = `<h4>${out.stage === 'map' ? '지도를 비웠습니다' : '학교 자료를 모두 지웠습니다'}</h4>
+      <p>지우기 직전의 백업: <code id="rsPath">${h(out.backup.path)}</code></p>
+      ${out.warnings.map(w => `<p role="alert"><b>확인하세요.</b> ${h(w)}</p>`).join('')}
+      <h4>되돌리는 방법</h4><p>${h(out.restore.note)}</p><ol>${out.restore.steps.map(s => `<li>${h(s)}</li>`).join('')}</ol><p class="hm-lead">${h(out.restore.after)}</p>
+      <p class="hm-lead">이 안내를 적어 두거나 화면을 찍어 두세요. 열려 있던 다른 창은 다시 로그인해야 합니다.</p>
+      <button type="button" class="primary" id="rsNext">학교 시작하기로 이어가기</button>`;
+    el('rsDone').scrollIntoView({ block: 'start' });
+    el('rsNext').onclick = () => dialog.close();
+    // 닫는 방법이 무엇이든 옛 자료를 들고 있는 이 화면은 새로 엽니다.
+    dialog.addEventListener('close', () => {
+      try { sessionStorage.setItem(AFTER, out.stage); } catch { /* 저장이 막힌 브라우저: 새로 열기만 합니다 */ }
+      location.replace(location.pathname);
+    }, { once: true });
+  }
+
+  let after = ''; try { after = sessionStorage.getItem(AFTER) || ''; sessionStorage.removeItem(AFTER); } catch { }
+  if (after) {
+    let tries = 0;
+    const timer = setInterval(() => {
+      if (document.body.classList.contains('is-admin') && window.CampusSetup) { clearInterval(timer); window.CampusSetup.open(after === 'map' ? 'map' : 'brand'); }
+      else if (++tries > 100) clearInterval(timer);
+    }, 100);
+  }
+})();
