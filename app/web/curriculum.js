@@ -40,6 +40,7 @@ window.CampusCurriculum = (function () {
         ${g.fixed.length ? `<details><summary>모두 듣는 과목 ${g.fixed.length}개</summary><p>${g.fixed.map(s => `${h(s.subject)} ${s.hours}`).join(', ')}</p></details>` : ''}</div>
         <div class="ui-row-actions"><button type="button" class="ui-danger" data-cu="remove" data-grade="${g.grade}">지우기</button></div></li>`).join('')}</ul>` : ''}
       ${news.length ? `<p class="ui-status">${news.map(h).join('<br>')}</p>` : ''}${helper()}</section>
+      ${window.CampusElective.section(data)}
       ${c.pools.length ? `<section class="ui-section"><h2>선택 과목 묶기 <small>과목군과 분반</small></h2>
         <p>「택3」이면 학생이 세 과목을 고르므로 같은 시간에 함께 여는 과목군이 세 개 필요합니다. 과목마다 신청 인원을 적고 [인원으로 나누기]를 누르면 분반 수를 정해 과목군에 고르게 나눕니다. 표의 숫자는 직접 고쳐도 됩니다.</p>
         <div class="ui-fields"><label class="ui-field">한 분반은 많아도(명)<input type="number" inputmode="numeric" min="5" max="60" data-cs="size" value="${c.size}"></label>
@@ -120,6 +121,7 @@ window.CampusCurriculum = (function () {
     catch (e) { failed = true; m.draw(); throw e; }
   }
   function click(b, m) {
+    if (window.CampusElective.click(b, m)) return true;
     const d = b.dataset, key = b.closest('[data-pool]')?.dataset.pool, p = key && poolOf(m.data(), key);
     if (d.slot) {
       const [day, period] = d.slot.split(':').map(Number), [g, name] = slotAt.split(':'), plan = m.plan();
@@ -151,6 +153,7 @@ window.CampusCurriculum = (function () {
     return true;
   }
   function change(t, m) {
+    if (window.CampusElective.change(t, m)) return true;
     const d = t.dataset, key = t.closest('[data-pool]')?.dataset.pool;
     if (t.id === 'cuGrade') grade = t.value;
     else if (t.id === 'cuSlotGroup') { slotAt = t.value; m.draw(); }
@@ -178,5 +181,5 @@ window.CampusCurriculum = (function () {
     } else return false;
     return true;
   }
-  return { step, collect, check, slots, click, change, forget: () => { edits = {}; failed = false; pasted = ''; news = []; } };
+  return { step, collect, check, slots, click, change, dropEdits: () => { edits = {}; }, forget: () => { edits = {}; failed = false; pasted = ''; news = []; window.CampusElective.forget(); } };
 })();

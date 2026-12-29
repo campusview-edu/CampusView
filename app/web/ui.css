@@ -483,6 +483,8 @@ body.welcome *{box-sizing:border-box}body.welcome button{background:var(--color-
 body .cu-pool{margin-top:var(--spacing-6)}body .cu-pool h3{margin:0 0 var(--spacing-3);font-size:var(--font-size-base);font-weight:600}.cu-pool small{font-weight:400;color:var(--color-text-secondary)}
 body .cu-pool :is(td,th){padding:var(--spacing-1) var(--spacing-2)}body .cu-pool :is(td,th) input{width:88px}.cu-pool tfoot{font-weight:600}.cu-pool tfoot td{white-space:nowrap}
 .cu-list{margin:0 0 var(--spacing-3);padding-left:var(--spacing-5)}.cu-list li{padding:var(--spacing-1) 0}.cu-list.bad{color:var(--color-error)}
+body #elBox h3{margin:var(--spacing-5) 0 var(--spacing-2);font-size:var(--font-size-base);font-weight:600}body #elBox h4{margin:var(--spacing-3) 0 var(--spacing-1);font-size:var(--font-size-base);font-weight:600}
+.el-lines{white-space:pre-line}body .el-need{max-width:640px}body .el-need input{width:88px}body .el-compare th:first-child{white-space:nowrap}.el-fix{margin:0;padding:0;list-style:none}.el-fix li{display:flex;flex-wrap:wrap;align-items:center;gap:var(--spacing-2);padding:var(--spacing-1) 0}body .el-paste textarea{width:100%}
 body .cu-slots td{height:48px}body .cu-slots button{height:100%}body .cu-slots .on{background:var(--color-accent-muted)}
 .ui-ai summary{cursor:pointer}.ui-ai ol{margin:0 0 var(--spacing-3);padding-left:var(--spacing-5)}.ui-ai li{margin-bottom:var(--spacing-2)}
 body .ui-ai textarea{width:100%;box-sizing:border-box}.ui-ai pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:var(--spacing-2) 0 0;font:inherit;font-size:var(--font-size-sm)}
