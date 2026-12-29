@@ -80,3 +80,9 @@ body #pins3d .pl-aim{background:#fff;color:#1d4ed8;border-color:#2563eb;z-index:
 body.no-cctv [data-pl-tab=cctv]{display:none}
 /* 처음 열 때: 자료가 모이면 form.js가 한 번에 보여 주고, 그러지 못해도 1.2초 뒤에는 보입니다 */
 body.booting>*{visibility:hidden;animation:boot-show 0s 1.2s forwards}@keyframes boot-show{to{visibility:visible}}
+/* 지도 UI 2단계: 건물 모양과 높이 */
+#interiorPanel .room-shape label.check{display:flex;flex-direction:row;align-items:center;gap:8px}#interiorPanel .room-shape label.check input{width:auto;min-width:0;min-height:0;flex:none}.room-shape[hidden]{display:none}.room-shape small{flex:1 0 100%;font-size:11px;color:#4b6578}
+.terrain-fields{display:contents}.terrain-fields[hidden],.terrain-fields label[hidden]{display:none}
+:is(#solidShape,#layoutPanel) label.check{display:flex;flex-direction:row;align-items:center;gap:8px}:is(#solidShape,#layoutPanel) label.check input{width:auto;min-width:0;min-height:0;flex:none}
+#solidShape label:not(.check){display:flex;flex-wrap:wrap;gap:6px;align-items:center}#solidShape small{flex:1 0 100%;font-size:11px;color:#4b6578}
+#shapeGrid{display:block;width:100%;max-height:52vh;margin-top:12px;touch-action:none;cursor:crosshair;user-select:none}#shapeGrid rect{fill:#f1f5f9;stroke:#b6c4d6;stroke-width:1px;vector-effect:non-scaling-stroke}#shapeGrid rect.on{fill:#7aa7f0}#shapeGrid rect.blocked{fill:#cbd5e1;cursor:not-allowed;opacity:.6;stroke-dasharray:4 3}#shapeGrid circle{fill:#1e3a5f;pointer-events:none}#shapeError{color:#b54f3e;min-height:1.6em}

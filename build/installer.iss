@@ -36,6 +36,8 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayName=CampusView 현황판
+SetupIconFile=CampusTray.ico
+UninstallDisplayIcon={app}\CampusTray.ico
 CloseApplications=yes
 
 [Languages]
@@ -53,15 +55,15 @@ Name: "desktopicon"; Description: "바탕화면 바로가기 만들기"; GroupDe
 Source: "*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "runtime\*,backups\*"
 
 [Icons]
-Name: "{group}\현황판 시작 (이 PC에서만)"; Filename: "{app}\01-Start-Local.cmd"; WorkingDir: "{app}"
-Name: "{group}\현황판 시작 (학교망 공유)"; Filename: "{app}\02-Start-LAN.cmd"; WorkingDir: "{app}"
-Name: "{group}\자료 백업"; Filename: "{app}\03-Backup.cmd"; WorkingDir: "{app}"
-Name: "{group}\백업 되돌리기"; Filename: "{app}\05-Restore.cmd"; WorkingDir: "{app}"
+Name: "{group}\현황판 시작 (이 PC에서만)"; Filename: "{app}\01-Start-Local.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\CampusTray.ico"
+Name: "{group}\현황판 시작 (학교망 공유)"; Filename: "{app}\02-Start-LAN.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\CampusTray.ico"
+Name: "{group}\자료 백업"; Filename: "{app}\03-Backup.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\CampusTray.ico"
+Name: "{group}\백업 되돌리기"; Filename: "{app}\05-Restore.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\CampusTray.ico"
 Name: "{group}\사용설명서"; Filename: "{app}\MANUAL-KO.html"
 Name: "{group}\설치·운영 안내"; Filename: "{app}\INSTALL-KO.txt"
-Name: "{group}\현황판 열기 (브라우저)"; Filename: "{app}\Open-CampusView.url"
+Name: "{group}\현황판 열기 (브라우저)"; Filename: "{app}\Open-CampusView.url"; IconFilename: "{app}\CampusTray.ico"
 Name: "{group}\CampusView 제거"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\CampusView 현황판"; Filename: "{app}\01-Start-Local.cmd"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autodesktop}\CampusView 현황판"; Filename: "{app}\01-Start-Local.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\CampusTray.ico"; Tasks: desktopicon
 
 [INI]
 Filename: "{app}\Open-CampusView.url"; Section: "InternetShortcut"; Key: "URL"; String: "http://localhost:8766/"

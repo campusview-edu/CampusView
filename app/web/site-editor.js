@@ -12,10 +12,21 @@ function resizeSiteRect(base,dir,dx,dy,isSite){
  if(dir.includes('s'))b=clamp(roundSite(b+dy),isSite?required.b:t+1,limit.y+limit.d);
  return {...base,x:l,y:t,w:roundSite(r-l),d:roundSite(b-t)};
 }
-function selectFacility(index){facilityIndex=index;const f=FACILITIES[index];$('facilityName').value=f?.name??'';if(f)$('facilityType').value=f.type;syncSiteUI();draw()}
+function selectFacility(index){facilityIndex=index;const f=FACILITIES[index];$('facilityName').value=f?.name??'';if(f)$('facilityType').value=f.type;syncTerrainFields(true);syncSiteUI();draw()}
+// 높은 땅(단)·비탈길에만 있는 값. 다른 시설에는 저장하지 않습니다.
+const terrainValues=type=>type==='terrace'?{h:+$('facilityHeight').value||3.6}:type==='ramp'?{h:+$('facilityHeight').value||3.6,dir:$('facilityDir').value||'n'}:{};
+function syncTerrainFields(load){
+ const f=FACILITIES[facilityIndex],type=f?.type??$('facilityType').value,high=type==='terrace'||type==='ramp';
+ $('facilityTerrain').hidden=!high;$('facilityDirField').hidden=type!=='ramp';
+ if(load||!$('facilityHeight').options.length){$('facilityHeight').innerHTML=heightOptions(f?.h??3.6,false);$('facilityDir').value=f?.dir??'n'}
+}
+function applyTerrainFields(){
+ const f=FACILITIES[facilityIndex];if(!f)return;delete f.h;delete f.dir;Object.assign(f,terrainValues(f.type));
+}
 function syncSiteUI(){
  $('sitePanel').hidden=!siteSession;$('scene').classList.toggle('site-editing',!!siteSession);$('scene').classList.toggle('site-drawing',!!siteSession&&siteTool==='draw');
  if(!siteSession)return;
+ syncTerrainFields(false);
  $('siteSelect').classList.toggle('active',siteTool==='select');$('facilityAdd').classList.toggle('active',siteTool==='draw');
  $('facilityList').innerHTML='<option value="-1">부지 선택</option>'+FACILITIES.map((f,i)=>`<option value="${i}">${esc(f.name)} · ${esc(FACILITY_TYPES[f.type].name)}</option>`).join('');$('facilityList').value=facilityIndex;
  $('facilityName').disabled=facilityIndex<0;$('facilityDelete').disabled=facilityIndex<0;
@@ -32,7 +43,7 @@ function drawSiteHandles(){
  return svg;
  }
  let out='';
- for(const [i,f] of FACILITIES.entries()){const a=project(f.x,f.y),z=project(f.x+f.w,f.y+f.d);out+=`<rect data-site-facility="${i}" x="${a[0]}" y="${a[1]}" width="${z[0]-a[0]}" height="${z[1]-a[1]}" fill="transparent" style="cursor:move"><title>${esc(f.name)} · 드래그하여 이동</title></rect>`;}
+ for(const [i,f] of [...FACILITIES.entries()].sort((a,b)=>(b[1].type==='terrace')-(a[1].type==='terrace'))){const a=project(f.x,f.y),z=project(f.x+f.w,f.y+f.d);out+=`<rect data-site-facility="${i}" x="${a[0]}" y="${a[1]}" width="${z[0]-a[0]}" height="${z[1]-a[1]}" fill="transparent" style="cursor:move"><title>${esc(f.name)} · 드래그하여 이동</title></rect>`;}
  out+=handles(SITE,'site');if(FACILITIES[facilityIndex])out+=handles(FACILITIES[facilityIndex],'facility');
  if(siteDrag?.kind==='draw'&&siteDrag.rect){const r=siteDrag.rect,a=project(r.x,r.y),z=project(r.x+r.w,r.y+r.d);out+=`<rect x="${a[0]}" y="${a[1]}" width="${z[0]-a[0]}" height="${z[1]-a[1]}" fill="#2563eb33" stroke="#2563eb" stroke-width="2" pointer-events="none"/>`;}
  return `<g data-site-overlay="true">${out}</g>`;
@@ -59,7 +70,7 @@ function sitePointerMove(e){
 function sitePointerEnd(cancel){
  const g=siteDrag;if(!g)return;
  if(cancel){if(g.kind==='site')SITE=g.base;else if(g.kind!=='draw')FACILITIES[facilityIndex]=g.base;}
- else if(g.kind==='draw'){if(g.rect&&g.rect.w>=1&&g.rect.d>=1){const type=$('facilityType').value,f={...g.rect,id:'facility-'+makeId(),name:FACILITY_TYPES[type].name,type};if(validFacilities([f],SITE)){FACILITIES.push(f);facilityIndex=FACILITIES.length-1;$('facilityName').value=f.name;siteTool='select';}}else $('siteError').textContent='폭과 깊이가 1 이상이 되도록 조금 더 길게 드래그하세요.';}
+ else if(g.kind==='draw'){if(g.rect&&g.rect.w>=1&&g.rect.d>=1){const type=$('facilityType').value,f={...g.rect,id:'facility-'+makeId(),name:FACILITY_TYPES[type].name,type,...terrainValues(type)};if(!validFacilities([...FACILITIES,f],SITE))$('siteError').textContent=f.h?'높은 땅(단)과 비탈길은 합쳐서 30개까지입니다.':'시설은 200개까지입니다.';else{FACILITIES.push(f);facilityIndex=FACILITIES.length-1;$('facilityName').value=f.name;siteTool='select';}}else $('siteError').textContent='폭과 깊이가 1 이상이 되도록 조금 더 길게 드래그하세요.';}
  siteDrag=null;syncSiteUI();draw();
 }
 function siteWheel(e){
@@ -85,6 +96,7 @@ $('siteSelect').onclick=()=>{siteTool='select';syncSiteUI();draw()};
 $('facilityAdd').onclick=()=>{siteTool='draw';facilityIndex=-1;$('facilityName').value='';$('siteError').textContent='지도에서 대각선으로 드래그하여 새 시설을 만드세요.';syncSiteUI();draw()};
 $('facilityList').onchange=()=>{siteTool='select';selectFacility(+$('facilityList').value)};
 $('facilityName').oninput=()=>{const name=$('facilityName').value.trim();if(facilityIndex>=0&&name){FACILITIES[facilityIndex].name=name;syncSiteUI();draw()}};
-$('facilityType').onchange=()=>{if(facilityIndex>=0){FACILITIES[facilityIndex].type=$('facilityType').value;draw()}};
+$('facilityType').onchange=()=>{if(facilityIndex>=0){const old=clone(FACILITIES[facilityIndex]);FACILITIES[facilityIndex].type=$('facilityType').value;applyTerrainFields();if(!validFacilities(FACILITIES,SITE)){FACILITIES[facilityIndex]=old;selectFacility(facilityIndex);$('siteError').textContent='높은 땅(단)과 비탈길은 합쳐서 30개까지입니다.';return}syncSiteUI();draw()}else syncTerrainFields(false)};
+for(const id of ['facilityHeight','facilityDir'])$(id).onchange=()=>{if(facilityIndex>=0){applyTerrainFields();syncSiteUI();draw()}};
 $('facilityDelete').onclick=()=>{if(facilityIndex<0)return;FACILITIES.splice(facilityIndex,1);selectFacility(-1)};
 $('siteFit').onclick=()=>{if(siteDrag)return;siteSession.view=clone(SITE);zoom=.8;draw()};

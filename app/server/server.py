@@ -42,6 +42,9 @@ _device_spec.loader.exec_module(devices)
 _update_spec = importlib.util.spec_from_file_location('campus_updates', ROOT / 'server/updates.py')
 updates = importlib.util.module_from_spec(_update_spec)
 _update_spec.loader.exec_module(updates)
+_installer_spec = importlib.util.spec_from_file_location('campus_update_install', ROOT / 'server/update_install.py')
+update_install = importlib.util.module_from_spec(_installer_spec)
+_installer_spec.loader.exec_module(update_install)
 _staff_spec = importlib.util.spec_from_file_location('campus_staff', ROOT / 'server/staff.py')
 staff = importlib.util.module_from_spec(_staff_spec)
 _staff_spec.loader.exec_module(staff)
@@ -229,9 +232,15 @@ def validate_site(structure):
     facilities = structure.get('facilities', [{'id':'hill','name':'녹지','type':'green','x':10,'y':65,'w':34,'d':30}])
     if not isinstance(facilities, list) or len(facilities) > 200:
         return False
+    # 높은 땅·비탈길, 두 층 높이 실, 건물 조각의 상한은 화면(app.js)과 같다. 도형 계산이 끝없이 커지지 않게 한다.
+    if sum(isinstance(f, dict) and f.get('type') in ('terrace', 'ramp') for f in facilities) > 30:
+        return False
     ids = set()
     for f in facilities:
-        if not isinstance(f, dict) or not text(f.get('id'),99,True) or f['id'] in ids or not text(f.get('name'),60,True) or f.get('type') not in ('field','stands','stairs','schoolpath','walk','road','gate','green'):
+        if not isinstance(f, dict) or not text(f.get('id'),99,True) or f['id'] in ids or not text(f.get('name'),60,True) or f.get('type') not in ('field','stands','stairs','schoolpath','walk','road','gate','green','terrace','ramp'):
+            return False
+        # 높은 땅(단)·비탈길은 높이(m)가, 비탈길은 올라가는 방향도 있어야 한다.
+        if f['type'] in ('terrace', 'ramp') and not (number(f.get('h')) and 0 < f['h'] <= 36) or f['type'] == 'ramp' and f.get('dir') not in ('n', 's', 'e', 'w'):
             return False
         ids.add(f['id'])
         if not all(number(f.get(k)) for k in ('x','y','w','d')) or f['w'] < 1 or f['d'] < 1 or f['x'] < x or f['y'] < y or f['x']+f['w'] > x+w or f['y']+f['d'] > y+d:
@@ -266,6 +275,8 @@ def validate_structure(structure):
     building_ids = {b['id'] for b in buildings}
     if len(building_ids) != len(buildings):
         return None
+    if sum(len(b['pieces']) for b in buildings if isinstance(b.get('pieces'), list)) > 400:
+        return None
     conn_ids = set()
     for key, arr in (('buildings', buildings), ('connections', connections)):
         for b in arr:
@@ -281,6 +292,18 @@ def validate_structure(structure):
                 return None
             if 'bf' in b and (key != 'buildings' or type(b['bf']) is not int or not 0 <= b['bf'] <= limits.MAX_BASEMENT):
                 return None
+            # 1층 바닥 높이(z, m)와 트인 주차장(park)은 건물의 선택 항목이다.
+            if 'z' in b and (key != 'buildings' or not number(b['z']) or not 0 <= b['z'] <= 36) or 'park' in b and (key != 'buildings' or type(b['park']) is not bool):
+                return None
+            # 건물 조각(pieces)은 건물 사각형 안의 %이고 서로 겹치지 않아야 한다(건물만).
+            if 'pieces' in b:
+                ps = b['pieces']
+                if (key != 'buildings' or not isinstance(ps, list) or not 0 < len(ps) <= 64
+                        or not all(isinstance(p, dict) and all(number(p.get(k)) for k in ('x', 'y', 'w', 'd'))
+                                   and p['x'] >= 0 and p['y'] >= 0 and p['w'] * b['w'] / 100 >= .499 and p['d'] * b['d'] / 100 >= .499 and p['x'] + p['w'] <= 100.001 and p['y'] + p['d'] <= 100.001 for p in ps)
+                        or any(min(p['x'] + p['w'], q['x'] + q['w']) - max(p['x'], q['x']) >= .001 and min(p['y'] + p['d'], q['y'] + q['d']) - max(p['y'], q['y']) >= .001
+                               for i, p in enumerate(ps) for q in ps[i + 1:])):
+                    return None
             if key == 'connections':
                 if not part_id_ok(b.get('id')) or b['id'] in building_ids:
                     return None
@@ -348,9 +371,14 @@ def validate_state(data):
     for key, rooms in interiors.items():
         if not interior_key_ok(key, building_ids, len(structure['connections'])) or not isinstance(rooms, list) or len(rooms) > 100:
             return False
+        if sum(isinstance(r, dict) and bool(r.get('tall')) for r in rooms) > 8:
+            return False
         room_ids = set()
         for r in rooms:
             if not geometry(r, .001) or not text(r.get('id'), 99, True) or r['id'] in room_ids or not text(r.get('name'), 60, True) or r.get('type') not in TYPES:
+                return False
+            # 두 층 높이(tall)·스탠드(stand)는 선택 항목이고 출입문에는 없다.
+            if 'tall' in r and type(r['tall']) is not bool or 'stand' in r and r['stand'] not in ('n', 's', 'e', 'w') or r['type'] == 'door' and (r.get('tall') or 'stand' in r):
                 return False
             if 'wall' in r:
                 wall, span, offset = r['wall'], r.get('span'), r.get('offset')
@@ -893,6 +921,28 @@ class Handler(BaseHTTPRequestHandler):
         """Whether what this request changes may start the round that sends to the outside (faults.py)."""
         return not self.trial
 
+    def install_update(self, db, session, data):
+        """The administrator's password once more; nothing else in the request is used (update_install.py)."""
+        if not self.store.allowed_attempt(self.client_address[0]):
+            return self.fail(429, '비밀번호 시도가 많습니다. 15분 뒤 다시 시도하세요.')
+        password = data.get('password')
+        user = db.execute('SELECT * FROM admins WHERE username=?', (session['username'],)).fetchone()
+        if set(data) != {'password'} or not isinstance(password, str) or len(password) > 128:
+            return self.fail(400, '비밀번호 형식이 올바르지 않습니다.')
+        if not user or not hmac.compare_digest(password_hash(password, user['salt']), user['hash']):
+            return self.fail(403, '비밀번호가 일치하지 않습니다.')
+        self.store.forgive(self.client_address[0])
+        updater = self.server.updater
+        reason = updater.why_not()
+        if reason:
+            return self.fail(409, reason)
+        try:
+            return self.reply(202, {'id': updater.start()})
+        except update_install.Busy:
+            return self.fail(409, '업데이트가 이미 진행 중입니다.')
+        except OSError:
+            return self.fail(500, '업데이트 작업 폴더에 쓰지 못했습니다. 지금 버전이 그대로 돌아갑니다.')
+
     def sees_cameras(self, db):
         tier, _, me = staff.viewer_tier(self, db)
         return features.may_see_cameras(db, tier, me)
@@ -1075,7 +1125,12 @@ class Handler(BaseHTTPRequestHandler):
                     if not self.require_admin(db):
                         return
                     force = parse_qs(urlsplit(self.path).query).get('force') == ['1']
-                    return self.reply(200, updates.status(self.store, ROOT, force))
+                    reason = self.server.updater.why_not()
+                    return self.reply(200, {**updates.status(self.store, ROOT, force), 'install': {'possible': reason is None, 'reason': reason}})
+                if path == '/api/update-progress':
+                    if not self.require_admin(db):
+                        return
+                    return self.reply(200, {'progress': self.server.updater.progress()})
                 if path == '/api/session':
                     collect.sweep(self, db)          # every screen starts here, so what is due for deletion goes even with 자료 취합 off
                     session = self.session(db)
@@ -1112,7 +1167,7 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r'/props/((?:icons/(?:top|device)|textures)/[a-z0-9_]{1,40}\.svg)', path)
         if m:
             return self.send_static('props/' + m[1]) if (ROOT / 'dist/props' / m[1]).is_file() else self.fail(404, '파일이 없습니다.')
-        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/form.js': 'form.js', '/sync.js': 'sync.js', '/trial.js': 'trial.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/place.js': 'place.js', '/ai-school.js': 'ai-school.js', '/guide.js': 'guide.js', '/grants.js': 'grants.js', '/duties.js': 'duties.js', '/handover.js': 'handover.js', '/newyear.js': 'newyear.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/reminders.js': 'reminders.js', '/tray.js': 'tray.js', '/traychoice.js': 'traychoice.js', '/hours.js': 'hours.js', '/minimum.js': 'minimum.js', '/curriculum.js': 'curriculum.js', '/rooms.js': 'rooms.js', '/bookings.js': 'bookings.js', '/faults.js': 'faults.js', '/collect.js': 'collect.js', '/homeset.js': 'homeset.js', '/loans.js': 'loans.js', '/proctor.js': 'proctor.js', '/maker.js': 'maker.js', '/setup.js': 'setup.js', '/map3d.js': 'map3d.js', '/ui.js': 'ui.js', '/ui.css': 'ui.css', '/CampusTray.exe': 'CampusTray.exe', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/welcome.html': 'welcome.html', '/welcome.js': 'welcome.js', '/style.css': 'style.css', '/data.js': 'data.js', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
+        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/form.js': 'form.js', '/sync.js': 'sync.js', '/trial.js': 'trial.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/place.js': 'place.js', '/ai-school.js': 'ai-school.js', '/guide.js': 'guide.js', '/grants.js': 'grants.js', '/duties.js': 'duties.js', '/handover.js': 'handover.js', '/newyear.js': 'newyear.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/reminders.js': 'reminders.js', '/tray.js': 'tray.js', '/traychoice.js': 'traychoice.js', '/hours.js': 'hours.js', '/minimum.js': 'minimum.js', '/curriculum.js': 'curriculum.js', '/rooms.js': 'rooms.js', '/bookings.js': 'bookings.js', '/faults.js': 'faults.js', '/collect.js': 'collect.js', '/homeset.js': 'homeset.js', '/loans.js': 'loans.js', '/proctor.js': 'proctor.js', '/maker.js': 'maker.js', '/setup.js': 'setup.js', '/map3d.js': 'map3d.js', '/ui.js': 'ui.js', '/ui.css': 'ui.css', '/CampusTray.exe': 'CampusTray.exe', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/welcome.html': 'welcome.html', '/welcome.js': 'welcome.js', '/style.css': 'style.css', '/data.js': 'data.js', '/favicon.svg': 'favicon.svg', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
         if path not in allowed or (path == '/CampusTray.exe' and not (ROOT / 'dist/CampusTray.exe').exists()):
             return self.fail(404, '파일이 없습니다.')
         if path in ('/', '/index.html') or path in LOCKED_FILES:
@@ -1307,6 +1362,8 @@ class Handler(BaseHTTPRequestHandler):
                 return features.save(self, db, data)
             if path == '/api/grants' and self.command == 'POST':
                 return grants.save(self, db, session, data)
+            if path == '/api/update-install' and self.command == 'POST':
+                return self.install_update(db, session, data)
             if path == '/api/update-settings' and self.command == 'POST':
                 if not isinstance(data.get('enabled'), bool):
                     return self.fail(400, '설정 형식이 올바르지 않습니다.')
@@ -1482,6 +1539,10 @@ def make_server(host, port, db_path):
     server.trial_upload_slots = threading.BoundedSemaphore(TRIAL_UPLOAD_SLOTS)
     server.tls = False
     server.daemon_threads = True
+    def back_up_before_update():
+        folder = backups.folder_for(db_path, ROOT)
+        return (folder / backups.make(Path(db_path), folder)['name']).resolve()     # the screen may show it
+    server.updater = update_install.Updater(ROOT, db_path, back_up_before_update, server.shutdown)
     return server
 
 def main():
@@ -1516,12 +1577,15 @@ def main():
     threading.Thread(target=backups.run_daily, args=(server.store.path, backups.folder_for(server.store.path, ROOT)), daemon=True).start()
     threading.Thread(target=server.trials.warm, args=(server.store,), daemon=True).start()
     threading.Thread(target=faults.run, args=(server.store,), daemon=True).start()
+    update_install.started(args.db, updates.installed_version(ROOT))
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
+    if server.updater.restarting:
+        raise SystemExit(update_install.RESTART_EXIT)
 
 if __name__ == '__main__':
     main()
