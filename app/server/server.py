@@ -89,7 +89,11 @@ swaps.bookings = timetable.bookings = staff.bookings = bookings          # a cha
 maker = _module('maker')
 curriculum = _module('curriculum')
 curriculum.bind(timetable, staff, maker)
-maker.bind(timetable, staff, curriculum)
+elective_solve = _module('elective_solve')
+elective_check = _module('elective_check')
+elective = _module('elective')
+elective.bind(timetable, maker, curriculum, elective_solve, elective_check)
+maker.bind(timetable, staff, curriculum, elective)
 training = _module('training')
 training.bind(staff, reminders)
 backups = _module('backups')
@@ -1186,7 +1190,7 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r'/props/((?:icons/(?:top|device)|textures)/[a-z0-9_]{1,40}\.svg)', path)
         if m:
             return self.send_static('props/' + m[1]) if (ROOT / 'dist/props' / m[1]).is_file() else self.fail(404, '파일이 없습니다.')
-        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/form.js': 'form.js', '/sync.js': 'sync.js', '/trial.js': 'trial.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/place.js': 'place.js', '/ai-school.js': 'ai-school.js', '/guide.js': 'guide.js', '/grants.js': 'grants.js', '/duties.js': 'duties.js', '/handover.js': 'handover.js', '/newyear.js': 'newyear.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/reminders.js': 'reminders.js', '/tray.js': 'tray.js', '/traychoice.js': 'traychoice.js', '/hours.js': 'hours.js', '/minimum.js': 'minimum.js', '/curriculum.js': 'curriculum.js', '/rooms.js': 'rooms.js', '/bookings.js': 'bookings.js', '/faults.js': 'faults.js', '/collect.js': 'collect.js', '/homeset.js': 'homeset.js', '/loans.js': 'loans.js', '/proctor.js': 'proctor.js', '/maker.js': 'maker.js', '/setup.js': 'setup.js', '/map3d.js': 'map3d.js', '/ui.js': 'ui.js', '/ui.css': 'ui.css', '/CampusTray.exe': 'CampusTray.exe', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/welcome.html': 'welcome.html', '/welcome.js': 'welcome.js', '/style.css': 'style.css', '/data.js': 'data.js', '/favicon.svg': 'favicon.svg', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
+        allowed = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/form.js': 'form.js', '/sync.js': 'sync.js', '/trial.js': 'trial.js', '/site-editor.js': 'site-editor.js', '/plans.js': 'plans.js', '/place.js': 'place.js', '/ai-school.js': 'ai-school.js', '/guide.js': 'guide.js', '/grants.js': 'grants.js', '/duties.js': 'duties.js', '/handover.js': 'handover.js', '/newyear.js': 'newyear.js', '/school.js': 'school.js', '/school-ui.js': 'school-ui.js', '/devices-printer.js': 'devices-printer.js', '/devices-map.js': 'devices-map.js', '/access.js': 'access.js', '/staff.js': 'staff.js', '/home.js': 'home.js', '/timetable.js': 'timetable.js', '/swaps.js': 'swaps.js', '/alerts.js': 'alerts.js', '/reminders.js': 'reminders.js', '/tray.js': 'tray.js', '/traychoice.js': 'traychoice.js', '/hours.js': 'hours.js', '/minimum.js': 'minimum.js', '/curriculum.js': 'curriculum.js', '/elective.js': 'elective.js', '/rooms.js': 'rooms.js', '/bookings.js': 'bookings.js', '/faults.js': 'faults.js', '/collect.js': 'collect.js', '/homeset.js': 'homeset.js', '/loans.js': 'loans.js', '/proctor.js': 'proctor.js', '/maker.js': 'maker.js', '/setup.js': 'setup.js', '/map3d.js': 'map3d.js', '/ui.js': 'ui.js', '/ui.css': 'ui.css', '/CampusTray.exe': 'CampusTray.exe', '/lock.html': 'lock.html', '/lock.js': 'lock.js', '/welcome.html': 'welcome.html', '/welcome.js': 'welcome.js', '/style.css': 'style.css', '/data.js': 'data.js', '/favicon.svg': 'favicon.svg', '/school-plan.png': 'school-plan.png', '/school-logo.png': 'school-logo.png'}
         if path not in allowed or (path == '/CampusTray.exe' and not (ROOT / 'dist/CampusTray.exe').exists()):
             return self.fail(404, '파일이 없습니다.')
         if path in ('/', '/index.html') or path in LOCKED_FILES:
@@ -1252,7 +1256,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.fail(400, '요청 형식 또는 크기가 올바르지 않습니다.')
         if self.trial and int(self.headers.get('Content-Length') or 0) > 4096 and self.server.trials.full(self.trial):
             return self.refuse_unread(507, '체험 학교에 넣을 수 있는 양을 다 썼습니다. 위쪽 [처음으로 되돌리기]를 눌러 주세요.')
-        gate = next((m for m in (training, collect) if path in m.UPLOAD_PATHS), None)
+        gate = next((m for m in (training, collect, elective) if path in m.UPLOAD_PATHS), None)
         if not gate:
             if int(self.headers.get('Content-Length') or 0) > MAX_OUTSIDE and not self.known_sender(path):
                 return self.refuse_unread(401, '로그인한 뒤에 보낼 수 있습니다. 화면을 새로 열어 로그인해 주세요.')

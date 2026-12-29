@@ -23,6 +23,7 @@ The result never changes the school timetable by itself. [초안으로 보내기
 where it is compared, confirmed with a 기준일, and exported like an uploaded NEIS file.
 
 The 편제표 (what the school must teach) and everything derived from it is in curriculum.py.
+The 과목군 made from the students' own choices are in elective.py, which shares the run state below (kind 'elective').
 
 Standard library only. Wired into server.py through bind(), initialize(), get(), mutate().
 """
@@ -39,6 +40,7 @@ import time
 tt = None
 staff = None
 curriculum = None
+elective = None
 
 MAX_ROWS = 2000
 MAX_FIXED = 200
@@ -52,7 +54,7 @@ FIXED_KINDS = ('창체', '동아리')
 _CTRL = re.compile(r'[\x00-\x1f\x7f]')
 
 RUN_LOCK = threading.Lock()
-IDLE_RUN = {'running': False, 'stop': False, 'placed': 0, 'total': 0, 'phase': '', 'error': '', 'until': 0.0}
+IDLE_RUN = {'running': False, 'kind': '', 'stop': False, 'placed': 0, 'total': 0, 'phase': '', 'error': '', 'until': 0.0}
 MAX_RUNS = 3                  # at the same time, trial schools included
 RUNS = {}                     # database path -> state: a trial school's run is not the real school's
 
@@ -65,9 +67,9 @@ def run_for(store):
         return RUNS.setdefault(str(store.path), dict(IDLE_RUN))
 
 
-def bind(timetable_module, staff_module, curriculum_module):
-    global tt, staff, curriculum
-    tt, staff, curriculum = timetable_module, staff_module, curriculum_module
+def bind(timetable_module, staff_module, curriculum_module, elective_module=None):
+    global tt, staff, curriculum, elective
+    tt, staff, curriculum, elective = timetable_module, staff_module, curriculum_module, elective_module
 
 
 def initialize(db):
@@ -784,7 +786,10 @@ def _work(store, problem, pins, seconds, seed, by, run):
         run['running'] = False
 
 
-def run_state(run):
+def run_state(run, kind=''):
+    """What one screen is told: the run of the other kind (시간표 or 선택과목) is not its business."""
+    if run['kind'] != kind:
+        return {'running': False, 'placed': 0, 'total': 0, 'phase': '', 'error': '', 'left': 0}
     return {**{k: run[k] for k in ('running', 'placed', 'total', 'phase', 'error')},
             'left': max(0, round(run['until'] - time.monotonic())) if run['running'] else 0}
 
@@ -830,6 +835,8 @@ def get(handler, db, path):
         return handler.reply(200, {'run': run_state(run)})
     if path.startswith('/api/maker/curriculum/'):
         return curriculum.get(handler, db, path)
+    if path.startswith('/api/maker/elective/'):
+        return elective.get(handler, db, path)
     if path == '/api/maker/template.xlsx':
         return handler.devices.send_file(handler, template(_load(db, 'plan', default_plan())), '시간표만들기_시수표.xlsx',
                                          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
@@ -842,10 +849,15 @@ def mutate(handler, db, path, data):
         return None
     by, run = auth[1], run_for(handler.store)
     if path == '/api/maker/stop':
-        run['stop'] = True
+        if run['kind'] != 'elective':
+            run['stop'] = True
         return handler.reply(200, {'run': run_state(run)})
+    if path == '/api/maker/elective/stop':
+        return elective.mutate(handler, db, path, data, by)
     if run['running']:
-        return handler.fail(409, '시간표를 만드는 중입니다. 끝나거나 멈춘 뒤에 바꿔 주세요.')
+        return handler.fail(409, ('선택과목을 편성하는 중입니다.' if run['kind'] == 'elective' else '시간표를 만드는 중입니다.') + ' 끝나거나 멈춘 뒤에 바꿔 주세요.')
+    if path.startswith('/api/maker/elective/'):
+        return elective.mutate(handler, db, path, data, by)
     notes = []
     try:
         if path.startswith('/api/maker/curriculum/'):
@@ -899,7 +911,7 @@ def _start(handler, db, by, data):
             return handler.fail(409, '이미 만드는 중입니다.')
         if sum(r['running'] for r in RUNS.values()) >= MAX_RUNS:
             return handler.fail(409, '지금 다른 시간표를 만들고 있습니다. 잠시 뒤 다시 눌러 주세요.')
-        run.update(running=True, stop=False, placed=0, total=len(problem.units), phase='준비 중', error='', until=time.monotonic() + seconds)
+        run.update(running=True, kind='', stop=False, placed=0, total=len(problem.units), phase='준비 중', error='', until=time.monotonic() + seconds)
     threading.Thread(target=_work, args=(handler.store, problem, pins, seconds, secrets.randbelow(1 << 30), by, run), daemon=True).start()
     return handler.reply(200, {'run': run_state(run)})
 

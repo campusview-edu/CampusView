@@ -35,7 +35,7 @@ ROLES = {'teacher': '선생님', 'officer': '시간표 담당 부장교사', 'ad
 NOT_HERE = '체험 학교에서는 쓸 수 없는 기능입니다. 실제 사용을 시작한 뒤 학교 서버에서 쓸 수 있습니다.'
 ENDED = '체험 시간이 끝나 가상 학교를 정리했습니다. 첫 화면에서 다시 시작해 주세요.'
 BLOCKED = re.compile(r'/api/(?:plans/(?:settings|test|generate)|alerts/neis/.*|devices/(?:scan|networks)|server-backup|reset(?:/.*)?|server-names|update|update-settings|update-install|update-progress'
-                     r'|setup|login|password|staff/(?:login|password)|training/admin/folder|reminders/code)')
+                     r'|setup|login|password|staff/(?:login|password)|training/admin/folder|reminders/code|maker/elective/upload)')
 FOLDER = re.compile(r'[0-9a-f]{32}')
 
 

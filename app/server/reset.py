@@ -507,7 +507,7 @@ def _guarded(handler, db, stage, session, checked):
     run = maker.run_for(handler.store)
     with maker.RUN_LOCK:
         if run['running']:
-            raise Refused('시간표를 자동으로 만드는 중입니다. 끝나거나 멈춘 뒤에 초기화해 주세요.')
+            raise Refused('시간표를 만들거나 선택과목을 편성하는 중입니다. 끝나거나 멈춘 뒤에 초기화해 주세요.')
         run['running'] = True                   # holds maker._start off until the reset is over
     try:
         with handler.server.updater.held():
