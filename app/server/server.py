@@ -133,6 +133,8 @@ staff.newyear = _module('newyear')
 staff.newyear.bind(staff, grants)
 staff.training = training
 staff.duties = reminders.duties = duties       # whoever reads their notices is told of tomorrow's duty
+reset = _module('reset')
+reset.bind(staff, handover, faults, maker, backups, devices, setup, update_install)
 SCHEMA = 'campusview-v3'
 # 예전(v2) 백업·저장본을 알아보기 위한 식별자 값이다. 학교 이름(지명)과 무관하며, 값을 바꾸면 옛 백업을 못 읽는다.
 LEGACY_SCHEMA = 'geoje-jungang-v2'
@@ -495,6 +497,9 @@ def password_hash(password, salt):
 def credentials_valid(username, password):
     return isinstance(username, str) and re.fullmatch(r'[A-Za-z0-9_.-]{3,40}', username) and isinstance(password, str) and 12 <= len(password) <= 128
 
+reset.use(root=ROOT, schema=SCHEMA, empty_structure=MINIMAL_STRUCTURE, now=now, password_hash=password_hash)
+
+
 class InLine(sqlite3.Connection):
     """Writers wait for each other here, in turn. SQLite itself only looks again now and then (up to every 0.1 s), so when
     a whole staff room saves at once most of the time would pass with nobody writing."""
@@ -571,6 +576,7 @@ class Store:
             training.initialize(db)
             collect.initialize(db)
             handover.initialize(db)
+            reset.initialize(db)
             seed = {'schema': SCHEMA, 'cameras': [], 'interiors': {}, 'structure': json.loads(json.dumps(MINIMAL_STRUCTURE))} if self.blank else load_seed(seeds)
             if not validate_state(seed):
                 raise RuntimeError('Invalid bundled seed' + seed_problem(seed))
@@ -578,6 +584,8 @@ class Store:
                 plans.import_seed_assets(db, ROOT)
             db.execute('INSERT OR IGNORE INTO state VALUES(1,1,?,?,?)', (now(), '초기 자료', json.dumps(seed, ensure_ascii=False)))
         self.migrate_floors()
+        with self.connect() as db:
+            reset.purge(db, self.path)         # attached files a reset could not delete at the time
         try:
             self.path.chmod(0o600)
         except OSError:
@@ -1113,6 +1121,10 @@ class Handler(BaseHTTPRequestHandler):
                     if not self.require_admin(db):
                         return
                     return self.reply(200, setup.view(self, db))
+                if path == '/api/reset':
+                    if not self.require_admin(db):
+                        return
+                    return reset.view(self, db)
                 if path == '/api/server-backup':
                     if not self.require_admin(db):
                         return
@@ -1147,7 +1159,8 @@ class Handler(BaseHTTPRequestHandler):
                     payload = json.loads(row['payload'])
                     if hidden:
                         payload['cameras'] = []
-                    return self.reply(200, {**payload, 'camerasHidden': hidden, 'revision': row['revision'], 'updatedAt': row['updated_at'], 'updatedBy': row['updated_by'],
+                    emptied = db.execute("SELECT 1 FROM settings WHERE key='mapResetRevision'").fetchone() is not None      # reset.py
+                    return self.reply(200, {**payload, 'emptied': emptied, 'camerasHidden': hidden, 'revision': row['revision'], 'updatedAt': row['updated_at'], 'updatedBy': row['updated_by'],
                                             'defaultStructure': self.store.default_structure()})
                 if path == '/api/backups' or re.fullmatch(r'/api/backups/\d+', path):
                     if not self.require_admin(db):
@@ -1356,6 +1369,8 @@ class Handler(BaseHTTPRequestHandler):
                 # Copying many PDFs takes longer than a browser waits: the screen asks for the status until it is done.
                 threading.Thread(target=self.back_up_now, args=(self.store.path, self.backup_folder()), daemon=True).start()
                 return self.reply(202, {'started': True})
+            if path.startswith('/api/reset/') and self.command == 'POST':
+                return reset.mutate(self, db, path, data, session)
             if path == '/api/server-names' and self.command == 'POST':
                 return server_names.mutate(self, db, data)
             if path == '/api/features' and self.command == 'POST':

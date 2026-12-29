@@ -13,7 +13,7 @@ const NAMES={outside:'실외',unknown:'미지정'};   // rebuildNames()가 건�
 let BLDGS=JSON.parse(JSON.stringify(MINIMAL_STRUCTURE.buildings));
 let CONNS=[];
 rebuildNames();
-const ROOMS=SCHOOL.rooms||{};
+const ROOMS={...SCHOOL.rooms};   // 관리자가 지도를 비웠으면(학교 설정 › 처음부터 다시 만들기) 비워서 school.js의 기본 실을 다시 그리지 않습니다.
 const floorName=f=>f===null||f===undefined?'층 미확인':f<0?`지하${-f}층`:f===0?'지상·실외':f===ROOF?'옥상·출입구':f+'층';
 // 층 번호: 지하 -1~-maxBasement, 지상 1~maxFloor, 옥상 99, 실외 0. 지하층 수는 건물마다 bf(0~maxBasement)로 정합니다.
 // 상한은 서버(app/server/limits.py)가 정하고 GET /api/session의 floorLimits로 내려 줍니다. 받기 전 기본값은 서버 기본과 같습니다.
@@ -619,7 +619,7 @@ function syncAccessUI(){
  $('view2').textContent='2D 평면도';
 }
 function validServerState(s){return s&&Number.isInteger(s.revision)&&validStructure(s.structure)&&valid(s.cameras,s.structure)&&validInteriors(s.interiors,s.structure)}
-function acceptServerState(s){if(!validServerState(s))throw new Error('서버 데이터 형식을 확인할 수 없습니다.');const firstLoad=serverRevision===0;if(s.defaultStructure&&validStructure(s.defaultStructure))DEFAULT_STRUCTURE=clone(s.defaultStructure);restoreSnapshot(s);if(firstLoad&&!editBusy()){fitDefaultView();window.Map3D?.refit()}serverRevision=s.revision;camerasHidden=!!s.camerasHidden;if(!camerasHidden)loadSeed();serverReady=true;connectionMessage='';render()}
+function acceptServerState(s){if(!validServerState(s))throw new Error('서버 데이터 형식을 확인할 수 없습니다.');const firstLoad=serverRevision===0;if(s.defaultStructure&&validStructure(s.defaultStructure))DEFAULT_STRUCTURE=clone(s.defaultStructure);if(s.emptied!==undefined){for(const k of Object.keys(ROOMS))delete ROOMS[k];if(!s.emptied)Object.assign(ROOMS,SCHOOL.rooms)}restoreSnapshot(s);if(firstLoad&&!editBusy()){fitDefaultView();window.Map3D?.refit()}serverRevision=s.revision;camerasHidden=!!s.camerasHidden;if(!camerasHidden)loadSeed();serverReady=true;connectionMessage='';render()}
 // 로그인 전에는 서버가 처음 자료(원본 CCTV 목록)를 비워 보냅니다. 볼 수 있게 되면 다시 받아 「원본」 설명에 씁니다.
 let seedAsked=SEED.length>0;
 function loadSeed(){if(seedAsked)return;seedAsked=true;const s=document.createElement('script');s.src='data.js?again';s.onload=()=>{if(!SEED.length)SEED.push(...readSeed())};document.head.append(s)}

@@ -18,6 +18,7 @@ import sys
 import threading
 import time
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -308,6 +309,15 @@ class Updater:
 
     def why_not(self):
         return why_not(self.root, self.db_path)
+
+    @contextmanager
+    def held(self):
+        """No update is running, and none starts while this is held (reset.py). Raises Busy."""
+        with self._lock:
+            now = self.progress()
+            if self.thread is not None and self.thread.is_alive() or now and now['phase'] in RUNNING_PHASES:
+                raise Busy
+            yield
 
     def progress(self):
         """None when no update was ever started here; otherwise phase, versions and a message for people."""

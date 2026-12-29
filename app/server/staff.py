@@ -131,12 +131,17 @@ def initialize(db, key_path, seed_path=None, blank=False):
         else:
             db.execute("INSERT INTO settings VALUES('staffVaultCheck',?)", (box.encrypt('campusview'),))
     if box and seed_path and Path(seed_path).exists() and not db.execute("SELECT 1 FROM settings WHERE key='staffSeeded'").fetchone():
-        seed = json.loads(Path(seed_path).read_text(encoding='utf-8'))
-        if blank:                  # a real school that starts empty keeps only the general 온보딩 list
-            seed = {'onboarding': [x for x in seed.get('onboarding', []) if x.get('sample', True) is False]}
-        load_seed(db, box, seed)
-        newyear.add_presets(db, '기본 항목')
+        first_records(db, box, seed_path, blank)
     return box, problem
+
+
+def first_records(db, box, seed_path, blank):
+    """What a school starts with. Also used after 「전체 처음부터」 (reset.py)."""
+    seed = json.loads(Path(seed_path).read_text(encoding='utf-8')) if Path(seed_path).exists() else {}
+    if blank:                  # a real school that starts empty keeps only the general 온보딩 list
+        seed = {'onboarding': [x for x in seed.get('onboarding', []) if x.get('sample', True) is False]}
+    load_seed(db, box, seed)
+    newyear.add_presets(db, '기본 항목')
 
 
 def load_seed(db, box, seed):

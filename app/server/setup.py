@@ -45,7 +45,7 @@ def facts(handler, db):
     if brand and brand['name']:
         out['brand'] = f'{brand["name"]}' + (' · 교표 있음' if brand['body'] else '')
     revision, payload = db.execute('SELECT revision, payload FROM state WHERE id=1').fetchone()
-    if revision > 1:
+    if revision > max(1, _setting(db, 'mapResetRevision') or 0):     # an emptied map (reset.py) is not a drawn one
         state = json.loads(payload)
         buildings = [b for b in state['structure']['buildings'] if not b.get('deleted')]
         rooms = sum(1 for items in state['interiors'].values() for r in items
