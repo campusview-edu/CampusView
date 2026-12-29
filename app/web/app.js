@@ -634,7 +634,7 @@ async function sendPending(){
   if(attempt.undo)history.pop();else{history.push(attempt.before);if(history.length>20)history.shift()}
   pendingSave=null;acceptServerState(saved);toast(attempt.message||'서버에 저장했습니다. 다른 사용자에게도 반영됩니다.');return true;
  }catch(error){
-  attempt.error=error.message;
+  attempt.error=error.message;attempt.status=error.status;
   if(error.status===401){authState={...authState,authenticated:false,csrfToken:null};}
   if(error.status===409){connectionMessage='다른 창에서 저장된 새 버전이 있습니다. 편집본을 백업한 뒤 최신 자료와 비교하세요.';}
   else if(!error.status){serverReady=false;connectionMessage='서버에 연결할 수 없습니다. 현재 편집본은 이 화면에 보존되어 있습니다.';}

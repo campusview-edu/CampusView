@@ -241,6 +241,9 @@ M.open(); run(50); const box = { x: 25, z: 20, w: 15, d: 12 }, r2 = v => Math.ro
 const spot = (x, z, how) => { const s = M.snapMount(box, { x, z }, how); return [s.mount, r2(s.x), r2(s.z), s.angle]; };
 out.auto = [spot(32, 26), spot(32, 20.3), spot(25.2, 26), spot(39.8, 31.9), spot(25.2, 20.2)];
 out.forced = [spot(25.2, 20.2, 'ceiling'), spot(32, 26, 'wall'), spot(27, 30, 'corner')];
+// 벽 두께보다 좁은 실(바깥벽에 닿음)에서도 붙는 자리는 실 안이다
+const thin = { x: 10, z: 10, w: .2, d: 6 };
+out.thin = ['auto', 'wall', 'corner', 'ceiling'].flatMap(how => [10.02, 10.18].map(x => M.snapMount(thin, { x, z: 13 }, how, () => true))).every(s => s.x >= 10 && s.x <= 10.2 && s.z >= 10 && s.z <= 16);
 // 바로 위에서 내려다보며 층마다 고른다
 const top = { ...M.getView(), yaw: 0, pitch: 1.5, tx: 32, ty: 0, tz: 26, dist: 60 }, hit = kind => { const h = M.placeAt(top, 0, 0, 1, kind, 'auto'); return h && [h.f, h.mount ?? null, Math.abs(h.x - 32) < 1.5 && Math.abs(h.z - 26) < 1.5]; };
 floor = '1'; M.sync(); out.floor = [hit('cctv'), hit('device')];
@@ -266,6 +269,9 @@ class DragPlacing(unittest.TestCase):
         for _, x, z, _ in self.out['auto']:
             self.assertTrue(25 < x < 40 and 20 < z < 32)
         self.assertEqual([s[0] for s in self.out['forced']], ['ceiling', 'wall', 'corner'])
+
+    def test_a_room_narrower_than_the_wall_offset_keeps_the_point_inside(self):
+        self.assertTrue(self.out['thin'])
 
     def test_hits_the_visible_floor_only(self):
         self.assertEqual(self.out['floor'], [[1, 'ceiling', True], [1, None, True]])

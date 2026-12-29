@@ -2,6 +2,28 @@
 // 기물 놓기: 입체 3D에서 CCTV·PC·프린터·무선AP·가구를 골라 지도를 눌러 놓고, 끌어 옮기고, 지웁니다. 저장 전까지 지도 위 위치는 바뀌지 않습니다.
 // 새 대장을 만들지 않습니다: CCTV는 지도 자료(cameras), 기기는 정보화기기·프린터 대장, 가구는 실 배치(furniture)에 그대로 저장합니다.
 // 자리 계산(벽·구석·천장에 붙이기)은 map3d.js, 부채꼴 손잡이 계산은 app.js, 저장은 app.js의 commit과 devices-map.js를 씁니다.
+// 저장이 다른 창의 저장과 겹쳤을 때: 최신 CCTV(latest)에 내가 바꾼 것(mine - base)만 얹습니다. 둘 다 고친 것은 clash, 그 사이 지워진 것은 gone에 적습니다.
+function mergeCameras(base, latest, mine) {
+  const PLACE = ['b', 'f', 'x', 'y', 'mount', 'positionStatus', 'angle'], differ = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
+  const old = new Map(base.map(c => [c.id, c])), list = latest.map(c => ({ ...c })), clash = [], gone = [];
+  for (const c of mine) {
+    const was = old.get(c.id), i = list.findIndex(o => o.id === c.id);
+    if (was && !differ(was, c)) continue;
+    if (!was) {
+      if (i >= 0) continue;
+      const taken = list.some(o => o.number === c.number), number = taken ? Math.max(0, ...list.map(o => o.number)) + 1 : c.number;
+      list.push({ ...c, number, name: taken && c.name === `CCTV ${c.number}` ? `CCTV ${number}` : c.name }); continue;
+    }
+    if (i < 0) { gone.push(c.name); continue; }
+    let keys = [...new Set([...Object.keys(was), ...Object.keys(c)])].filter(k => differ(was[k], c[k]));
+    if (keys.some(k => PLACE.includes(k))) keys = [...new Set([...keys, ...PLACE])];   // 자리는 섞지 않고 통째로 옮깁니다
+    const theirs = list[i], next = { ...theirs };
+    if (keys.some(k => k !== 'updatedAt' && differ(theirs[k], was[k]) && differ(theirs[k], c[k]))) clash.push(theirs.name);
+    for (const k of keys) if (c[k] === undefined) delete next[k]; else next[k] = c[k];
+    list[i] = next;
+  }
+  return { list, clash, gone };
+}
 (() => {
   const el = id => document.getElementById(id), h = s => esc(String(s ?? '')), round = v => Math.round(v * 100) / 100, M = () => window.Map3D, D = () => window.CampusDeviceMap;
   const MOUNTS = { ceiling: '천장', wall: '벽', corner: '구석', pole: '기둥(실외)' };
@@ -61,7 +83,7 @@
     const same = old && old.room === at.key, fit = v => Math.max(.5, Math.min(100, v)), w = same ? old.item.w : round(fit(wm / at.rect.w * 100)), d = same ? old.item.d : round(fit(dm / at.rect.d * 100));
     const x = round(Math.max(0, Math.min(100 - w, (hit.x - at.rect.x) / at.rect.w * 100 - w / 2))), y = round(Math.max(0, Math.min(100 - d, (hit.z - at.rect.y) / at.rect.d * 100 - d / 2)));
     const list = S.furn[at.key] || [];
-    if (!old && list.length >= 300) return false;
+    if (!same && list.length >= 300) return false;   // 다른 실에서 옮겨 오는 것도 셉니다
     const item = { id: old ? old.item.id : makeId().toLowerCase().replace(/[^0-9a-z]/g, '').slice(-24), kind: k, x, y, w, d, rot: old ? old.item.rot : 0 };
     if (same) S.furn[at.key] = list.map(f => f.id === item.id ? item : f);
     else { if (old) S.furn[old.room] = S.furn[old.room].filter(f => f.id !== item.id); S.furn[at.key] = [...list, item]; }
@@ -75,21 +97,29 @@
 
   async function begin(tab) {
     if (S || busy || !requireEditor()) return; if (editBusy()) return toast('현재 편집을 먼저 저장하거나 취소하세요.');
-    if (M() && !M().active) { el('view3d').click(); await new Promise(r => setTimeout(r, 400)); }
-    if (!M() || !M().active) return toast('기물 놓기는 입체 3D에서 합니다. 이 PC에서 입체 3D를 쓸 수 없으면 [CCTV 등록]·[정보화기기]·[프린터]와 실 배치도를 이용하세요.');
-    busy = true; try { await D().reload(); } catch { busy = false; return toast('기기·가구 목록을 읽지 못했습니다. 잠시 뒤 다시 눌러 주세요.'); } busy = false;
+    busy = true;   // 여는 동안 다시 눌러도 편집이 두 번 시작되지 않게
+    try {
+      if (M() && !M().active) { el('view3d').click(); await new Promise(r => setTimeout(r, 400)); }
+      if (!M() || !M().active) return toast('기물 놓기는 입체 3D에서 합니다. 이 PC에서 입체 3D를 쓸 수 없으면 [CCTV 등록]·[정보화기기]·[프린터]와 실 배치도를 이용하세요.');
+      try { await D().reload(); } catch { return toast('기기·가구 목록을 읽지 못했습니다. 잠시 뒤 다시 눌러 주세요.'); }
+    } finally { busy = false; }
     for (const [id, v] of [['search', ''], ['monitorFilter', 'all'], ['positionFilter', 'all'], ['statusFilter', 'all']]) el(id).value = v;
     el('markers').checked = true;
     const data = D().furniture(), first = tab && !hidden(tab) ? tab : Object.keys(TABS).find(k => !hidden(k));
     S = { before: snapshot(), moved: new Map(), furnBefore: copy(data.rooms), furn: copy(data.rooms), kinds: data.kinds, added: new Set(), undo: [], tab: first, how: 'auto', sel: null, armed: false, kind: null, adding: false, waiting: 0 };
     el('plSearch').value = ''; el('plAll').checked = false; el('plForm').hidden = true;
-    panel.hidden = false; document.querySelector('.viewer').classList.add('placing-on'); start.disabled = true; M().setPlacing(hook); M().refit(); say(floor === 'all' && !M().getExplode() ? '실내에 놓으려면 층을 고르거나 「보기 설정」의 「층 벌리기」를 켜세요.' : ''); refresh();
+    panel.hidden = false; document.querySelector('.viewer').classList.add('placing-on'); pressed(true); M().setPlacing(hook); M().refit(); document.querySelector(innerHeight > 700 ? '.viewer' : '.viewer .canvas-wrap').scrollIntoView({ block: 'start' }); say(floor === 'all' && !M().getExplode() ? '실내에 놓으려면 층을 고르거나 「보기 설정」의 「층 벌리기」를 켜세요.' : ''); refresh();
     D().waitingPcs().then(n => { if (S) { S.waiting = n; refresh(); } });
   }
-  function end() { S = null; pins._shape = ''; drag?.stop(); panel.hidden = true; pins.innerHTML = ''; document.querySelector('.viewer').classList.remove('placing-on'); start.disabled = false; D().preview(null); M().setPlacing(null); M().refit(); render(); }
+  // 위 도구줄에서 지금 하는 일(기물 놓기)이 고른 것으로 보이게 합니다.
+  function pressed(on) { start.classList.toggle('primary', on); start.setAttribute('aria-pressed', String(on)); el('add').classList.toggle('primary', !on); }
+  function end() { S = null; pins._shape = ''; drag?.stop(); panel.hidden = true; pins.innerHTML = ''; document.querySelector('.viewer').classList.remove('placing-on'); pressed(false); D().preview(null); M().setPlacing(null); M().refit(); render(); }
   function cancel() { if (count() && !confirm(`저장하지 않은 배치 ${count()}건을 버릴까요?`)) return; const before = S.before; restoreSnapshot(before); end(); }
+  // 저장하는 동안에는 패널과 지도 표시를 눌러도 바뀌지 않습니다.
+  function hold(on) { busy = on; panel.inert = on; pins.inert = on; paintFoot(); }
+  // 편집 화면은 모두 저장한 뒤에만 닫습니다. 어떤 실패에서도 아직 저장하지 않은 것은 남아 다시 [저장]할 수 있습니다.
   async function save() {
-    if (!S || busy || !count() || !requireEditor()) return; busy = true; paintFoot(); const cams = camChanged().length, total = count();
+    if (!S || busy || !count() || !requireEditor()) return; hold(true); const cams = camChanged().length, total = count(), done = `${total}건의 배치를 저장했습니다.`;
     try {
       if (S.moved.size) { say('기기 위치를 저장하는 중…'); await D().saveSpots([...S.moved], key => S.moved.delete(key)); }
       const changes = furnChanges();
@@ -101,27 +131,50 @@
           if (step === 'put') S.furnBefore[room].sort((a, b) => (S.furn[room] || []).findIndex(f => f.id === a.id) - (S.furn[room] || []).findIndex(f => f.id === b.id));
         });
       }
-    } catch (e) { busy = false; S.undo = []; say(`저장하지 못했습니다: ${e.message} 아직 저장하지 않은 것은 그대로 있으니 다시 [저장]을 눌러 주세요.`, true); preview(); return refresh(); }
-    // CCTV는 한 번에 저장합니다. 실패하거나 다른 창과 겹치면 app.js가 편집본을 보존하고 다시 저장할 수 있게 합니다.
-    const next = clone(cameras).filter(c => !(S.added.has(c.id) && c.x === null)), before = S.before; busy = false; restoreSnapshot(before); end();
-    if (cams) await commit(next, `${total}건의 배치를 저장했습니다.`); else toast(`${total}건의 배치를 저장했습니다.`);
+    } catch (e) { hold(false); S.undo = []; preview(); refresh(); return say(`저장하지 못했습니다: ${e.message} 아직 저장하지 않은 것은 그대로 있으니 다시 [저장]을 눌러 주세요.`, true); }
+    if (!cams) { hold(false); restoreSnapshot(S.before); end(); return toast(done); }
+    // CCTV는 한 번에 저장합니다. commit은 지금 지도를 되돌리기 기준으로 삼으므로 시작 전 지도로 잠깐 바꿨다가, 부른 직후 편집본을 되돌려 놓습니다.
+    say('CCTV를 저장하는 중…'); const edited = clone(cameras), next = edited.filter(c => !(S.added.has(c.id) && c.x === null)); let ok = false, message = '', status = 0;
+    try { restoreSnapshot(S.before); const job = commit(next, done); cameras = clone(edited); ok = await job; } catch (e) { message = e.message; }
+    if (ok) { hold(false); return end(); }
+    // 실패: app.js가 보존한 편집본 대신 이 화면이 계속 들고 있습니다(그대로 두면 다시 저장할 수 없습니다).
+    if (pendingSave) { message = pendingSave.error || message; status = pendingSave.status; pendingSave = null; }
+    cameras = edited; connectionMessage = ''; syncAccessUI(); S.undo = [];
+    el('toast').style.display = 'none';   // 안내는 패널 안에 씁니다. 말풍선이 [저장]을 가리지 않게 닫습니다
+    let text = `저장하지 못했습니다: ${message || '서버 자료를 확인하는 중이었습니다.'} 편집한 내용은 그대로 있으니 다시 [저장]을 눌러 주세요.`;
+    if (status === 401) text = '로그인이 끝났습니다. 편집한 내용은 그대로 있습니다. 「관리자 메뉴」에서 다시 로그인한 뒤 [저장]을 눌러 주세요.';
+    if (status === 409) text = await rebase();
+    hold(false); preview(); refresh(); say(text, true);
+  }
+  // 다른 창에서 먼저 저장했으면 최신 자료를 받고 내가 바꾼 것만 다시 얹습니다. 저장은 확인한 뒤 다시 누릅니다.
+  async function rebase() {
+    try {
+      const latest = await window.CampusAPI.state(undefined, camerasHidden);
+      if (!latest || latest.camerasHidden) throw Error('CCTV 자료를 받지 못했습니다.');
+      const mine = cameras.filter(c => !(S.added.has(c.id) && c.x === null)), unplaced = cameras.filter(c => S.added.has(c.id) && c.x === null), base = S.before.cameras;
+      acceptServerState(latest); history = []; S.before = snapshot(); const out = mergeCameras(base, cameras, mine); cameras = [...out.list, ...unplaced];
+      if (!cameras.some(c => c.id === S.sel) && S.tab === 'cctv') S.sel = null;
+      return '다른 창에서 먼저 저장해, 최신 자료를 받고 이번에 바꾼 CCTV만 다시 얹었습니다.' + (out.clash.length ? ` 그쪽에서도 고친 CCTV(${out.clash.join(', ')})는 다시 저장하면 내 것으로 바뀝니다.` : '') + (out.gone.length ? ` 그 사이 삭제된 CCTV(${out.gone.join(', ')})는 뺐습니다.` : '') + ' 확인한 뒤 [저장]을 눌러 주세요.';
+    } catch (e) { return `다른 창에서 먼저 저장했는데 최신 자료를 받지 못했습니다: ${e.message} 편집한 내용은 그대로 있으니 잠시 뒤 [저장]을 눌러 주세요.`; }
   }
 
   // ---------------------------------------------------------------- 자리 바꾸기
+  // 부지 끝 외벽 바깥에 붙이면 저장 범위(-100~200)를 살짝 넘을 수 있어 안으로 맞춥니다.
+  const onSite = v => Math.max(-100, Math.min(200, round(v)));
   function putCam(id, hit, live) {
-    const i = cameras.findIndex(c => c.id === id), c = cameras[i]; if (!c) return;
-    const at = D().hitTest(hit.x, hit.z, hit.f), next = { ...c, b: at.b, f: hit.f, x: round(hit.x), y: round(hit.z), mount: hit.mount, positionStatus: '사용자 확인', updatedAt: live ? c.updatedAt : new Date().toISOString() };
+    const i = cameras.findIndex(c => c.id === id), c = cameras[i]; if (!c) return false;
+    const at = D().hitTest(hit.x, hit.z, hit.f); if (hit.f < 0 && at.b === 'outside') return false;   // 건물 밖 지하는 저장할 수 없습니다
+    const next = { ...c, b: at.b, f: hit.f, x: onSite(hit.x), y: onSite(hit.z), mount: hit.mount, positionStatus: '사용자 확인', updatedAt: live ? c.updatedAt : new Date().toISOString() };
     // 벽·구석에 새로 붙으면 실 안쪽을 보게 돌립니다. 같은 벽을 따라 옮길 때는 정해 둔 방향을 지킵니다.
     if (hit.angle !== null && hit.angle !== undefined) { if (drag?.face !== hit.angle || c.angle === null) next.angle = hit.angle; }
     else next.angle = drag?.angle0 ?? next.angle ?? 0;   // 끌다가 지나친 벽의 방향은 남기지 않습니다
-    if (drag) drag.face = hit.angle; next.fov ??= 70; next.range ??= 6; cameras[i] = next;
+    if (drag) drag.face = hit.angle; next.fov ??= 70; next.range ??= 6; cameras[i] = next; return true;
   }
-  function putDev(key, hit) { const at = D().hitTest(hit.x, hit.z, hit.f); S.moved.set(key, { f: hit.f, x: round(hit.x), y: round(hit.z), b: at.b, room: at.room || '', roomId: at.roomId || '' }); }
+  function putDev(key, hit) { const at = D().hitTest(hit.x, hit.z, hit.f); S.moved.set(key, { f: hit.f, x: round(hit.x), y: round(hit.z), b: at.b, ...(at.room ? { room: at.room } : {}), roomId: at.roomId || '' }); return true; }   // 실 구획이 없는 자리면 대장의 운영장소는 그대로 둡니다(2D 위치 지정과 같음)
   // 놓았으면 true. 가구는 실 안에만 놓습니다.
   function put(id, hit, live) {
     if (S.tab === 'furn') return putFurn(id, hit, S.kind);
-    if (S.tab === 'cctv') putCam(id, hit, live); else putDev(id, hit);
-    return true;
+    return S.tab === 'cctv' ? putCam(id, hit, live) : putDev(id, hit);
   }
   const placedSel = () => !S.sel ? false : S.tab === 'cctv' ? cameras.some(c => c.id === S.sel && c.x !== null) : S.tab === 'furn' ? !!furnAt(S.sel) : devices().some(d => d.key === S.sel && isPlaced(d));
   // 「지도에서 지우기」는 위치만 지웁니다. CCTV·기기의 대장 기록은 남습니다. 저장 전에 새로 만든 CCTV는 놓지 않으면 기록도 만들지 않습니다.
@@ -136,7 +189,8 @@
     }
     S.armed = false; refresh();
   }
-  const why = hit => hit?.blocked ? (S.tab === 'cctv' ? '공중 통로 바깥벽에는 붙일 수 없습니다.' : '건물 안에 놓으려면 층을 고르거나 「보기 설정」의 「층 벌리기」를 켜세요.') : floor === 'all' && !M().getExplode() ? '놓을 수 없는 자리입니다. 실내는 층을 고르거나 「보기 설정」의 「층 벌리기」를 켜세요.' : S.tab === 'furn' ? '가구는 지금 보이는 층의 실 바닥 위에 놓으세요.' : '지금 보이는 층의 건물 안에 놓으세요.';
+  const roomFull = hit => { if (S.tab !== 'furn' || !hit) return false; const at = D().roomAt(hit.x, hit.z, hit.f); return !!at && (S.furn[at.key] || []).length >= 300; };
+  const why = hit => roomFull(hit) ? '이 실에는 가구를 더 놓을 수 없습니다(300개까지).' : hit?.blocked ? (S.tab === 'cctv' ? '공중 통로 바깥벽에는 붙일 수 없습니다.' : '건물 안에 놓으려면 층을 고르거나 「보기 설정」의 「층 벌리기」를 켜세요.') : floor === 'all' && !M().getExplode() ? '놓을 수 없는 자리입니다. 실내는 층을 고르거나 「보기 설정」의 「층 벌리기」를 켜세요.' : S.tab === 'furn' ? '가구는 지금 보이는 층의 실 바닥 위에 놓으세요.' : '지금 보이는 층의 건물 안에 놓으세요.';
   const placedSay = hit => S.tab === 'cctv' ? `${MOUNTS[hit.mount]}에 붙였습니다.` : S.tab === 'furn' ? furnSay() : whereDev(S.sel);
   function furnSay() { const at = furnAt(S.sel), info = at && D().roomInfo(at.room); return info ? `${info.name}에 놓았습니다.${S.furn[at.room].length === 1 && !(S.furnBefore[at.room] || []).length ? ' 이 실은 자동으로 채운 책상 대신 놓은 가구만 그립니다.' : ''}` : ''; }
 
@@ -160,7 +214,7 @@
       const over = document.elementFromPoint(ev.clientX, ev.clientY), onMap = el('stage3d').contains(over) && !panel.contains(over);
       last = onMap ? M().placeHit(ev.clientX + off[0], ev.clientY + off[1], kind, S.how) : null; let ok = !!last && !last.blocked;
       if (tab === 'furn') { S.furn = copy(was.furn); S.sel = fresh ? null : id; if (ok) ok = putFurn(S.sel, last, S.kind); }
-      else if (ok) put(id, last, true); else reset();
+      else if (ok) ok = put(id, last, true); else reset();
       ghost.style.transform = `translate(${ev.clientX + 12}px,${ev.clientY + 12}px)`; ghost.hidden = ok && tab !== 'furn'; ghost.classList.toggle('no', onMap && !ok);
       if (ok) say(tab === 'cctv' ? `${MOUNTS[last.mount]}에 붙입니다.` : tab === 'furn' ? `${D().roomAt(last.x, last.z, last.f).name}에 놓습니다.` : whereDev(id)); else say(onMap ? why(last) : '');
       if (last) last.ok = ok; M().redraw();
@@ -276,9 +330,9 @@
     },
     // 목록에서 고른 뒤 지도를 누르면 그 자리에 놓습니다. 놓지 않는 중에 빈 곳을 누르면 false(실 들여다보기 등 원래 동작).
     tap(x, y) {
-      if (!S?.armed || (S.tab === 'furn' ? !S.kind : !S.sel)) return false; const hit = M().placeHit(x, y, S.tab === 'cctv' ? 'cctv' : 'device', S.how); if (!hit || hit.blocked) { say(why(hit), true); return true; }
+      if (busy) return !!S; if (!S?.armed || (S.tab === 'furn' ? !S.kind : !S.sel)) return false; const hit = M().placeHit(x, y, S.tab === 'cctv' ? 'cctv' : 'device', S.how); if (!hit || hit.blocked) { say(why(hit), true); return true; }
       if (S.tab === 'furn' && !D().roomAt(hit.x, hit.z, hit.f)) { say(why(hit), true); return true; }
-      remember(); if (!put(S.tab === 'furn' ? null : S.sel, hit)) { S.undo.pop(); say('이 실에는 가구를 더 놓을 수 없습니다(300개까지).', true); return true; }
+      remember(); if (!put(S.tab === 'furn' ? null : S.sel, hit)) { S.undo.pop(); say(why(hit), true); return true; }
       S.armed = false; if (S.tab === 'furn') preview(); say(placedSay(hit)); refresh(); return true;
     }
   };

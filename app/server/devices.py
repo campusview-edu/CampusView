@@ -44,7 +44,7 @@ SNMP_TIMEOUT = 0.8
 
 FIELDS = {  # name: max length
     'name': 60, 'model': 120, 'maker': 60, 'ip': 45, 'mac': 17, 'serial': 60,
-    'b': 20, 'room': 60, 'roomId': 100, 'driver': 120, 'driverInf': 260, 'note': 300, 'status': 20,
+    'b': 80, 'room': 60, 'roomId': 100, 'driver': 120, 'driverInf': 260, 'note': 300, 'status': 20,
 }
 STATUSES = ('사용', '점검 필요', '고장', '보관', '폐기 예정')
 SAFE_NAME = re.compile(r'[^0-9A-Za-z가-힣ㄱ-ㅎㅏ-ㅣ _\-.()\[\]#+]')
@@ -137,7 +137,7 @@ def rows(db, table='printers'):
 
 # ------------------------------------------------- other IT devices / storage
 ASSET_KINDS = ('데스크톱', '노트북', '태블릿·단말기', '모니터', '전자칠판·TV', '프로젝터', '네트워크 장비', '충전 보관함', '기타')
-ASSET_FIELDS = {'name': 60, 'kind': 20, 'model': 120, 'serial': 300, 'owner': 60, 'b': 20, 'room': 60,
+ASSET_FIELDS = {'name': 60, 'kind': 20, 'model': 120, 'serial': 300, 'owner': 60, 'b': 80, 'room': 60,
                 'roomId': 100, 'note': 300, 'status': 20, 'mgmtNo': 60, 'acquired': 10, 'ip': 45, 'spec': 120, 'category': 20,
                 'host': 60, 'os': 60}      # PC 이름, 윈도우 버전: filled in by the tray program (pcs.py)
 ASSET_KEYS = (*ASSET_FIELDS, 'qty', 'f', 'x', 'y')
@@ -183,7 +183,7 @@ def clean_asset(data):
     return out
 
 
-SEAT_ROOM = re.compile(r'[A-Za-z0-9_\-]{1,40}\|' + limits.floor_regex() + r'\|[^|\x00-\x1f]{1,100}')
+SEAT_ROOM = re.compile(r'[A-Za-z0-9_\-]{1,80}\|' + limits.floor_regex() + r'\|[^|\x00-\x1f]{1,100}')
 SEAT_LIMIT = 200
 
 
