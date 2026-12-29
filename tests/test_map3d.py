@@ -49,7 +49,7 @@ class Static(unittest.TestCase):
         self.assertIn('CampusDeviceMap?.badgeGroups', MAP3D)
 
     def test_3d_reads_saved_furniture_and_redraws_when_it_changes(self):
-        self.assertIn('window.CampusFurniture = { rooms: furnRooms', DEVMAP)
+        self.assertIn('window.CampusFurniture = { rooms: preview || furnRooms', DEVMAP)
         self.assertIn('window.Map3D?.sync()', DEVMAP)
         self.assertIn('window.CampusFurniture?.rooms', MAP3D)
         # 화면 보안 규칙(img-src 'self' data:)을 지키는 data: 주소로만 그림을 읽는다.

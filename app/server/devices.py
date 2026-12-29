@@ -44,7 +44,7 @@ SNMP_TIMEOUT = 0.8
 
 FIELDS = {  # name: max length
     'name': 60, 'model': 120, 'maker': 60, 'ip': 45, 'mac': 17, 'serial': 60,
-    'b': 20, 'room': 60, 'roomId': 100, 'driver': 120, 'driverInf': 260, 'note': 300, 'status': 20,
+    'b': 80, 'room': 60, 'roomId': 100, 'driver': 120, 'driverInf': 260, 'note': 300, 'status': 20,
 }
 STATUSES = ('사용', '점검 필요', '고장', '보관', '폐기 예정')
 SAFE_NAME = re.compile(r'[^0-9A-Za-z가-힣ㄱ-ㅎㅏ-ㅣ _\-.()\[\]#+]')
@@ -137,7 +137,7 @@ def rows(db, table='printers'):
 
 # ------------------------------------------------- other IT devices / storage
 ASSET_KINDS = ('데스크톱', '노트북', '태블릿·단말기', '모니터', '전자칠판·TV', '프로젝터', '네트워크 장비', '충전 보관함', '기타')
-ASSET_FIELDS = {'name': 60, 'kind': 20, 'model': 120, 'serial': 300, 'owner': 60, 'b': 20, 'room': 60,
+ASSET_FIELDS = {'name': 60, 'kind': 20, 'model': 120, 'serial': 300, 'owner': 60, 'b': 80, 'room': 60,
                 'roomId': 100, 'note': 300, 'status': 20, 'mgmtNo': 60, 'acquired': 10, 'ip': 45, 'spec': 120, 'category': 20,
                 'host': 60, 'os': 60}      # PC 이름, 윈도우 버전: filled in by the tray program (pcs.py)
 ASSET_KEYS = (*ASSET_FIELDS, 'qty', 'f', 'x', 'y')
@@ -183,7 +183,7 @@ def clean_asset(data):
     return out
 
 
-SEAT_ROOM = re.compile(r'[A-Za-z0-9_\-]{1,40}\|' + limits.floor_regex() + r'\|[^|\x00-\x1f]{1,100}')
+SEAT_ROOM = re.compile(r'[A-Za-z0-9_\-]{1,80}\|' + limits.floor_regex() + r'\|[^|\x00-\x1f]{1,100}')
 SEAT_LIMIT = 200
 
 
@@ -804,6 +804,13 @@ def mutate(handler, db, path, data, session):
                 return handler.fail(400, '기기 기록은 5000개까지 저장할 수 있습니다.')
             old = next((r for r in rows(db, 'assets') if r['id'] == aid), None) if aid else None
             item = clean_asset(data)
+            # 지도의 「새로 등록」은 unique를 보냅니다: 같은 관리번호가 이미 있으면 두 번째 기록을 만들지 않습니다.
+            if aid is None and data.get('unique') is True and item['mgmtNo']:
+                flat = lambda v: ''.join(str(v).split()).casefold()
+                db.execute('BEGIN IMMEDIATE')
+                if any(flat(r.get('mgmtNo', '')) == flat(item['mgmtNo']) for r in rows(db, 'assets')):
+                    db.rollback()
+                    return handler.fail(409, '같은 관리번호의 기기가 이미 대장에 있습니다. 목록에서 골라 놓으세요.')
             aid = save(db, user, item, aid, 'assets')
             log_change(db, aid, user, '수정' if old else '등록', old, item)
             db.commit()

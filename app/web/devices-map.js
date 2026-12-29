@@ -53,9 +53,10 @@
     fillSeatNames(); redraw(); share();
   }
   function redraw() { if (typeof draw === 'function') draw(); }
+  let preview = null;   // 「기물 놓기」가 저장 전에 입체 3D에 보여 주는 가구
   // 입체 3D(map3d.js)가 가구 배치와 장비 배지를 읽어 그립니다. 자료가 바뀌면 다시 그리게 알립니다.
   function share() {
-    window.CampusFurniture = { rooms: furnRooms, kinds: furnKinds };
+    window.CampusFurniture = { rooms: preview || furnRooms, kinds: furnKinds };
     window.Map3D?.sync();
   }
 
@@ -104,6 +105,42 @@
     }
     redraw(); share();
   }
+  // ---------------------------------------------------------------- 「기물 놓기」(place.js)
+  const copy = v => JSON.parse(JSON.stringify(v));
+  // 지도 위 점이 어느 실 안인지. 실 밖이면 null입니다.
+  function roomAt(x, y, f) {
+    if (f === 0) return null;
+    const hit = hitTest(x, y, f); if (!hit.roomId) return null;
+    for (const part of parts().filter(p => p.id === hit.b)) { const room = rooms(part, f).find(r => r.id === hit.roomId && inside(roomRect(part, r), x, y)); if (room) return { key: roomKey(part, f, room), b: part.id, f, name: room.name, rect: roomRect(part, room) }; }
+    return null;
+  }
+  function roomInfo(key) { const r = roomFromKey(key); return r && { key, b: r.part.id, f: r.f, name: r.room.name, rect: roomRect(r.part, r.room) }; }
+  // 가구를 저장합니다. 그 사이 다른 사람이 놓은 것을 지우지 않게 최신 배치를 다시 읽어, 이번에 바꾼 것만 얹습니다.
+  // 모든 실에 넣고 고친 것을 먼저 저장한 뒤 뺍니다. 중간에 실패해도 실을 옮기던 가구가 사라지지 않습니다.
+  async function saveFurniture(changes, done) {
+    await load();
+    for (const step of ['put', 'drop']) for (const [room, change] of changes) {
+      const list = change[step]; if (!list.length) continue;
+      let items = copy(furnRooms[room] || []);
+      if (step === 'drop') items = items.filter(i => !list.includes(i.id));
+      else for (const item of list) { const at = items.findIndex(i => i.id === item.id); if (at < 0) items.push(item); else items[at] = item; }
+      const saved = await api('/furniture', { room, cameras: furnHidden ? 'hidden' : 'full', items: items.map(({ id, kind, x, y, w, d, rot }) => ({ id, kind, x, y, w, d, rot })) });
+      furnRooms = saved.rooms; furnHidden = saved.camerasHidden; outdated = asked; done(room, step);
+    }
+    share();
+  }
+  // 새 기기를 대장에 올립니다. 관리번호(프린터는 IP)가 같은 기록이 있으면 새로 만들지 않고 그 기록을 돌려줍니다.
+  const flat = s => String(s ?? '').replace(/\s+/g, '').toLowerCase();
+  async function register(type, data) {
+    await load();
+    const twin = type === 'printer' ? printers.find(p => p.ip === data.ip) : data.mgmtNo && assets.find(a => flat(a.mgmtNo) === flat(data.mgmtNo));
+    if (twin) return { key: `${type}|${twin.id}`, existed: true };
+    const saved = await api(type === 'printer' ? '/printers' : '/assets', type === 'printer' ? data : { ...data, unique: true });
+    if (type === 'printer') printers = saved.printers; else assets = saved.assets;
+    outdated = asked; redraw(); share();
+    return { key: `${type}|${saved.id}`, existed: false };
+  }
+  const waitingPcs = () => api('/pcs').then(r => r.waiting.length, () => 0);
   function shown(d) {
     if (!placed(d)) return false;
     if (floor === 'all' ? d.f < 0 : floor !== String(d.f)) return false;
@@ -781,12 +818,17 @@
       rp.seats.push({ id: newId(), name: '', note: '', x: Math.round((8 + j * cw + cw * .08) * 100) / 100, y: Math.round((8 + i * cd + cd * .12) * 100) / 100, w: Math.round(cw * .84 * 100) / 100, d: Math.round(cd * .7 * 100) / 100 });
     rp.dirty = true; rp.selected = null; drawRoom(); say(el('roomPlanDialog'), `${R * C}자리를 추가했습니다. 자리를 눌러 이름을 적으세요.`);
   };
-  const fillKinds = () => { el('rpKind').innerHTML = Object.entries(furnKinds).map(([k, v]) => `<option value="${h(k)}">${h(v.name)}</option>`).join(''); };
+  const LINKED = { cctv: 'cctv', printer_mfp: 'printer', printer_small: 'printer', wifi_ap: 'ap' };
+  const fillKinds = () => { el('rpKind').innerHTML = Object.entries(furnKinds).map(([k, v]) => `<option value="${h(k)}">${h(v.name)}${LINKED[k] ? ' → 기물 놓기에서' : ''}</option>`).join(''); };
   const selFurn = () => rp.furn.find(f => f.id === rp.fsel);
   el('rpFAdd').onclick = () => {
     if (!el('rpKind').options.length) fillKinds();
     if (rp.furn.length >= 300) return say(el('roomPlanDialog'), '한 실에 가구 300개까지 둘 수 있습니다.', true);
     const k = el('rpKind').value, spec = furnKinds[k]; if (!spec) return;
+    if (LINKED[k]) {
+      if (rp.dirty) return say(el('roomPlanDialog'), `${spec.name}은(는) 대장에 함께 남도록 지도의 [기물 놓기]에서 놓습니다. 먼저 [저장]을 누른 뒤 다시 눌러 주세요.`, true);
+      el('roomPlanDialog').close(); window.CampusHome?.show('map'); return window.CampusPlace?.begin(LINKED[k]);
+    }
     const w = clamp(spec.w / rp.rect.w * 100, 1, 100), d = clamp(spec.d / rp.rect.d * 100, 1, 100), n = rp.furn.length % 8;
     const f = { id: newId(), kind: k, w: Math.round(w * 100) / 100, d: Math.round(d * 100) / 100, rot: 0, x: clamp(50 - w / 2 + n * 2, 0, 100 - w), y: clamp(50 - d / 2 + n * 2, 0, 100 - d) };
     rp.furn.push(f); rp.fsel = f.id; rp.selected = null; rp.dirty = true; drawRoom();
@@ -852,6 +894,6 @@
     return groups(items().filter(placed)).map(g => ({ key: g.key, x: g.x, y: g.y, b: g.b, f: g.f, storage: g.list.every(d => d.status === '보관'), title: where(g.list[0]),
       parts: summary(g.list).map(it => ({ badge: it.badge, href: badgeHref(it.badge), title: it.title, n: it.n })) }));
   }
-  window.CampusDeviceMap = { items, hitTest, saveSpots, where, iconOf: d => badgeHref(badgeOf(d)), pick, locate, reload: load, findStaffSeat, badgeGroups, openSpot, openRoom, badgeOf, roomList, devicesIn, showRoom };
+  window.CampusDeviceMap = { items, hitTest, roomAt, roomInfo, saveFurniture, register, waitingPcs, furniture: () => ({ rooms: copy(furnRooms), kinds: furnKinds }), preview: rooms => { preview = rooms; share(); }, saveSpots, where, iconOf: d => badgeHref(badgeOf(d)), pick, locate, reload: load, findStaffSeat, badgeGroups, openSpot, openRoom, badgeOf, roomList, devicesIn, showRoom };
   load().catch(e => console.warn('기기 정보를 불러오지 못했습니다:', e.message));
 })();

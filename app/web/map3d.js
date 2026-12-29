@@ -780,9 +780,9 @@ window.Map3D = (() => {
   const angleOf = n => Math.round((Math.atan2(n[0], -n[1]) * 180 / Math.PI + 360) % 360);
   // 놓은 점(pos)을 실(box) 안의 붙는 자리로 맞춥니다. how: auto(가까우면 벽·구석, 아니면 천장)·ceiling·wall·corner.
   function snapMount(box, pos, how = 'auto', outer = () => false) {
-    const near = v => Math.min(1, v * .22), off = s => outer(s) ? WALL + .06 : .14, all = sidesOf(box)(pos), hw = all.filter(s => s.n[0]).sort((a, c) => a.gap - c.gap)[0], vw = all.filter(s => s.n[1]).sort((a, c) => a.gap - c.gap)[0];
+    const near = v => Math.min(1, v * .22), off = s => Math.min(outer(s) ? WALL + .06 : .14, (s.n[0] ? box.w : box.d) / 2), mx = Math.min(.14, box.w / 2), mz = Math.min(.14, box.d / 2), all = sidesOf(box)(pos), hw = all.filter(s => s.n[0]).sort((a, c) => a.gap - c.gap)[0], vw = all.filter(s => s.n[1]).sort((a, c) => a.gap - c.gap)[0];
     const inX = hw.gap < near(box.w), inZ = vw.gap < near(box.d), at = s => s.n[0] ? { x: s.side === 'w' ? box.x + off(s) : box.x + box.w - off(s) } : { z: s.side === 'n' ? box.z + off(s) : box.z + box.d - off(s) };
-    const keep = { x: Math.max(box.x + .14, Math.min(box.x + box.w - .14, pos.x)), z: Math.max(box.z + .14, Math.min(box.z + box.d - .14, pos.z)) };
+    const keep = { x: Math.max(box.x + mx, Math.min(box.x + box.w - mx, pos.x)), z: Math.max(box.z + mz, Math.min(box.z + box.d - mz, pos.z)) };   // 좁은 실에서도 실 밖으로 나가지 않습니다
     if (how === 'corner' || how === 'auto' && inX && inZ) return { ...keep, ...at(hw), ...at(vw), mount: 'corner', angle: angleOf([hw.n[0], vw.n[1]]) };
     if (how === 'wall' || how === 'auto' && (inX || inZ)) { const s = how === 'auto' ? (inX ? hw : vw) : hw.gap < vw.gap ? hw : vw; return { ...keep, ...at(s), mount: 'wall', angle: angleOf(s.n) }; }
     return { ...keep, mount: 'ceiling', angle: null };
@@ -820,7 +820,8 @@ window.Map3D = (() => {
       if (!best) return null;
       const box = kind === 'cctv' ? roomBox(best.b, best.f, best.x, best.z) : null, b = box && best.b.pieces ? pieceAt(best.b, box.x + box.w / 2, box.z + box.d / 2) : best.b, outer = s => ({ n: box.z - b.y, s: b.y + b.d - box.z - box.d, w: box.x - b.x, e: b.x + b.w - box.x - box.w })[s.side] < .25;
       const near = box ? snapMount(box, best, how === 'auto' && best.wall && snapMount(box, best).mount === 'ceiling' ? 'wall' : how, outer) : { x: best.x, z: best.z };
-      return { f: best.f, ...near };
+      // 실 사각형이 건물 모양 밖까지 걸쳐 있어도 붙는 자리는 건물 안이어야 합니다(지하에서 바깥이 되면 저장할 수 없습니다).
+      return { f: best.f, ...near, ...(inside(best.b, near) ? {} : { x: best.x, z: best.z }) };
     }
     // 외관(전체·옥상·실외): 땅이면 실외, 지붕이면 옥상, CCTV로 건물 바깥벽을 가리키면 그 벽입니다.
     const onlyRoof = floor === String(ROOF);
@@ -839,10 +840,10 @@ window.Map3D = (() => {
     return { f: best.f, x: best.x, z: best.z, mount: 'pole', angle: null };
   }
   const ndcAt = (x, y) => { const box = cv.getBoundingClientRect(); return [(x - box.left) / box.width * 2 - 1, 1 - (y - box.top) / box.height * 2, box.width / box.height]; };
-  // 끌어서 배치(place.js)가 쓰는 창구. hook = { selected, frame(), tap(x, y) }
+  // 기물 놓기(place.js)가 쓰는 창구. hook = { selected, frame(), tap(x, y) }
   function setPlacing(hook) { placing = hook; labels?.classList.toggle('placing', !!hook); shadowSeen = null; seen = ''; dirty = true; }
   const placeHit = (x, y, kind, how) => { const p = ndcAt(x, y); return Math.abs(p[0]) > 1 || Math.abs(p[1]) > 1 ? null : placeAt(view, ...p, kind, how); };
-  function floorHit(x, y, h) { const [nx, ny, asp] = ndcAt(x, y), { e, f, r, u } = basis(view), t = Math.tan(FOV), d = [0, 1, 2].map(i => f[i] + r[i] * nx * t * asp + u[i] * ny * t), k = (h - e[1]) / d[1]; return k > 0 ? { x: e[0] + d[0] * k, z: e[2] + d[2] * k } : null; }
+  function floorHit(x, y, h) { const [nx, ny, asp] = ndcAt(x, y), { e, f, r, u } = basis(view), t = Math.tan(FOV), d = [0, 1, 2].map(i => f[i] + r[i] * nx * t * asp + u[i] * ny * t), k = (h - e[1]) / d[1]; const p = { x: e[0] + d[0] * k, z: e[2] + d[2] * k }; return k > 0 && Number.isFinite(p.x) && Number.isFinite(p.z) ? p : null; }
   // 기기 점의 자리(그 층 바닥 위). 지금 화면에 보이는 층이 아니면 null입니다.
   function devPoint(d) {
     const lim = limitOf(floor), b = BLDGS.find(b => b.id === d.b) || CONNS.find(b => b.id === d.b);
@@ -855,7 +856,7 @@ window.Map3D = (() => {
       const p = camPoint(c), col = rgb(colorOf(c).length === 7 ? colorOf(c) : '#dc2626'); markers.push({ c, p });
       if (c.mount) mountGeo(g, c, p, col); else { g.box(p.x, p.y - .15, p.z, .7, .35, .7, col); g.box(p.x, p.y - .45, p.z, .12, .3, .12, C.metal); }
       if (placing?.selected === c.id) { g.box(p.x, p.ground, p.z, .05, p.y - p.ground, .05, rgb('#2563eb')); g.cyl(p.x, p.ground, p.z, .32, .32, .03, rgb('#2563eb')); }
-      if (document.getElementById('coverage').checked && c.angle !== null && c.angle !== undefined) {
+      if ((document.getElementById('coverage').checked || placing?.selected === c.id) && c.angle !== null && c.angle !== undefined) {
         const a = c.angle * Math.PI / 180, half = (c.fov ?? 70) * Math.PI / 360, len = c.range ?? 6, N = 14;
         const pt = t => [p.x + len * Math.sin(t), p.ground, p.z - len * Math.cos(t)];
         for (let i = 0; i < N; i++) cg.tri([p.x, p.ground, p.z], pt(a - half + 2 * half * i / N), pt(a - half + 2 * half * (i + 1) / N), col);
