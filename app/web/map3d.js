@@ -839,7 +839,7 @@ window.Map3D = (() => {
     return { f: best.f, x: best.x, z: best.z, mount: 'pole', angle: null };
   }
   const ndcAt = (x, y) => { const box = cv.getBoundingClientRect(); return [(x - box.left) / box.width * 2 - 1, 1 - (y - box.top) / box.height * 2, box.width / box.height]; };
-  // 끌어서 배치(place.js)가 쓰는 창구. hook = { selected, frame(), tap(x, y) }
+  // 기물 놓기(place.js)가 쓰는 창구. hook = { selected, frame(), tap(x, y) }
   function setPlacing(hook) { placing = hook; labels?.classList.toggle('placing', !!hook); shadowSeen = null; seen = ''; dirty = true; }
   const placeHit = (x, y, kind, how) => { const p = ndcAt(x, y); return Math.abs(p[0]) > 1 || Math.abs(p[1]) > 1 ? null : placeAt(view, ...p, kind, how); };
   function floorHit(x, y, h) { const [nx, ny, asp] = ndcAt(x, y), { e, f, r, u } = basis(view), t = Math.tan(FOV), d = [0, 1, 2].map(i => f[i] + r[i] * nx * t * asp + u[i] * ny * t), k = (h - e[1]) / d[1]; return k > 0 ? { x: e[0] + d[0] * k, z: e[2] + d[2] * k } : null; }
@@ -855,7 +855,7 @@ window.Map3D = (() => {
       const p = camPoint(c), col = rgb(colorOf(c).length === 7 ? colorOf(c) : '#dc2626'); markers.push({ c, p });
       if (c.mount) mountGeo(g, c, p, col); else { g.box(p.x, p.y - .15, p.z, .7, .35, .7, col); g.box(p.x, p.y - .45, p.z, .12, .3, .12, C.metal); }
       if (placing?.selected === c.id) { g.box(p.x, p.ground, p.z, .05, p.y - p.ground, .05, rgb('#2563eb')); g.cyl(p.x, p.ground, p.z, .32, .32, .03, rgb('#2563eb')); }
-      if (document.getElementById('coverage').checked && c.angle !== null && c.angle !== undefined) {
+      if ((document.getElementById('coverage').checked || placing?.selected === c.id) && c.angle !== null && c.angle !== undefined) {
         const a = c.angle * Math.PI / 180, half = (c.fov ?? 70) * Math.PI / 360, len = c.range ?? 6, N = 14;
         const pt = t => [p.x + len * Math.sin(t), p.ground, p.z - len * Math.cos(t)];
         for (let i = 0; i < N; i++) cg.tri([p.x, p.ground, p.z], pt(a - half + 2 * half * i / N), pt(a - half + 2 * half * (i + 1) / N), col);

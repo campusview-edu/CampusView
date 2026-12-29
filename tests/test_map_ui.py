@@ -279,7 +279,7 @@ class Page(unittest.TestCase):
     def test_edit_panel_sits_right_above_the_3d_canvas_and_versions_were_raised(self):
         index = (WEB / 'index.html').read_text(encoding='utf-8')
         self.assertLess(index.index('id="solidPanel"'), index.index('id="stage3d"'))
-        for needle in ('style.css?v=32', 'app.js?v=56', 'devices-map.js?v=23', 'map3d.js?v=25', 'place.js?v=5'):
+        for needle in ('style.css?v=33', 'app.js?v=57', 'devices-map.js?v=24', 'map3d.js?v=26', 'place.js?v=6'):
             self.assertIn(needle, index)
 
     def test_recall_lives_in_the_add_window_and_stays_usable_there(self):
@@ -303,7 +303,7 @@ class Page(unittest.TestCase):
         self.assertIn('.viewer>.edit-dock:not([hidden])~.canvas-wrap{grid-column:2', css)
 
     def test_everything_above_the_map_shares_one_bar(self):
-        """보는 방식·층·보기 단추는 한 줄, 편집 단추는 관리자 전용 상자, 「끌어서 배치」도 그 안에."""
+        """보는 방식·층·보기 단추는 한 줄, 편집 단추는 관리자 전용 상자, 「기물 놓기」도 그 안에."""
         index = (WEB / 'index.html').read_text(encoding='utf-8')
         bar = index[index.index('class="viewer-bar"'):index.index('id="sitePanel"')]
         for needle in ('id="floorLayers"', 'id="reset"', 'id="bar3d"', 'id="explode3d"', 'class="edit-tools" data-admin-only'):

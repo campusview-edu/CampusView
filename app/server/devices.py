@@ -804,6 +804,13 @@ def mutate(handler, db, path, data, session):
                 return handler.fail(400, '기기 기록은 5000개까지 저장할 수 있습니다.')
             old = next((r for r in rows(db, 'assets') if r['id'] == aid), None) if aid else None
             item = clean_asset(data)
+            # 지도의 「새로 등록」은 unique를 보냅니다: 같은 관리번호가 이미 있으면 두 번째 기록을 만들지 않습니다.
+            if aid is None and data.get('unique') is True and item['mgmtNo']:
+                flat = lambda v: ''.join(str(v).split()).casefold()
+                db.execute('BEGIN IMMEDIATE')
+                if any(flat(r.get('mgmtNo', '')) == flat(item['mgmtNo']) for r in rows(db, 'assets')):
+                    db.rollback()
+                    return handler.fail(409, '같은 관리번호의 기기가 이미 대장에 있습니다. 목록에서 골라 놓으세요.')
             aid = save(db, user, item, aid, 'assets')
             log_change(db, aid, user, '수정' if old else '등록', old, item)
             db.commit()
