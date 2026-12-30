@@ -190,7 +190,7 @@ function mergeCameras(base, latest, mine) {
     S.armed = false; refresh();
   }
   const roomFull = hit => { if (S.tab !== 'furn' || !hit) return false; const at = D().roomAt(hit.x, hit.z, hit.f); return !!at && (S.furn[at.key] || []).length >= 300; };
-  const why = hit => roomFull(hit) ? '이 실에는 가구를 더 놓을 수 없습니다(300개까지).' : hit?.blocked ? (S.tab === 'cctv' ? '공중 통로 바깥벽에는 붙일 수 없습니다.' : '건물 안에 놓으려면 층을 고르거나 「보기 설정」의 「층 벌리기」를 켜세요.') : floor === 'all' && !M().getExplode() ? '놓을 수 없는 자리입니다. 실내는 층을 고르거나 「보기 설정」의 「층 벌리기」를 켜세요.' : S.tab === 'furn' ? '가구는 지금 보이는 층의 실 바닥 위에 놓으세요.' : '지금 보이는 층의 건물 안에 놓으세요.';
+  const why = hit => roomFull(hit) ? '이 실에는 가구를 더 놓을 수 없습니다(300개까지).' : hit?.blocked ? (hit.gap && S.tab === 'cctv' ? '뚫린 면에는 붙일 벽이 없습니다. 실 안에 놓으려면 층을 고르세요.' : S.tab === 'cctv' ? '공중 통로 바깥벽에는 붙일 수 없습니다.' : '건물 안에 놓으려면 층을 고르거나 「보기 설정」의 「층 벌리기」를 켜세요.') : floor === 'all' && !M().getExplode() ? '놓을 수 없는 자리입니다. 실내는 층을 고르거나 「보기 설정」의 「층 벌리기」를 켜세요.' : S.tab === 'furn' ? '가구는 지금 보이는 층의 실 바닥 위에 놓으세요.' : '지금 보이는 층의 건물 안에 놓으세요.';
   const placedSay = hit => S.tab === 'cctv' ? `${MOUNTS[hit.mount]}에 붙였습니다.` : S.tab === 'furn' ? furnSay() : whereDev(S.sel);
   function furnSay() { const at = furnAt(S.sel), info = at && D().roomInfo(at.room); return info ? `${info.name}에 놓았습니다.${S.furn[at.room].length === 1 && !(S.furnBefore[at.room] || []).length ? ' 이 실은 자동으로 채운 책상 대신 놓은 가구만 그립니다.' : ''}` : ''; }
 
@@ -391,7 +391,7 @@ function mergeCameras(base, latest, mine) {
   // 이미 놓은 CCTV는 붙이는 곳을 바꾸면 같은 실 안에서 바로 옮겨 붙입니다.
   function remount() {
     const c = cameras.find(c => c.id === S.sel); if (!c || c.x === null || c.f === 0 || c.f === ROOF || S.how === 'auto') return; const at = D().hitTest(c.x, c.y, c.f), part = [...BLDGS, ...CONNS].find(b => b.id === at.b && !b.deleted && c.x >= b.x && c.x <= b.x + b.w && c.y >= b.y && c.y <= b.y + b.d); if (!part) return;
-    const h = part.pieces ? pieceAt(part, c.x, c.y) : part, r = roomsFor(interiorPartId(part), c.f).find(r => r.id === at.roomId), q = r ? { x: part.x + part.w * r.x / 100, z: part.y + part.d * r.y / 100, w: part.w * r.w / 100, d: part.d * r.d / 100 } : { x: h.x, z: h.y, w: h.w, d: h.d };
+    const h = part.pieces ? pieceAt(part, c.x, c.y) : part, r = roomsFor(interiorPartId(part), c.f).find(r => r.id === at.roomId), q = r ? { x: part.x + part.w * r.x / 100, z: part.y + part.d * r.y / 100, w: part.w * r.w / 100, d: part.d * r.d / 100, open: r.open } : { x: h.x, z: h.y, w: h.w, d: h.d };
     const outer = s => ({ n: q.z - h.y, s: h.y + h.d - q.z - q.d, w: q.x - h.x, e: h.x + h.w - q.x - q.w })[s.side] < .25; remember(); putCam(c.id, { f: c.f, ...M().snapMount(q, { x: c.x, z: c.y }, S.how, outer) }); say(`${MOUNTS[S.how]}으로 옮겨 붙였습니다.`);
   }
   let sliding = false;
