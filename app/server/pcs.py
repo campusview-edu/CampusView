@@ -216,14 +216,20 @@ def agent_printers(handler, db, data):
     d = reminders._agent(handler, db)
     if not d:
         return handler.fail(401, reminders.AGENT_OUT)
-    if features.load(db)['printers'] == 'off':
-        return handler.fail(404, '이 학교는 프린터 기능을 쓰지 않습니다.')
     try:
         found = data.get('printers')
         if not isinstance(found, list) or len(found) > devices.SENT_LIMIT:
             raise ValueError(f'프린터는 한 번에 {devices.SENT_LIMIT}대까지 보낼 수 있습니다.')
-        db.execute('BEGIN IMMEDIATE')
-        out = devices.add_found(db, found, clean_place(db, data.get('place')), json.loads(d['payload'])['name'], d['staff_id'], d['id'])
+        db.execute('BEGIN IMMEDIATE')       # the feature switches and the list are read and written as one
+        on = features.load(db)
+        if on['printers'] == 'off' or on['assets'] == 'off':    # it is part of [이 PC 등록], which needs 정보화기기
+            db.rollback()
+            return handler.fail(404, '이 학교는 프린터 기능이나 정보화기기 기능을 쓰지 않습니다.')
+        place = data.get('place')
+        room = place.get('room') if isinstance(place, dict) else ''
+        if isinstance(room, str) and devices._ANY_CTRL.search(room):
+            raise ValueError('위치에 쓸 수 없는 글자가 있습니다.')
+        out = devices.add_found(db, found, clean_place(db, place), json.loads(d['payload'])['name'], d['staff_id'], d['id'])
         db.commit()
     except ValueError as e:
         db.rollback()

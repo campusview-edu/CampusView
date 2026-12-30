@@ -1,4 +1,5 @@
 """[이 PC 등록]이 함께 올리는 프린터 (tray → 프린터 목록). Fictional sample school and made-up printers only."""
+import http.server
 import json
 import os
 import shutil
@@ -15,8 +16,8 @@ from test_pcs import INFO, PLACE, PcBase
 from test_staff import REPO
 from test_training_tray import WINDOWS, compile_tray
 
-LASER = {'name': '2층 교무실 흑백', 'ip': '10.77.1.20', 'driver': 'SampleCo Laser 100', 'mac': '02:00:00:00:00:20', 'ipp': True}
-COLOR = {'name': '2층 컬러', 'ip': '10.77.1.21', 'driver': '', 'mac': '', 'ipp': False}
+LASER = {'name': '2층 교무실 흑백', 'ip': '10.77.1.20', 'driver': 'SampleCo Laser 100', 'ipp': True}
+COLOR = {'name': '2층 컬러', 'ip': '10.77.1.21', 'driver': '', 'ipp': False}
 
 
 class PrinterBase(PcBase):
@@ -43,7 +44,7 @@ class Sending(PrinterBase):
         got = {p['ip']: p for p in self.printers()}
         p = got['10.77.1.20']
         self.assertEqual((p['name'], p['driver'], p['mac'], p['ipp'], p['b'], p['f'], p['room'], p['status']),
-                         ('2층 교무실 흑백', 'SampleCo Laser 100', '02:00:00:00:00:20', True, 'main', 2, '2층 교무실', '사용'))
+                         ('2층 교무실 흑백', 'SampleCo Laser 100', '', True, 'main', 2, '2층 교무실', '사용'))
         self.assertEqual((p['source'], p['sentBy'], p['updatedBy'], p['driverInf']), ('tray', '김가람', '알림 프로그램', ''))
 
     def test_only_the_administrator_sees_who_sent_it(self):
@@ -71,10 +72,62 @@ class Sending(PrinterBase):
         before = self.printers()
         token = self.connect(self.teacher('T001'))
         other_name = {**LASER, 'name': '다른 이름', 'driver': 'Other'}
-        moved = {**COLOR, 'mac': LASER['mac']}                  # the same printer on a new address
-        self.assertEqual(self.push(token, [other_name, moved])[1], {'added': 0, 'known': 2, 'skipped': []})
+        self.assertEqual(self.push(token, [other_name])[1], {'added': 0, 'known': 1, 'skipped': []})
         self.assertEqual(self.printers(), before)
         self.assertEqual(self.push(token, [{**COLOR, 'ip': '10.77.1.30'}, {**COLOR, 'ip': '10.77.1.30'}])[1]['added'], 1)
+
+    def test_a_shared_mac_does_not_hide_a_printer(self):
+        gateway = '02:00:00:00:00:fe'                           # what Proxy ARP answers for every other subnet
+        self.boss.post('/api/devices/printers', {'name': 'far one', 'ip': '10.77.8.1', 'mac': gateway})
+        token = self.connect(self.teacher('T001'))
+        out = self.push(token, [{**COLOR, 'ip': '10.77.8.2', 'mac': gateway}, {**COLOR, 'name': 'b', 'ip': '10.77.8.3', 'mac': gateway}])[1]
+        self.assertEqual((out['added'], out['known']), (2, 0), out)
+        self.assertEqual([p['mac'] for p in self.printers() if p.get('source')], ['', ''], 'a MAC the tray sends is not read')
+
+    def while_another_writes(self, request, change):
+        """Hold the database's write lock, start the request, make a change, let go: what the request then sees."""
+        other = sqlite3.connect(self.db_path, isolation_level=None, timeout=10)
+        other.execute('BEGIN IMMEDIATE')
+        results = []
+        thread = threading.Thread(target=lambda: results.append(request()))
+        thread.start()
+        time.sleep(1.5)
+        change(other)
+        other.execute('COMMIT')
+        other.close()
+        thread.join()
+        return results[0]
+
+    def insert(self, ip):
+        payload = json.dumps({'name': 'tray one', 'ip': ip, 'source': 'tray'})
+        return lambda db: db.execute('INSERT INTO printers VALUES(?,?,?,?)', ('f' * 16, payload, '2027-01-01', 'x'))
+
+    def test_an_administrator_saving_while_the_tray_adds_makes_no_second_row(self):
+        status, _ = self.while_another_writes(lambda: self.boss.post('/api/devices/printers', {'name': 'a', 'ip': '10.77.7.1'}), self.insert('10.77.7.1'))
+        self.assertEqual(status, 409)
+        self.assertEqual(len(self.printers()), 1)
+
+    def test_an_import_while_the_tray_adds_makes_no_second_row(self):
+        status, out = self.while_another_writes(
+            lambda: self.boss.post('/api/devices/printers/import', {'items': [{'name': 'a', 'ip': '10.77.7.2'}]}), self.insert('10.77.7.2'))
+        self.assertEqual((status, out['added'], out['updated']), (200, 0, 1), out)
+        self.assertEqual(len(self.printers()), 1)
+
+    def test_saving_an_edit_does_not_bring_back_a_printer_deleted_meanwhile(self):
+        pid = self.boss.post('/api/devices/printers', {'name': 'a', 'ip': '10.77.7.3'})[1]['id']
+        status, _ = self.while_another_writes(lambda: self.boss.post('/api/devices/printers', {'id': pid, 'name': 'b', 'ip': '10.77.7.3'}),
+                                              lambda db: db.execute('DELETE FROM printers WHERE id=?', (pid,)))
+        self.assertEqual(status, 404)
+        self.assertEqual(self.printers(), [])
+
+    def test_placeholders_and_brackets_in_names_stay_as_written(self):
+        name, driver = '__IP__ __DRIVER__ [1]', '__INF__ __IPP__'
+        pid = self.boss.post('/api/devices/printers', {'name': name, 'ip': '10.77.7.4', 'driver': driver, 'driverInf': r'\\server\d\x.inf'})[1]['id']
+        script = self.download(f'/api/devices/printers/{pid}/connect.cmd')
+        line = next(l for l in script.splitlines() if l.startswith('$Name = '))
+        self.assertEqual(line, f"$Name = '{name}'; $IP = '10.77.7.4'; $Driver = '{driver}'; $Inf = '\\\\server\\d\\x.inf'; $Ipp = $false")
+        for wildcard in ('Get-Printer -Name', 'Get-PrinterDriver -Name'):
+            self.assertNotIn(wildcard, script)
 
     def test_one_address_sent_by_several_pcs_at_once_becomes_one_printer(self):
         tokens = [self.connect(self.teacher(sid)) for sid in ('T001', 'T002', 'T003')]
@@ -103,7 +156,7 @@ class Sending(PrinterBase):
 
     def test_only_school_network_addresses(self):
         token = self.connect(self.teacher('T001'))
-        bad = ['127.0.0.1', '169.254.3.4', '8.8.8.8', '0.0.0.0', '255.255.255.255', '224.0.0.1', '192.0.2.5', '100.64.0.1', '172.32.0.1',
+        bad = ['10.77.1.0', '10.77.1.255', '192.168.255.255', '127.0.0.1', '169.254.3.4', '8.8.8.8', '0.0.0.0', '255.255.255.255', '224.0.0.1', '192.0.2.5', '100.64.0.1', '172.32.0.1',
                '::1', '::ffff:10.0.0.1', 'printer.local', '10.77.1.20 ', '010.77.1.20', '']
         for at in range(0, len(bad), 20):
             out = self.push(token, [{**LASER, 'ip': ip} for ip in bad[at:at + 20]])[1]
@@ -116,12 +169,21 @@ class Sending(PrinterBase):
     def test_lengths_control_characters_and_shapes(self):
         token = self.connect(self.teacher('T001'))
         bad = [{**LASER, 'name': 'a' * 61}, {**LASER, 'driver': 'a' * 121}, {**LASER, 'name': 'a\nb'}, {**LASER, 'driver': 'a\x00'},
-               {**LASER, 'name': 'a\u2028b'}, {**LASER, 'mac': 'zz'}, {**LASER, 'name': '  '}, {**LASER, 'name': 5}, 'x', None]
+               {**LASER, 'name': 'a\u2028b'}, {**LASER, 'name': '  '}, {**LASER, 'name': 5}, 'x', None]
         out = self.push(token, bad)[1]
         self.assertEqual((out['added'], len(out['skipped'])), (0, len(bad)), out)
         for body in ({'place': PLACE}, {'place': PLACE, 'printers': 'x'}, {'place': PLACE, 'printers': [LASER] * 21},
                      {'place': {'b': 'nowhere', 'f': 1, 'room': ''}, 'printers': [LASER]}, {'printers': [LASER]}):
             self.assertEqual(self.agent('POST', '/api/agent/printers', body, token)[0], 400, body)
+        for mark in ('\x85', '\x9f', '\u2028', '\u2029', '\n'):
+            self.assertEqual(self.push(token, [LASER], {**PLACE, 'room': f'a{mark}b'})[0], 400, repr(mark))
+        self.assertEqual(self.printers(), [])
+
+    def test_off_in_a_school_without_the_asset_ledger(self):
+        token = self.connect(self.teacher('T001'))
+        features = self.boss.get('/api/features')[1]['features']
+        self.assertEqual(self.boss.post('/api/features', {'features': {**features, 'assets': 'off'}})[0], 200)
+        self.assertEqual(self.push(token, [LASER])[0], 404)
         self.assertEqual(self.printers(), [])
 
     def test_name_and_driver_cannot_leave_the_quotes_of_the_connect_script(self):
@@ -223,8 +285,23 @@ foreach ($q in $req.queues) {
 }
 $found = $scan.GetMethod('Sift').Invoke($null, [object[]]@(,$queues))
 $answer = @{ found = @($found | ForEach-Object { @{ name = $_.Name; ip = $_.Ip; driver = $_.Driver; ok = $_.Ok } }) }
-$answer.open = $scan.GetMethod('Open').Invoke($null, [object[]]@('127.0.0.1', [int]$req.port, 1500))
-$answer.shut = $scan.GetMethod('Open').Invoke($null, [object[]]@('127.0.0.1', [int]$req.closed, 500))
+$answer.ports = @($scan.GetMethod('OpenPorts').Invoke($null, [object[]]@('127.0.0.1', [int[]]@($req.port, $req.closed), 1500)))
+# nobody answers here (a documentation address): the try still under way is closed without bringing the program down
+$answer.silent = @($scan.GetMethod('OpenPorts').Invoke($null, [object[]]@('192.0.2.1', [int[]]@(9100), 200)))
+[GC]::Collect(); [GC]::WaitForPendingFinalizers()
+# a lookup that fails, on a healthy and on an offline queue; an address that is none among those to try
+$odd = [Activator]::CreateInstance($listType)
+foreach ($x in @(@('a', 'no-such-printer.invalid', $false), @('b', 'other-missing.invalid', $true), @('c', '10.77.6.30', $false))) {
+    $p = [Activator]::CreateInstance($type); $p.Name = $x[0]; $p.Host = $x[1]; $p.Offline = $x[2]; $odd.Add($p)
+}
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$sifted = $scan.GetMethod('Sift').Invoke($null, [object[]]@(,$odd))
+$answer.seconds = $clock.Elapsed.TotalSeconds
+$answer.odd = @($sifted | ForEach-Object { $_.Ip })
+$broken = [Activator]::CreateInstance($listType)
+$p = [Activator]::CreateInstance($type); $p.Name = 'bad'; $p.Ip = 'not an address'; $p.Ok = $true; $broken.Add($p)
+$answer.broken = @($scan.GetMethod('Check').Invoke($null, [object[]]@(,$broken)) | ForEach-Object { $_.Ok })
+$answer.hosts = @(foreach ($texts in $req.places) { $scan.GetMethod('FirstHost').Invoke($null, [object[]]@(,[string[]]$texts)) })
 $place = [Activator]::CreateInstance([Collections.Generic.Dictionary[string,object]])
 $place.Add('b', 'main'); $place.Add('f', 2); $place.Add('room', [string]$req.room)
 $ticked = [Activator]::CreateInstance($listType)
@@ -272,7 +349,8 @@ class TrayScan(PrinterBase):
             listener.listen()
             unused.bind(('127.0.0.1', 0))
             inp, out = self.work / 'in.json', self.work / 'out.json'
-            inp.write_text(json.dumps({'queues': queues, 'port': listener.getsockname()[1], 'closed': unused.getsockname()[1],
+            places = [['http://[fe80::1]:80/a', 'http://10.77.6.20:80/WebServices'], ['http://[fe80::1]/a'], ['http://printer-7:80/x']]
+            inp.write_text(json.dumps({'places': places, 'queues': queues, 'port': listener.getsockname()[1], 'closed': unused.getsockname()[1],
                                        'server': f'http://127.0.0.1:{self.port}', 'token': self.connect(self.teacher('T001')), 'room': '2층 교무실'}), encoding='utf-8')
             res = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(self.work / 'run.ps1'),
                                   str(self.exe), str(inp), str(out)], capture_output=True, timeout=180)
@@ -281,11 +359,90 @@ class TrayScan(PrinterBase):
         self.assertEqual({f['ip']: f['ok'] for f in got['found']},
                          {'10.77.6.1': True, '10.77.6.2': True, '10.77.6.3': True, '10.77.6.4': False, '10.77.6.5': False, '10.77.6.6': True})
         self.assertEqual(next(f['driver'] for f in got['found'] if f['ip'] == '10.77.6.2'), '')
-        self.assertEqual((got['open'], got['shut'], got['added'], got['known']), (True, False, 4, 0))
+        self.assertEqual((got['ports'], got['added'], got['known']), ([True, False], 4, 0))
+        self.assertEqual(got['silent'], [False])
+        self.assertEqual((got['odd'], got['broken'], got['hosts']), (['10.77.6.30'], [False], ['10.77.6.20', '', 'printer-7']))
+        self.assertLess(got['seconds'], 6, 'names that do not resolve share one short wait')
         self.assertEqual(sorted(p['ip'] for p in self.printers()), ['10.77.6.1', '10.77.6.2', '10.77.6.3', '10.77.6.6'])
 
     def test_compiles_without_warnings(self):
         self.assertNotIn('warning', self.log.lower())
+
+
+# Runs the window's own steps, without showing it, against a stand-in server that answers badly.
+WINDOW = r'''param($exe, $server, $folder, $out)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+$asm = [Reflection.Assembly]::LoadFrom($exe)
+$hidden = [Reflection.BindingFlags]'Instance,NonPublic'
+$type = $asm.GetType('CampusTray.Printer'); $cfg = $asm.GetType('CampusTray.Config')
+$cfg.GetField('Folder').SetValue($null, [string]$folder)
+$cfg.GetField('Server').SetValue($null, [string]$server)
+$cfg.GetField('Token').SetValue($null, 'stand-in-token-0123456789')
+$form = [Activator]::CreateInstance($asm.GetType('CampusTray.PcForm'))
+function Field($n) { $form.GetType().GetField($n, $hidden).GetValue($form) }
+function Method($n, [object[]]$a) { $form.GetType().GetMethod($n, $hidden).Invoke($form, $a) }
+function Pump($until) { $t = [Diagnostics.Stopwatch]::StartNew(); while (-not (& $until)) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20; if ($t.ElapsedMilliseconds -gt 30000) { throw 'the window stayed busy' } } }
+$null = Method 'Open' $null
+Pump { (Field 'send').Enabled }
+$answer = @{ only = (Field 'only').Text; results = @() }
+$list = [Activator]::CreateInstance([Collections.Generic.List``1].MakeGenericType($type))
+$p = [Activator]::CreateInstance($type); $p.Name = 'sample'; $p.Ip = '10.77.6.40'; $p.Ok = $true; $list.Add($p)
+$null = Method 'ShowPrinters' (,$list)
+$answer.listed = (Field 'only').Text
+(Field 'number').Text = 'PC-1'; (Field 'room').Text = 'office'
+foreach ($round in 1..3) {
+    $null = Method 'Send' @($null, [EventArgs]::Empty)
+    Pump { $form.Enabled -and (Field 'state').Text.Contains("`n") }
+    $answer.results += (Field 'state').Text
+}
+[IO.File]::WriteAllText($out, (ConvertTo-Json $answer -Compress), (New-Object Text.UTF8Encoding $false))
+'''
+
+
+@unittest.skipUnless(WINDOWS, 'Windows의 csc.exe와 PowerShell이 있어야 트레이 프로그램을 시험합니다.')
+class TrayWindow(unittest.TestCase):
+    def test_a_bad_answer_about_printers_leaves_the_pc_registered_and_the_window_usable(self):
+        answers = [(200, b'{"ok": 1}'), (200, b'{"added": "x", "known": 0, "skipped": 0}'), (500, b'oops')]
+
+        class Stand(http.server.BaseHTTPRequestHandler):
+            def answer(self, status, body):
+                self.send_response(status)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):                                   # an older server: no 'printers' key
+                self.answer(200, b'{"pc": {"state": "none"}, "buildings": []}')
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers['Content-Length']))
+                self.answer(*(answers.pop(0) if self.path == '/api/agent/printers' else (200, b'{"pc": {"state": "linked", "reason": ""}}')))
+
+            def log_message(self, *args):
+                pass
+
+        work = Path(os.path.realpath(tempfile.mkdtemp(prefix='campusview-tray-window-test-')))
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Stand)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            exe, code, log = compile_tray(work)
+            self.assertEqual(code, 0, log)
+            (work / 'window.ps1').write_text(WINDOW, encoding='ascii')
+            res = subprocess.run(['powershell', '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', str(work / 'window.ps1'), str(exe),
+                                  f'http://127.0.0.1:{server.server_address[1]}', str(work), str(work / 'out.json')], capture_output=True, timeout=180)
+            self.assertTrue((work / 'out.json').is_file(), (res.stdout + res.stderr).decode('utf-8', 'replace'))
+            got = json.loads((work / 'out.json').read_text(encoding='utf-8'))
+        finally:
+            server.shutdown()
+            server.server_close()
+            shutil.rmtree(work, ignore_errors=True)
+        self.assertNotIn('프린터', got['only'], 'no list, so the window speaks of none')
+        self.assertIn('프린터', got['listed'])
+        self.assertEqual(answers, [])
+        for text in got['results']:
+            self.assertIn('등록되어 있습니다', text)
+            self.assertIn('PC 등록은 끝났습니다', text)
 
 
 class Compatibility(unittest.TestCase):

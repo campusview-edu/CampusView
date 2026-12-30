@@ -14,7 +14,6 @@ using System.Linq;
 using System.Management;
 using System.Net;
 using System.Net.Sockets;
-using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -74,10 +73,10 @@ namespace CampusTray
 
     public class Printer
     {
-        public string Name = "", Port = "", Host = "", Driver = "", Ip = "", Mac = "";
+        public string Name = "", Port = "", Host = "", Driver = "", Ip = "";
         public bool Offline, Ipp, Ok;
         public int Status, Error;                               // Win32_Printer PrinterStatus, DetectedErrorState
-        public override string ToString() { return string.Join("  ·  ", new[] { Name, Ip, Driver, Mac }.Where(s => s != "").ToArray()); }
+        public override string ToString() { return string.Join("  ·  ", new[] { Name, Ip, Driver }.Where(s => s != "").ToArray()); }
     }
 
     public static class PrinterScan
@@ -85,33 +84,52 @@ namespace CampusTray
         public const int Limit = 20;                            // the server takes no more in one request
         static readonly int[] Ports = { 9100, 631, 515 };
 
-        [DllImport("iphlpapi.dll")] static extern int SendARP(uint to, uint from, byte[] mac, ref int length);
-
-        /// A school-network IPv4 address written the usual way, or "".
+        /// A school-network IPv4 address of one machine, written the usual way, or "".
         public static string Private(string s)
         {
             IPAddress a;
             if (!IPAddress.TryParse(s, out a) || a.AddressFamily != AddressFamily.InterNetwork || a.ToString() != s) return "";
             var b = a.GetAddressBytes();
+            if (b[3] == 0 || b[3] == 255) return "";            // network and broadcast (the server refuses them too)
             return b[0] == 10 || b[0] == 172 && b[1] >= 16 && b[1] <= 31 || b[0] == 192 && b[1] == 168 ? s : "";
         }
 
-        /// The printer's own address. "" for USB, virtual (PDF …) and shared printers: their port names no printer.
-        public static string Address(Printer p)
+        /// The first school-network IPv4 address anywhere in these texts; failing that, the first host name in a URL.
+        /// A device may give its IPv6 address first.
+        public static string FirstHost(IEnumerable<string> texts)
+        {
+            var all = texts.Select(t => t ?? "").ToList();
+            var ip = all.SelectMany(t => Regex.Matches(t, @"(?<![\d.])\d{1,3}(\.\d{1,3}){3}(?![\d.])").Cast<Match>()).Select(m => Private(m.Value)).FirstOrDefault(s => s != "");
+            if (ip != null) return ip;
+            Uri u;
+            return all.Select(t => Uri.TryCreate(t, UriKind.Absolute, out u) && u.HostNameType == UriHostNameType.Dns ? u.Host : "").FirstOrDefault(h => h != "") ?? "";
+        }
+
+        /// The host a queue prints to. "" for USB, virtual (PDF …) and shared printers: their port names no printer.
+        static string HostOf(Printer p)
         {
             if (p.Port.StartsWith(@"\\") || p.Name.StartsWith(@"\\")) return "";      // \\other-pc\queue: that PC, not a printer
-            string host = p.Host;
-            if (host == "")
-            {
-                Uri u;
-                if (Uri.TryCreate(p.Port, UriKind.Absolute, out u) && (u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "ipp" || u.Scheme == "ipps")) host = u.Host;
-                else host = Regex.Match(p.Port, @"(?<![\d.])\d{1,3}(\.\d{1,3}){3}(?![\d.])").Value;
-            }
-            if (host == "") return "";
-            IPAddress literal;
-            if (IPAddress.TryParse(host, out literal)) return Private(host);
-            try { return Dns.GetHostAddresses(host).Select(a => Private(a.ToString())).FirstOrDefault(a => a != "") ?? ""; }
-            catch (Exception) { return ""; }                    // a port set up by a name that no longer resolves
+            if (p.Host != "") return p.Host;
+            Uri u;
+            if (Uri.TryCreate(p.Port, UriKind.Absolute, out u) && (u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "ipp" || u.Scheme == "ipps")) return u.Host;
+            return Regex.Match(p.Port, @"(?<![\d.])\d{1,3}(\.\d{1,3}){3}(?![\d.])").Value;
+        }
+
+        static bool Literal(string host) { IPAddress a; return IPAddress.TryParse(host, out a); }
+
+        /// Wait this long at most. Never throws, and a task that fails, now or later, is not left unobserved.
+        static void Finish(Task[] tasks, int milliseconds) { Task.WhenAll(tasks).ContinueWith(t => { var seen = t.Exception; }).Wait(milliseconds); }
+
+        /// All names looked up at once, two seconds for the lot: one that no longer resolves must not use up the window's wait.
+        static Dictionary<string, string> Resolve(IEnumerable<string> names)
+        {
+            var asked = new Dictionary<string, Task<IPAddress[]>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var name in names.Distinct(StringComparer.OrdinalIgnoreCase))
+                try { asked[name] = Dns.GetHostAddressesAsync(name); }
+                catch (Exception) { }                           // not a name at all
+            Finish(asked.Values.ToArray<Task>(), 2000);
+            return asked.Where(a => a.Value.Status == TaskStatus.RanToCompletion)
+                .ToDictionary(a => a.Key, a => FirstHost(a.Value.Result.Select(x => x.ToString())), StringComparer.OrdinalIgnoreCase);
         }
 
         /// Offline, stopped, or an error Windows reports: no paper, no toner, door open, jam, offline, service, bin full.
@@ -124,12 +142,16 @@ namespace CampusTray
         }
 
         /// The queues that have an address, one per address (a healthy queue first). Ok: not reported broken.
+        /// A broken queue is not looked up by name: it is only counted when its address is written in the port.
         public static List<Printer> Sift(IEnumerable<Printer> queues)
         {
+            var all = queues.OrderBy(q => Broken(q) ? 1 : 0).ToList();
+            var names = Resolve(all.Where(q => !Broken(q)).Select(HostOf).Where(h => h != "" && !Literal(h)));
             var found = new List<Printer>();
-            foreach (var p in queues.OrderBy(q => Broken(q) ? 1 : 0))
+            foreach (var p in all)
             {
-                p.Ip = Address(p);
+                string host = HostOf(p), ip;
+                p.Ip = Literal(host) ? Private(host) : names.TryGetValue(host, out ip) ? Private(ip) : "";
                 p.Name = Text(p.Name, 60);
                 p.Driver = Text(p.Driver, 120);
                 // Windows' own stand-in drivers do not work over the plain port [연결하기] makes: leave it to IPP.
@@ -140,41 +162,38 @@ namespace CampusTray
             return found;
         }
 
-        public static bool Open(string ip, int port, int milliseconds)
+        /// Which of these ports answer, tried together.
+        public static bool[] OpenPorts(string ip, int[] ports, int milliseconds)
         {
-            using (var c = new TcpClient(AddressFamily.InterNetwork))
+            var address = IPAddress.Parse(ip);
+            var clients = new List<TcpClient>();
+            try
+            {
+                var tries = ports.Select(port =>
+                {
+                    var c = new TcpClient(AddressFamily.InterNetwork);
+                    clients.Add(c);
+                    return c.ConnectAsync(address, port);
+                }).ToArray();
+                Finish(tries, milliseconds);
+                return tries.Select(t => t.Status == TaskStatus.RanToCompletion).ToArray();
+            }
+            finally { foreach (var c in clients) c.Close(); }   // ends the ones still trying
+        }
+
+        /// Try the printing ports of those Windows calls healthy, eight printers at a time. One that fails is only itself.
+        public static List<Printer> Check(List<Printer> found)
+        {
+            Parallel.ForEach(found.Where(p => p.Ok).ToList(), new ParallelOptions { MaxDegreeOfParallelism = 8 }, p =>
             {
                 try
                 {
-                    var wait = c.BeginConnect(IPAddress.Parse(ip), port, null, null);
-                    if (!wait.AsyncWaitHandle.WaitOne(milliseconds)) return false;
-                    c.EndConnect(wait);
-                    return true;
+                    var open = OpenPorts(p.Ip, Ports, 1500);
+                    p.Ok = open.Any(o => o);
+                    p.Ipp = open[1];                            // 631
                 }
-                catch (SocketException) { return false; }
-            }
-        }
-
-        static string Mac(string ip)                            // known on this subnet only; elsewhere ""
-        {
-            var mac = new byte[6];
-            int length = 6;
-            try { if (SendARP(BitConverter.ToUInt32(IPAddress.Parse(ip).GetAddressBytes(), 0), 0, mac, ref length) != 0 || length != 6) return ""; }
-            catch (Exception) { return ""; }
-            return mac.All(b => b == 0) ? "" : string.Join(":", mac.Select(b => b.ToString("x2")).ToArray());
-        }
-
-        /// Try the printing ports of those Windows calls healthy, all at the same time.
-        public static List<Printer> Check(List<Printer> found)
-        {
-            Task.WaitAll(found.Where(p => p.Ok).Select(p => Task.Factory.StartNew(() =>
-            {
-                var open = Ports.Select(port => Task.Factory.StartNew(() => Open(p.Ip, port, 1500), TaskCreationOptions.LongRunning)).ToArray();
-                Task.WaitAll(open);
-                p.Ok = open.Any(t => t.Result);
-                p.Ipp = open[1].Result;                         // 631
-                if (p.Ok) p.Mac = Mac(p.Ip);
-            }, TaskCreationOptions.LongRunning)).ToArray());
+                catch (Exception) { p.Ok = false; }
+            });
             return found;
         }
 
@@ -190,6 +209,7 @@ namespace CampusTray
         /// The address of a printer Windows added by itself (WSD port): kept with the device, not with the port.
         static string Discovered(string printer)
         {
+            var places = new List<string>();
             try
             {
                 string id;
@@ -199,35 +219,42 @@ namespace CampusTray
                 using (var all = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\SWD\DAFWSDProvider"))
                 {
                     if (all == null) return "";
-                    foreach (var name in all.GetSubKeyNames())
+                    foreach (var name in all.GetSubKeyNames())     // one device may be listed more than once
                         using (var d = all.OpenSubKey(name))
                         {
-                            Uri u;
-                            if (d != null && string.Equals(Convert.ToString(d.GetValue("ContainerID")), id, StringComparison.OrdinalIgnoreCase)
-                                && Uri.TryCreate(Convert.ToString(d.GetValue("LocationInformation")), UriKind.Absolute, out u)) return u.Host;
+                            if (d == null || !string.Equals(Convert.ToString(d.GetValue("ContainerID")), id, StringComparison.OrdinalIgnoreCase)) continue;
+                            object at = d.GetValue("LocationInformation");
+                            var many = at as string[];
+                            if (many != null) places.AddRange(many);
+                            else places.Add(Convert.ToString(at));
                         }
                 }
             }
             catch (Exception) { }
-            return "";
+            return FirstHost(places);
         }
 
         public static List<Printer> Read()
         {
             var hosts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var o in Query("SELECT Name, HostAddress FROM Win32_TCPIPPrinterPort")) hosts[Str(o, "Name")] = Str(o, "HostAddress");
+            try { foreach (var o in Query("SELECT Name, HostAddress FROM Win32_TCPIPPrinterPort")) hosts[Str(o, "Name")] = Str(o, "HostAddress"); }
+            catch (Exception) { }                               // ports named after their address are still found
             var queues = new List<Printer>();
             foreach (var o in Query("SELECT Name, PortName, DriverName, WorkOffline, PrinterStatus, DetectedErrorState FROM Win32_Printer"))
             {
-                var p = new Printer
+                try
                 {
-                    Name = Str(o, "Name"), Port = Str(o, "PortName"), Driver = Str(o, "DriverName"), Offline = o["WorkOffline"] is bool && (bool)o["WorkOffline"],
-                    Status = Convert.ToInt32(o["PrinterStatus"] ?? 0), Error = Convert.ToInt32(o["DetectedErrorState"] ?? 0)
-                };
-                string host;
-                if (hosts.TryGetValue(p.Port, out host)) p.Host = host;
-                else if (p.Port.StartsWith("WSD", StringComparison.OrdinalIgnoreCase)) p.Host = Discovered(p.Name);
-                queues.Add(p);
+                    var p = new Printer
+                    {
+                        Name = Str(o, "Name"), Port = Str(o, "PortName"), Driver = Str(o, "DriverName"), Offline = o["WorkOffline"] is bool && (bool)o["WorkOffline"],
+                        Status = Convert.ToInt32(o["PrinterStatus"] ?? 0), Error = Convert.ToInt32(o["DetectedErrorState"] ?? 0)
+                    };
+                    string host;
+                    if (hosts.TryGetValue(p.Port, out host)) p.Host = host;
+                    else if (p.Port.StartsWith("WSD", StringComparison.OrdinalIgnoreCase)) p.Host = Discovered(p.Name);
+                    queues.Add(p);
+                }
+                catch (Exception) { }                           // one odd queue is left out, not all of them
             }
             return queues;
         }
@@ -241,7 +268,7 @@ namespace CampusTray
             return new Dictionary<string, object>
             {
                 { "place", place },
-                { "printers", ticked.Take(Limit).Select(p => new Dictionary<string, object> { { "name", p.Name }, { "ip", p.Ip }, { "driver", p.Driver }, { "mac", p.Mac }, { "ipp", p.Ipp } }).ToArray() }
+                { "printers", ticked.Take(Limit).Select(p => new Dictionary<string, object> { { "name", p.Name }, { "ip", p.Ip }, { "driver", p.Driver }, { "ipp", p.Ipp } }).ToArray() }
             };
         }
     }
@@ -250,6 +277,10 @@ namespace CampusTray
     {
         class Place { public string Id, Name; public object Floor; public List<string> Rooms = new List<string>(); public override string ToString() { return Name; } }
 
+        // What the window promises to send. The second is used only when there is a printer list under it.
+        const string PcOnly = "이것과 이 PC의 IP 주소만 보냅니다. 설치한 프로그램이나 사용 기록은 모으지 않습니다.\n등록한 뒤에는 하루에 한 번 같은 내용을 새로 고칩니다. 개인 PC라면 등록하지 마세요.",
+            WithPrinters = "PC는 위 내용과 이 PC의 IP 주소만, 프린터는 아래에서 체크한 것의 이름·IP·드라이버만 보냅니다. 설치한 프로그램이나 사용 기록은 모으지 않습니다.\n등록한 뒤에는 하루에 한 번 PC 내용을 새로 고칩니다(프린터는 [등록]을 누를 때만). 개인 PC라면 등록하지 마세요.";
+        readonly Label only = Ui.Text(PcOnly, 9F, false, Ui.Muted);
         readonly Label state = Ui.Text("불러오는 중입니다.", 10F, false, Ui.Muted), facts = Ui.Text("", 9.5F, false, Ui.Ink);
         readonly TextBox number = new TextBox { MaxLength = 60, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 4, 0, 12) };
         readonly ComboBox building = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150, Margin = new Padding(0, 4, 8, 12) };
@@ -285,7 +316,6 @@ namespace CampusTray
             t.Controls.Add(Ui.Text("학교 서버로 보내는 내용", 9.5F, true, Ui.Ink));
             facts.Margin = new Padding(0, 4, 0, 4);
             t.Controls.Add(facts);
-            var only = Ui.Text("PC는 위 내용과 이 PC의 IP 주소만, 프린터는 아래에서 체크한 것의 이름·IP·드라이버·MAC 주소만 보냅니다. 설치한 프로그램이나 사용 기록은 모으지 않습니다.\n등록한 뒤에는 하루에 한 번 PC 내용을 새로 고칩니다(프린터는 [등록]을 누를 때만). 개인 PC라면 등록하지 마세요.", 9F, false, Ui.Muted);
             only.MaximumSize = printerNote.MaximumSize = new Size(460, 0);
             only.Margin = new Padding(0, 0, 0, 16);
             t.Controls.Add(only);
@@ -334,14 +364,15 @@ namespace CampusTray
                 }
                 building.SelectedIndex = 0;
                 Show((IDictionary<string, object>)d["pc"], true);
+                number.Focus();                                 // before the printer search: it must not move the cursor later
                 object takes;
                 if (d.TryGetValue("printers", out takes) && takes is bool && (bool)takes) await FindPrinters();
                 if (IsDisposed) return;
                 send.Enabled = true;
                 Fit(Screen.FromControl(this).WorkingArea);
-                number.Focus();
             }
             catch (ApiError e) { if (!IsDisposed) state.Text = e.Status == 404 ? "이 학교 서버에서는 PC 등록을 쓰지 않습니다." : e.Message; }
+            catch (Exception) { if (!IsDisposed) state.Text = "서버의 응답을 읽지 못했습니다. 창을 닫고 다시 열어 주세요."; }
         }
 
         /// The window grew after it was centred: keep it on the screen, and let a small screen scroll to the buttons.
@@ -381,6 +412,7 @@ namespace CampusTray
             printers.Items.Clear();
             foreach (var p in ready) printers.Items.Add(p, true);
             printers.Visible = ready.Count > 0;
+            only.Text = ready.Count > 0 ? WithPrinters : PcOnly;
             printers.Height = (Math.Min(ready.Count, 4) * printers.ItemHeight) + SystemInformation.HorizontalScrollBarHeight + 8;
             printerNote.Text = (ready.Count > 0 ? "[등록]을 누르면 학교 프린터 목록에 없는 것만 위에서 고른 곳으로 추가합니다. 개인 프린터이거나 다른 곳에 있으면 체크를 푸세요."
                 : "함께 등록할 네트워크 프린터가 없습니다.")
@@ -391,20 +423,21 @@ namespace CampusTray
         /// After the PC itself is registered. Whatever happens here, that registration stands.
         async Task<string> SendPrinters(Dictionary<string, object> place)
         {
-            var ticked = printers.CheckedItems.Cast<Printer>().ToList();
-            int added = 0, known = 0, skipped = 0;
-            if (ticked.Count > 0)
+            try
             {
-                try
+                var ticked = printers.CheckedItems.Cast<Printer>().ToList();
+                int added = 0, known = 0, skipped = 0;
+                if (ticked.Count > 0)
                 {
                     var r = await Api.Send("/api/agent/printers", PrinterScan.Body(place, ticked));
                     added = Convert.ToInt32(r["added"]);
                     known = Convert.ToInt32(r["known"]);
                     skipped = ((IEnumerable)r["skipped"]).Cast<object>().Count();
                 }
-                catch (ApiError x) { return "프린터는 등록하지 못했습니다: " + x.Message; }
+                return "프린터: 새로 등록 " + added + "대 · 이미 있음 " + known + "대 · 연결 안 됨 " + unreachable + "대" + (skipped > 0 ? " · 등록할 수 없음 " + skipped + "대" : "");
             }
-            return "프린터: 새로 등록 " + added + "대 · 이미 있음 " + known + "대 · 연결 안 됨 " + unreachable + "대" + (skipped > 0 ? " · 등록할 수 없음 " + skipped + "대" : "");
+            catch (ApiError x) { return "PC 등록은 끝났습니다. 프린터는 등록하지 못했습니다: " + x.Message; }
+            catch (Exception) { return "PC 등록은 끝났습니다. 프린터 등록 결과는 확인하지 못했습니다."; }
         }
 
         void FillFloors()
@@ -447,6 +480,7 @@ namespace CampusTray
             if (number.Text.Trim() == "") { Ui.Error(this, "관리번호를 적어 주세요. PC에 붙은 라벨에 있습니다."); return; }
             if (f == null && room.Text.Trim() == "") { Ui.Error(this, "이 PC가 있는 곳을 고르거나 적어 주세요."); return; }
             Enabled = false;
+            string wrong = null;
             try
             {
                 var place = new Dictionary<string, object> { { "b", b == null ? "" : b.Id }, { "f", f == null ? null : f.Floor }, { "room", room.Text.Trim() } };
@@ -460,14 +494,11 @@ namespace CampusTray
                     state.Text += "\n" + line;
                     Fit(Screen.FromControl(this).WorkingArea);
                 }
-                Enabled = true;
             }
-            catch (ApiError x)
-            {
-                if (IsDisposed) return;
-                Enabled = true;
-                Ui.Error(this, x.Message);
-            }
+            catch (ApiError x) { wrong = x.Message; }
+            catch (Exception) { wrong = "서버의 응답을 확인하지 못했습니다. 창을 다시 열어 등록됐는지 확인해 주세요."; }
+            finally { if (!IsDisposed) Enabled = true; }        // whatever happened, the window can be used again
+            if (wrong != null && !IsDisposed) Ui.Error(this, wrong);
         }
     }
 }

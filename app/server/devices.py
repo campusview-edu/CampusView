@@ -291,7 +291,7 @@ def find(db, pid):
 
 # ------------------------------------------- printers sent by the tray program
 # No administrator approves these and other teachers run [연결하기] on them, so little is taken: name, private IPv4,
-# driver name, MAC. Never a driver INF path, and nothing already in the list is changed.
+# driver name. Never a driver INF path, and nothing already in the list is changed.
 TRAY_USER = '알림 프로그램'            # updatedBy is public: the teacher's name goes into the private sentBy instead
 SENT_LIMIT = 20                       # one request
 SENDER_LIMIT = 30                     # printers one computer, or one teacher, may have in the list
@@ -303,14 +303,16 @@ _ANY_CTRL = re.compile(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]')
 def _found(raw):
     if not isinstance(raw, dict):
         raise ValueError('프린터 정보 형식이 올바르지 않습니다.')
-    got = {k: raw.get(k, '') for k in ('name', 'ip', 'driver', 'mac')}
+    # No MAC: behind Proxy ARP every printer of another subnet shows the gateway's, so it cannot tell two apart.
+    got = {k: raw.get(k, '') for k in ('name', 'ip', 'driver')}
     if any(not isinstance(v, str) or len(v) > FIELDS[k] or _ANY_CTRL.search(v) for k, v in got.items()):
         raise ValueError('프린터 정보가 너무 길거나 쓸 수 없는 글자가 있습니다.')
     try:
         ip = ipaddress.IPv4Address(got['ip'])
     except ValueError:
         ip = None
-    if ip is None or not any(ip in net for net in SCHOOL_NETS):
+    # .0 and .255 are the network and broadcast address of the usual /24 (the server does not know the PC's mask).
+    if ip is None or not any(ip in net for net in SCHOOL_NETS) or ip.packed[3] in (0, 255):
         raise ValueError('학교 내부망(사설 IP) 프린터만 등록할 수 있습니다.')
     return {**got, 'ipp': raw.get('ipp') is True}
 
@@ -319,7 +321,6 @@ def add_found(db, found, place, sender, staff_id, device_id):
     """Add the printers that are not in the list yet. The caller holds BEGIN IMMEDIATE, so two PCs cannot add one twice."""
     have = rows(db)
     ips = {r.get('ip') for r in have}
-    macs = {r.get('mac') for r in have if r.get('mac')}
     names = {str(r.get('name', '')).casefold() for r in have}
     sent = sum(1 for r in have if r.get('source') == 'tray' and (r.get('sentDevice') == device_id or r.get('sentStaff') == staff_id))
     added = known = 0
@@ -330,9 +331,7 @@ def add_found(db, found, place, sender, staff_id, device_id):
         except ValueError as e:
             skipped.append(str(e))
             continue
-        if item['mac'] in ('00:00:00:00:00:00', 'ff:ff:ff:ff:ff:ff'):
-            item['mac'] = ''
-        if item['ip'] in ips or item['mac'] and item['mac'] in macs:
+        if item['ip'] in ips:
             known += 1
             continue
         if sent >= SENDER_LIMIT or len(have) + added >= PRINTER_LIMIT:
@@ -346,8 +345,6 @@ def add_found(db, found, place, sender, staff_id, device_id):
         save(db, TRAY_USER, {**item, 'source': 'tray', 'sentBy': sender, 'sentStaff': staff_id, 'sentDevice': device_id})
         ips.add(item['ip'])
         names.add(item['name'].casefold())
-        if item['mac']:
-            macs.add(item['mac'])
         added += 1
         sent += 1
     return {'added': added, 'known': known, 'skipped': skipped}
@@ -606,14 +603,14 @@ Write-Host ''
 function Done($msg) { Write-Host "  $msg" -ForegroundColor Green; Write-Host ''; Read-Host '  Enter 키를 누르면 창이 닫힙니다' | Out-Null; exit 0 }
 function Fail($msg) { Write-Host "  $msg" -ForegroundColor Red; Write-Host ''; Read-Host '  Enter 키를 누르면 창이 닫힙니다' | Out-Null; exit 1 }
 try {
-  if (Get-Printer -Name $Name -ErrorAction SilentlyContinue) { Done '이미 이 PC에 연결되어 있습니다.' }
+  if (Get-Printer | Where-Object { $_.Name -eq $Name }) { Done '이미 이 PC에 연결되어 있습니다.' }
   if (-not (Test-Connection -ComputerName $IP -Count 1 -Quiet)) { Write-Host '  (응답 확인이 안 되지만 연결을 계속 시도합니다)' -ForegroundColor Yellow }
-  if ($Driver -and -not (Get-PrinterDriver -Name $Driver -ErrorAction SilentlyContinue) -and $Inf) {
+  if ($Driver -and -not (Get-PrinterDriver | Where-Object { $_.Name -eq $Driver }) -and $Inf) {
     Write-Host '  드라이버 설치 중...'
     if (-not (Test-Path -LiteralPath $Inf)) { Write-Host "  드라이버 파일에 접근할 수 없습니다: $Inf" -ForegroundColor Yellow }
     else { pnputil.exe /add-driver "$Inf" /install | Out-Null; try { Add-PrinterDriver -Name $Driver } catch { Write-Host "  드라이버 등록 실패: $($_.Exception.Message)" -ForegroundColor Yellow } }
   }
-  if ($Driver -and (Get-PrinterDriver -Name $Driver -ErrorAction SilentlyContinue)) {
+  if ($Driver -and (Get-PrinterDriver | Where-Object { $_.Name -eq $Driver })) {
     $port = "CampusView_$IP"
     if (-not (Get-PrinterPort -Name $port -ErrorAction SilentlyContinue)) { Add-PrinterPort -Name $port -PrinterHostAddress $IP }
     Add-Printer -Name $Name -DriverName $Driver -PortName $port
@@ -639,9 +636,10 @@ def _ps(v):
 
 
 def connect_script(p):
-    body = (CONNECT_PS1.replace('__NAME__', _ps(p['name'])).replace('__IP__', _ps(str(ipaddress.IPv4Address(p['ip']))))
-            .replace('__DRIVER__', _ps(p.get('driver', ''))).replace('__INF__', _ps(p.get('driverInf', '')))
-            .replace('__IPP__', '$true' if p.get('ipp') or not p.get('driver') else '$false'))
+    values = {'NAME': _ps(p['name']), 'IP': _ps(str(ipaddress.IPv4Address(p['ip']))), 'DRIVER': _ps(p.get('driver', '')),
+              'INF': _ps(p.get('driverInf', '')), 'IPP': '$true' if p.get('ipp') or not p.get('driver') else '$false'}
+    # In one pass: a name that spells another placeholder stays as written.
+    body = re.sub(r'__(NAME|IP|DRIVER|INF|IPP)__', lambda m: values[m[1]], CONNECT_PS1)
     return (CMD_HEAD + body.replace('\n', '\r\n')).encode('utf-8')
 
 
@@ -860,9 +858,15 @@ def mutate(handler, db, path, data, session):
             if pid is not None and (not isinstance(pid, str) or not re.fullmatch(r'[0-9a-f]{16}', pid) or not find(db, pid)):
                 return handler.fail(404, '수정할 프린터가 없습니다.')
             item = clean(data)
+            db.execute('BEGIN IMMEDIATE')          # the tray adds under the same lock: check and save as one
+            old = find(db, pid) if pid else None
+            if pid and not old:                    # deleted meanwhile: saving would bring it back
+                db.rollback()
+                return handler.fail(404, '수정할 프린터가 없습니다.')
             if any(r['ip'] == item['ip'] and r['id'] != pid for r in rows(db)):
+                db.rollback()
                 return handler.fail(409, f'{item["ip"]}은(는) 이미 등록된 주소입니다.')
-            pid = save(db, user, {**item, **_origin(pid and find(db, pid))}, pid)
+            pid = save(db, user, {**item, **_origin(old)}, pid)
             db.commit()
             return handler.reply(200, {'id': pid, 'printers': rows(db)})
         if path == '/api/devices/assets':
@@ -984,6 +988,7 @@ def mutate(handler, db, path, data, session):
             items = data.get('items')
             if not isinstance(items, list) or not 0 < len(items) <= XLSX_MAX_ROWS:
                 return handler.fail(400, '가져올 프린터 목록이 비어 있거나 너무 많습니다.')
+            db.execute('BEGIN IMMEDIATE')          # as above
             known = {r['ip']: r for r in rows(db)}
             overwrite = data.get('mode') == 'overwrite'
             added = updated = 0
@@ -1040,5 +1045,6 @@ def mutate(handler, db, path, data, session):
                 return handler.fail(400, 'SNMP 커뮤니티 값이 올바르지 않습니다.')
             return handler.reply(200, scan(data.get('targets', ''), community))
     except ValueError as e:
+        db.rollback()
         return handler.fail(400, str(e))
     return handler.fail(404, '요청한 기능이 없습니다.')
