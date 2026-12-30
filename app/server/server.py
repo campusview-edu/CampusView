@@ -1391,6 +1391,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/agent/pc' and self.command == 'POST':
             with self.store.connect() as db:
                 return pcs.agent_post(self, db, data)
+        if path == '/api/agent/printers' and self.command == 'POST':
+            with self.store.connect() as db:
+                return pcs.agent_printers(self, db, data)
         if path.startswith('/api/agent/') and self.command == 'POST':
             with self.store.connect() as db:
                 return reminders.agent_post(self, db, path, data)
