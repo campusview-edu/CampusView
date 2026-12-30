@@ -110,7 +110,9 @@ function wrapSpaceName(name,width,fontSize){
  if(line)lines.push(line);return lines;
 }
 function roomKey(b,f){return b+':'+f}
-function validRoom(r){return r&&validDoor(r)&&typeof r.id==='string'&&r.id.length>0&&r.id.length<100&&typeof r.name==='string'&&r.name.trim().length>0&&r.name.length<=60&&Object.hasOwn(ROOM_TYPES,r.type)&&(r.tall===undefined||typeof r.tall==='boolean')&&(r.stand===undefined||['n','s','e','w'].includes(r.stand))&&(r.type!=='door'||!r.tall&&r.stand===undefined)&&['x','y','w','d'].every(k=>Number.isFinite(r[k]))&&r.x>=0&&r.y>=0&&r.w>=1&&r.d>=1&&r.x+r.w<=100.001&&r.y+r.d<=100.001}
+// 뚫린 면(선택 open): {면(n·s·w·e): 'posts'(기둥만)|'rail'(난간)}. 막힌 면은 적지 않습니다(서버 validate_state와 같은 규칙).
+const OPEN_SIDES=['n','s','w','e'];
+function validRoom(r){return r&&validDoor(r)&&(r.open===undefined||r.type!=='door'&&!!r.open&&typeof r.open==='object'&&!Array.isArray(r.open)&&Object.keys(r.open).length>0&&Object.entries(r.open).every(([k,v])=>['n','s','w','e'].includes(k)&&(v==='posts'||v==='rail')))&&typeof r.id==='string'&&r.id.length>0&&r.id.length<100&&typeof r.name==='string'&&r.name.trim().length>0&&r.name.length<=60&&Object.hasOwn(ROOM_TYPES,r.type)&&(r.tall===undefined||typeof r.tall==='boolean')&&(r.stand===undefined||['n','s','e','w'].includes(r.stand))&&(r.type!=='door'||!r.tall&&r.stand===undefined)&&['x','y','w','d'].every(k=>Number.isFinite(r[k]))&&r.x>=0&&r.y>=0&&r.w>=1&&r.d>=1&&r.x+r.w<=100.001&&r.y+r.d<=100.001}
 const PART_ID_RE=/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/,RESERVED_IDS=['outside','unknown','all'];
 const partIdOk=v=>typeof v==='string'&&PART_ID_RE.test(v)&&!RESERVED_IDS.includes(v)&&!/^conn-\d+$/.test(v);
 // 실내 키: '<건물 id>:<층>' 또는 'conn-<통로 번호>:<층>'. 건물·통로는 구조(st)에 있어야 합니다(서버 interior_key_ok와 같은 규칙).
@@ -191,7 +193,7 @@ function tallConflict(b,f,r){
  const other=roomsFor(b.id,upperFloor(f)).find(o=>o.type!=='door'&&rectsOverlap(o,r));
  return other?`${floorName(upperFloor(f))}의 같은 자리에 「${other.name}」이(가) 있습니다. 두 층 높이로 하려면 그 공간을 먼저 옮기거나 지우세요.`:'';
 }
-function setInteriors(v){INTERIORS=Object.fromEntries(Object.entries(v).map(([k,rs])=>[k,rs.map(r=>({id:r.id,name:r.name,type:r.type,x:r.x,y:r.y,w:r.w,d:r.d,...(r.wall?{wall:r.wall,offset:r.offset,span:r.span}:{}),...(r.tall?{tall:true}:{}),...(r.stand?{stand:r.stand}:{})}))]))}
+function setInteriors(v){INTERIORS=Object.fromEntries(Object.entries(v).map(([k,rs])=>[k,rs.map(r=>({id:r.id,name:r.name,type:r.type,x:r.x,y:r.y,w:r.w,d:r.d,...(r.wall?{wall:r.wall,offset:r.offset,span:r.span}:{}),...(r.tall?{tall:true}:{}),...(r.stand?{stand:r.stand}:{}),...(r.open?{open:{...r.open}}:{})}))]))}
 
 // 건물·통로 표시 이름: 자기 name → (이름 없는 예전 저장본) LEGACY_NAMES → 통로는 양 끝 건물 이름 → id.
 function connName(id){const segs=CONNS.filter(c=>c.id===id),named=segs.find(c=>c.name);if(named)return named.name;if(LEGACY_NAMES[id])return LEGACY_NAMES[id];const e=segs.find(c=>c.from!==undefined);return e?`${NAMES[e.from]??e.from}–${NAMES[e.to]??e.to} 연결통로`:id}
@@ -298,6 +300,11 @@ function draw(){let out='',aimOut='',bodies=[],badges=[];const isolated=!['all',
   return outlineOf(footprint(b)).map(s=>{const p=project(...s.a,z),q=project(...s.b,z);return `<line x1="${p[0]}" y1="${p[1]}" x2="${q[0]}" y2="${q[1]}" stroke="${stroke}"/>`}).join('');
  }
  function txt(x,y,z,text,size=10,fill='#243B5A',weight=400){const p=project(x,y,z);return`<text x="${p[0]}" y="${p[1]}" font-size="${size}" fill="${fill}" opacity=".62" text-anchor="middle" font-weight="${weight}" pointer-events="none">${esc(text)}</text>`}
+ // 뚫린 면은 바탕색으로 실선을 지운 뒤 점선을 그립니다(난간은 긴 점선).
+ function openMarks(room,x,y,w,d,z,under,wide,thin){
+  const ends={n:[[x,y],[x+w,y]],s:[[x,y+d],[x+w,y+d]],w:[[x,y],[x,y+d]],e:[[x+w,y],[x+w,y+d]]};
+  return Object.entries(room.open).map(([side,kind])=>{const [p,q]=ends[side].map(a=>project(...a,z)),line=(color,width,dash)=>`<line x1="${p[0]}" y1="${p[1]}" x2="${q[0]}" y2="${q[1]}" stroke="${color}" stroke-width="${width}"${dash?` stroke-dasharray="${dash}"`:''}/>`;return `<g data-open="${esc(side)}" data-open-kind="${esc(kind)}">${line(under,wide)}${line('#33465f',thin,kind==='rail'?'10 4':'4 4')}</g>`}).join('');
+ }
  let spaceLabelIndex=0;
  function spaceLabel(x,y,w,d,z,name){
   const corners=[[x,y,z],[x+w,y,z],[x+w,y+d,z],[x,y+d,z]].map(p=>project(...p));
@@ -339,6 +346,7 @@ if(room.type==='door'){
 }else if(rf!==ROOF){rs=`<g data-room-surface="flat">${poly([[x,y,rz],[x+w,y,rz],[x+w,y+d,rz],[x,y+d,rz]],ROOM_TYPES[room.type].color,'#A8B8CE')}</g>`;}
 else rs=box(x,y,w,d,rz,mode===2?0:16,ROOM_TYPES[room.type].color);
 if(room.stand&&room.type!=='door'){const across=room.stand==='n'||room.stand==='s',deep=Math.min(4,(across?d:w)*.3),sz=rz+(rf===ROOF&&mode===3?16.2:.2);for(let i=0;i<3;i++){const t=deep*(i+.5)/3,q=across?{x,y:room.stand==='n'?y+t:y+d-t,w,d:deep/8}:{x:room.stand==='w'?x+t:x+w-t,y,w:deep/8,d};rs+=`<g data-stand="${room.stand}">${poly([[q.x,q.y,sz],[q.x+q.w,q.y,sz],[q.x+q.w,q.y+q.d,sz],[q.x,q.y+q.d,sz]],'#71839b','#71839b')}</g>`}}
+if(room.open&&room.type!=='door')rs+=openMarks(room,x,y,w,d,rz+(rf===ROOF&&mode===3?16.2:.2),ROOM_TYPES[room.type].color,4,2.5);
 if(!ghost&&$('labels').checked&&(floor!=='all'||rf===ROOF)){rs+=spaceLabel(x,y,w,d,room.type==='door'?(mode===2?1:(rf===ROOF?Math.max(...b.fs)*21+2:z)+h+2):rz+(rf===ROOF&&mode===3?17:1),room.name)}s+=`<g data-room="${esc(room.id)}" data-room-building="${interiorPartId(b)}" data-room-floor="${rf}" style="cursor:${interiorSession&&mode===2?'move':'inherit'}"><title>${esc(room.name)}</title>${rs}</g>`;}}}
  if(!ghost&&f<0&&mode===3){s+=`<g data-basement-reference="${b.id}">`;for(const [x,y] of [[b.x,b.y],[b.x+b.w,b.y],[b.x+b.w,b.y+b.d],[b.x,b.y+b.d]]){const a=project(x,y,0),p=project(x,y,z);s+=`<line x1="${a[0]}" y1="${a[1]}" x2="${p[0]}" y2="${p[1]}" stroke="#547495" stroke-dasharray="3 2"/>`;}s+=shapeLine(b,0,'#547495')+'</g>';}
  s=`<g data-part="${entries.indexOf(b)}" data-building="${b.id}" data-level="${f}" data-ghost="${ghost}" opacity="${ghost?.4:1}"${ghost?' pointer-events="none" aria-hidden="true"':''}>${s}</g>`;bodies.push({ghost,depth:b.x*Math.sin(angle)+b.y*Math.cos(angle)+f*.01,s});}
@@ -348,7 +356,7 @@ if(!ghost&&$('labels').checked&&(floor!=='all'||rf===ROOF)){rs+=spaceLabel(x,y,w
  if(mode===2&&$('labels').checked){if(!(+floor<0))for(const l of connLabels()){out+=txt(l.x,l.y,0,l.title,10);out+=txt(l.x,l.y+3,0,'연결통로',9);}out+=txt(SITE.x+SITE.w/2,SITE.y+2,0,'N · 북',12,'#243B5A',600);out+=txt(SITE.x+SITE.w/2,SITE.y+SITE.d-.5,0,'S · 남',12,'#243B5A',600)}
  if($('markers').checked||draft){let arr=filtered().filter(c=>c.x!==null&&(floor!=='all'||!(c.f<0)));if(draft)arr=arr.filter(c=>c.id!==draft.id);if(draft&&draft.x!==null)arr.push(draft);for(const c of arr){const z=mode===2?0:elevation(c),p=project(c.x,c.y,z),active=draft?.id===c.id,co=cameraColor(c,active);if(($('coverage').checked||active)&&c.angle!==null){const a=c.angle*Math.PI/180,half=(c.fov??70)*Math.PI/360,len=c.range??6,points=[[c.x,c.y,z]];for(let i=0;i<=32;i++){const t=a-half+2*half*i/32;points.push([c.x+len*Math.sin(t),c.y-len*Math.cos(t),z])}out+=`<g data-cone="${esc(c.id)}">${poly(points,co,co,.24)}</g>`;if(active){const tip=t=>project(c.x+len*Math.sin(t),c.y-len*Math.cos(t),z),k=1/($('scene').getScreenCTM?.()?.a||1),spots=aimSpots(p,tip(a),tip(a-half),tip(a+half),k);aimOut+=`<line x1="${p[0]}" y1="${p[1]}" x2="${spots.dir[0]}" y2="${spots.dir[1]}" stroke="${co}" stroke-width="${2*k}" stroke-dasharray="${4*k} ${3*k}" pointer-events="none"/>`+Object.entries(AIM_HANDLES).map(([key,[mark,title]])=>{const [x,y]=spots[key];return `<g data-aim-handle="${key}" style="cursor:grab"><title>${title}</title><circle cx="${x}" cy="${y}" r="${20*k}" fill="transparent"/><circle cx="${x}" cy="${y}" r="${12*k}" fill="white" stroke="${co}" stroke-width="${3*k}"/><text x="${x}" y="${y+5*k}" text-anchor="middle" font-size="${14*k}" font-weight="700" fill="${co}" pointer-events="none">${mark}</text></g>`}).join('')}}const r=active?12:($('numbers').checked?9:6);out+=`<g data-camera="${esc(c.id)}" tabindex="0" role="button" aria-label="${c.number}번 ${esc(c.name)} ${floorName(c.f)}" style="cursor:${draft?'move':'pointer'}"><title>${c.number}번 · ${esc(c.name)} · ${floorName(c.f)}</title><circle cx="${p[0]}" cy="${p[1]}" r="${r+3}" fill="white" opacity=".65"/><circle cx="${p[0]}" cy="${p[1]}" r="${r}" fill="${co}" stroke="white" stroke-width="1.5"/>${$('numbers').checked||active?`<text x="${p[0]}" y="${p[1]+3}" text-anchor="middle" fill="white" font-size="8" font-weight="600" pointer-events="none">${c.number}</text>`:''}</g>`}}
  if(interiorSession&&mode===2){const b=interiorBuilding();out+=shapeLine(b,0,roomDrawing==='door'?'#f59e0b':'#7c9bbb');}
- if(interiorSession&&interiorSelection){const b=interiorBuilding(),r=roomsFor(interiorPartId(b),+floor).find(r=>r.id===interiorSelection);if(r){const at=r.type==='door'&&b.pieces?doorRect(b,r):r,x=b.x+b.w*at.x/100,y=b.y+b.d*at.y/100,w=b.w*at.w/100,d=b.d*at.d/100,z=mode===2?0:(+floor<0?+floor*21+19:+floor===ROOF?Math.max(...b.fs)*21+18:(+floor-1)*21+18),h=project(x+w,y+d,z);out+=`<g class="layout-outline" pointer-events="none">${poly([[x,y,z],[x+w,y,z],[x+w,y+d,z],[x,y+d,z]],'none','#176bdf')}</g>`;if(mode===2&&r.type==='door'){const door=attachedDoor(r),horizontal=['n','s'].includes(door.wall);for(const [end,v] of [['start',door.offset-door.span/2],['end',door.offset+door.span/2]]){const edge=b.pieces?doorEdge(b,door):null,px=edge!==null&&!horizontal?edge:b.x+b.w*(horizontal?v:door.wall==='w'?0:100)/100,py=edge!==null&&horizontal?edge:b.y+b.d*(horizontal?(door.wall==='n'?0:100):v)/100,p=project(px,py);out+=`<rect data-room-resize="${end}" x="${p[0]-7}" y="${p[1]-7}" width="14" height="14" rx="3" fill="white" stroke="#2563eb" stroke-width="3" style="cursor:${horizontal?'ew':'ns'}-resize"><title>문 폭 조절</title></rect>`;}}else if(mode===2){const a=project(x,y),c=project(x+w,y+d),left=a[0],top=a[1],width=c[0]-left,height=c[1]-top;
+ if(interiorSession&&interiorSelection){const b=interiorBuilding(),r=roomsFor(interiorPartId(b),+floor).find(r=>r.id===interiorSelection);if(r){const at=r.type==='door'&&b.pieces?doorRect(b,r):r,x=b.x+b.w*at.x/100,y=b.y+b.d*at.y/100,w=b.w*at.w/100,d=b.d*at.d/100,z=mode===2?0:(+floor<0?+floor*21+19:+floor===ROOF?Math.max(...b.fs)*21+18:(+floor-1)*21+18),h=project(x+w,y+d,z);out+=`<g class="layout-outline" pointer-events="none">${poly([[x,y,z],[x+w,y,z],[x+w,y+d,z],[x,y+d,z]],'none','#176bdf')}</g>`;if(r.open&&r.type!=='door')out+=`<g pointer-events="none">${openMarks(r,x,y,w,d,z,'#fff',8,4)}</g>`;if(mode===2&&r.type==='door'){const door=attachedDoor(r),horizontal=['n','s'].includes(door.wall);for(const [end,v] of [['start',door.offset-door.span/2],['end',door.offset+door.span/2]]){const edge=b.pieces?doorEdge(b,door):null,px=edge!==null&&!horizontal?edge:b.x+b.w*(horizontal?v:door.wall==='w'?0:100)/100,py=edge!==null&&horizontal?edge:b.y+b.d*(horizontal?(door.wall==='n'?0:100):v)/100,p=project(px,py);out+=`<rect data-room-resize="${end}" x="${p[0]-7}" y="${p[1]-7}" width="14" height="14" rx="3" fill="white" stroke="#2563eb" stroke-width="3" style="cursor:${horizontal?'ew':'ns'}-resize"><title>문 폭 조절</title></rect>`;}}else if(mode===2){const a=project(x,y),c=project(x+w,y+d),left=a[0],top=a[1],width=c[0]-left,height=c[1]-top;
 for(const [dir,x1,y1,x2,y2] of [['n',left,top,left+width,top],['s',left,top+height,left+width,top+height],['w',left,top,left,top+height],['e',left+width,top,left+width,top+height]])out+=`<line data-room-resize="${dir}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="transparent" stroke-width="14" style="cursor:${dir==='n'||dir==='s'?'ns':'ew'}-resize"/>`;
 for(const [dir,px,py] of [['nw',left,top],['n',left+width/2,top],['ne',left+width,top],['e',left+width,top+height/2],['se',left+width,top+height],['s',left+width/2,top+height],['sw',left,top+height],['w',left,top+height/2]])out+=`<rect data-room-resize="${dir}" x="${px-6}" y="${py-6}" width="12" height="12" rx="2" fill="white" stroke="#2563eb" stroke-width="2" style="cursor:${dir==='n'||dir==='s'?'ns':dir==='e'||dir==='w'?'ew':dir==='ne'||dir==='sw'?'nesw':'nwse'}-resize"><title>공간 크기 조절</title></rect>`;
 };}}
@@ -512,7 +520,7 @@ function syncRoomFields(){
  $('roomSelect').innerHTML=rs.length?rs.map(r=>`<option value="${esc(r.id)}">${esc(r.name)} · ${ROOM_TYPES[r.type].name}</option>`).join(''):'<option value="">공간 없음 — 새 공간을 추가하세요</option>';
  $('roomSelect').value=interiorSelection??'';const r=rs.find(r=>r.id===interiorSelection);
  for(const id of ['roomName','roomType','roomx','roomy','roomw','roomd','roomApply','roomDelete'])$(id).disabled=!r;
- $('roomName').value=r?.name??'';$('roomType').value=r?.type??'classroom';syncRoomShape(r);for(const k of ['x','y','w','d'])$('room'+k).value=r?Math.round(r[k]*100)/100:'';
+ $('roomName').value=r?.name??'';$('roomType').value=r?.type??'classroom';syncRoomShape(r);syncRoomOpen(r);for(const k of ['x','y','w','d'])$('room'+k).value=r?Math.round(r[k]*100)/100:'';
  $('doorControls').hidden=r?.type!=='door';if(r?.type==='door'){const d=attachedDoor(r);$('doorWall').value=d.wall;$('doorSpan').value=d.span;$('doorSpanValue').textContent=Math.round(d.span*10)/10+'% (벽 길이 기준)';for(const k of ['x','y','w','d'])$('room'+k).disabled=true;}
  $('roomError').textContent='';interiorDirty=false;
 }
@@ -522,6 +530,11 @@ function syncRoomShape(r){
  $('roomShape').hidden=!show;$('roomTall').checked=!!r?.tall;$('roomStand').value=r?.stand??'';
  $('roomShapeNote').textContent=show&&r.tall?(partFloors(b).includes(upperFloor(+floor))?`${floorName(upperFloor(+floor))}의 같은 자리는 바닥 없이 트입니다.`:'위층이 없어 지금은 한 층 높이로 보입니다. 「구조 편집」에서 층을 올리세요.'):'';
 }
+// 「뚫린 면」은 출입문이 아닌 모든 공간(통로·옥상 포함)에 있습니다.
+function syncRoomOpen(r){
+ $('roomOpen').hidden=!r||r.type==='door';
+ for(const s of OPEN_SIDES)$('roomOpen'+s.toUpperCase()).value=r?.open?.[s]??'';
+}
 function enterRoomFloor(bid,f){
  roomDrawing=false;
  const b=interiorPart(bid);if(!b||b.deleted)return;interiorTarget=bid;const fs=bid.startsWith('conn-')?b.fs:[...basementList(b),...b.fs,ROOF];
@@ -529,7 +542,7 @@ function enterRoomFloor(bid,f){
  $('roomFloor').innerHTML=fs.map(v=>`<option value="${v}">${floorName(v)}</option>`).join('');$('roomFloor').value=floor;interiorSelection=null;syncRoomFields();render();
 }
 function updateRoom(next){
- if(next.type==='door'){next=attachedDoor(next);delete next.tall;delete next.stand}else{delete next.wall;delete next.offset;delete next.span;}
+ if(next.type==='door'){next=attachedDoor(next);delete next.tall;delete next.stand;delete next.open}else{delete next.wall;delete next.offset;delete next.span;}
  if(!validRoom(next)){$('roomError').textContent='공간 이름과 종류를 확인하세요. 크기는 1% 이상이어야 하며 건물 경계(0~100%)를 벗어날 수 없습니다.';return false}
  const rs=clone(currentRooms()),i=rs.findIndex(r=>r.id===next.id);if(i<0)return false;
  const why=tallConflict(interiorBuilding(),+floor,next);if(why){$('roomError').textContent=why;return false}
@@ -541,7 +554,7 @@ function updateRoom(next){
 function applyRoomInputs(){
  if(!interiorDirty)return true;if(!$('roomForm').reportValidity())return false;
  const old=currentRooms().find(r=>r.id===interiorSelection);if(!old)return true;
- const r={...old,name:$('roomName').value.trim(),type:$('roomType').value};if(!$('roomShape').hidden){if($('roomTall').checked)r.tall=true;else delete r.tall;if($('roomStand').value)r.stand=$('roomStand').value;else delete r.stand}if(r.type==='door')return updateRoom(attachedDoor({...r,...(old.type==='door'?{wall:$('doorWall').value,span:+$('doorSpan').value}:{})}));for(const k of ['x','y','w','d'])r[k]=+$('room'+k).value;return updateRoom(r);
+ const r={...old,name:$('roomName').value.trim(),type:$('roomType').value};if(!$('roomShape').hidden){if($('roomTall').checked)r.tall=true;else delete r.tall;if($('roomStand').value)r.stand=$('roomStand').value;else delete r.stand}if(!$('roomOpen').hidden){const open={};for(const s of OPEN_SIDES){const v=$('roomOpen'+s.toUpperCase()).value;if(v)open[s]=v}if(Object.keys(open).length)r.open=open;else delete r.open}if(r.type==='door')return updateRoom(attachedDoor({...r,...(old.type==='door'?{wall:$('doorWall').value,span:+$('doorSpan').value}:{})}));for(const k of ['x','y','w','d'])r[k]=+$('room'+k).value;return updateRoom(r);
 }
 function roomPoint(e){const b=interiorBuilding(),p=pointerWorld(e);return {x:(p.x-b.x)/b.w*100,y:(p.y-b.y)/b.d*100}}
 // 누른 자리(%)에서 각 방향의 바깥벽까지 거리(%).
@@ -583,6 +596,8 @@ $('roomFloor').onchange=()=>{const f=$('roomFloor').value;if(!applyRoomInputs())
 $('roomSelect').onchange=()=>{const id=$('roomSelect').value;if(!applyRoomInputs()){$('roomSelect').value=interiorSelection;return}interiorSelection=id;syncRoomFields();draw()};
 for(const id of ['roomName','roomType','roomx','roomy','roomw','roomd'])$(id).oninput=()=>{interiorDirty=true};
 for(const id of ['roomTall','roomStand'])$(id).onchange=()=>{interiorDirty=true;const done=applyRoomInputs(),why=$('roomError').textContent;syncRoomFields();if(!done)$('roomError').textContent=why};
+// 뚫린 면은 적용에 실패하면 입력 중인 이름·크기를 그대로 둡니다.
+for(const id of ['roomOpenN','roomOpenS','roomOpenW','roomOpenE'])$(id).onchange=()=>{interiorDirty=true;if(applyRoomInputs())syncRoomFields()};
 $('roomApply').onclick=()=>{if(applyRoomInputs()){syncRoomFields();toast('실내 미리보기에 반영했습니다.')}};
 $('roomAdd').onclick=()=>{if(!applyRoomInputs())return;if(currentRooms().length>=100)return toast('한 층에 최대 100개 공간을 추가할 수 있습니다.');roomDrawing=$('roomAddType').value==='door'?'door':true;mode=2;render();$('hint').textContent=roomDrawing==='door'?'출입구를 부착할 건물 외곽선을 클릭하세요.':'건물 안에서 대각선으로 드래그해 새 공간을 그리세요.';};
 $('attachDoor').onclick=()=>{if(!interiorSession||!requireEditor()||!applyRoomInputs())return;if(currentRooms().length>=100)return toast('한 층에 최대 100개 공간을 추가할 수 있습니다.');roomDrawing='door';mode=2;render();$('hint').textContent='출입구를 부착할 건물 외곽선을 클릭하세요.';};
