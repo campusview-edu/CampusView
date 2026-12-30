@@ -145,7 +145,7 @@ class OpenPlacing(unittest.TestCase):
     def test_an_outside_camera_cannot_be_put_where_the_wall_was_removed(self):
         out = run_node(PLACE)
         self.assertEqual(out['shut'], ['wall', False, False, 'wall'])
-        self.assertEqual(out['open'], [None, True, True, 'wall'])
+        self.assertEqual(out['open'], [None, True, True, None])    # 2층 벽을 눌러도 카메라는 뚫린 1층 높이에 달린다
 
 
 @unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 입체 3D 시험을 건너뜁니다.')
@@ -204,6 +204,130 @@ keepOpenFaces(interiors, () => [{ id: 'a', name: '통로', open: { w: 'posts' } 
 console.log(JSON.stringify(interiors['main:1'].map(r => r.open || null)));
 """)
         self.assertEqual(out, [{'w': 'posts'}, None])
+
+
+# 리뷰에서 나온 경우들: 실외 CCTV의 실제 렌더 높이, 단면·층 벌리기의 기둥, 앞쪽 지우기, ㄱ자 구간, 주차장, 덤불·지형 재생성.
+REVIEW = SCENE + r"""
+globalThis.floor = 'all';
+const M = load3d(), S = M.stride, out = {}, FH = 3.6;
+const verts = a => { const v = []; for (let i = 0; i < a.length; i += S) v.push(a.slice(i, i + 3)); return v; };
+const span = (v, k) => v.length ? [Math.min(...v.map(p => p[k])), Math.max(...v.map(p => p[k]))] : null;
+const near = v => +v.toFixed(3);
+const site = (buildings, interiors) => { setStructure({ buildings, connections: [], facilities: [] }); setInteriors(interiors); };
+const hall = (extra = {}) => ({ id: 'p', name: '통로', type: 'corridor', x: 0, y: 0, w: 40, d: 100, ...extra });
+
+// 1) 2층 외벽을 눌러도 실외 CCTV는 1층 높이(3.2m)에 달리므로 1층이 뚫렸으면 막는다
+const main = { id: 'main', x: 40, y: 20, w: 30, d: 14, fs: [1, 2] };
+site([main], { 'main:1': [hall({ open: { w: 'posts' } })], 'main:2': [] });
+M.open();
+const view = y => ({ yaw: -Math.PI / 2, pitch: 0, dist: 20, tx: 40, ty: y, tz: 27 });
+const up = M.placeAt(view(5.4), 0, 0, 1, 'cctv', 'auto');
+out.upper = [up.mount || null, !!up.blocked, !!up.gap];
+// 전에 1층 서쪽 바깥벽에 붙인 CCTV
+const cam = { id: 'c', number: 1, b: 'main', f: 0, x: 39.7, y: 27, mount: 'wall', angle: 270 };
+const picture = () => { const at = M.camPoint(cam), v = verts(M.mountOf(cam)); return { at: [near(at.x), near(at.y)], y: span(v, 1).map(near), x: span(v, 0).map(near) }; };
+out.hung = picture();
+site([main], { 'main:1': [hall()], 'main:2': [] });
+out.onWall = picture();
+// 실내: 뚫린 면에 붙였던 CCTV는 천장에 매단다
+site([main], { 'main:1': [hall({ open: { w: 'posts' } })], 'main:2': [] });
+out.indoor = span(verts(M.mountOf({ ...cam, f: 1, x: 40.14 })), 1).map(near);
+
+// 2) 두 층 높이 실: 단면(low)에도 위층까지 기둥
+const tall = { id: 'main', x: 20, y: 20, w: 40, d: 12, fs: [1, 2, 3] };
+site([tall], { 'main:1': [{ id: 'h', name: '강당', type: 'other', x: 0, y: 0, w: 50, d: 100, tall: true, open: { w: 'posts' } }], 'main:2': [], 'main:3': [] });
+const column = (f, key) => span(verts(M.partGeo(tall, false).floors.find(x => x.f === f)[key].a).filter(p => p[0] < 20.29), 1).map(near);
+out.tallLow = [column(1, 'low'), column(2, 'low')];
+
+// 3) 실 들여다보기: 앞쪽이 뚫린 면이면 기둥 두께까지 지운다(카메라는 동쪽)
+const cutAt = open => { const b = { id: 'main', x: 20, y: 20, w: 40, d: 12, fs: [1, 2] }, r = { id: 'a', ...(open ? { open: { e: 'posts' } } : {}) }, q = { x: 20, z: 20, w: 10, d: 12 }; const c = M.roomCut({ b, f: 1, r, q, high: false }, Math.PI / 2, 1).Q; return near(c[0] * 30 - c[1]); };
+out.cut = [cutAt(false), cutAt(true)];
+
+// 4) ㄱ자: 서쪽 면이 바깥벽(z 20~32)과 안쪽(z 32~38)에 걸친 실
+const ell = { id: 'ell', x: 20, y: 20, w: 40, d: 32, fs: [1, 2], pieces: [{ x: 0, y: 0, w: 100, d: 37.5 }, { x: 50, y: 37.5, w: 50, d: 62.5 }] };
+site([ell], { 'ell:1': [{ id: 'a', name: '통로', type: 'corridor', x: 0, y: 0, w: 25, d: 37.5, open: { s: 'posts' } }], 'ell:2': [] });
+const south = verts(M.partGeo(ell, false).floors[0].full.a);
+out.ellSouth = span(south, 2).map(near);
+// 가로획 아랫변(z 32)이 서쪽 절반은 바깥벽, 동쪽 절반은 안쪽(세로획과의 경계)
+site([ell], { 'ell:1': [{ id: 'a', name: '통로', type: 'corridor', x: 25, y: 0, w: 50, d: 37.5, open: { s: 'posts' } }], 'ell:2': [] });
+const half = verts(M.partGeo(ell, false).floors[0].full.a);
+const zs = (x0, x1) => [...new Set(half.filter(p => p[0] > x0 && p[0] < x1).map(p => near(p[2])))].sort();
+out.ellParts = [zs(29.5, 39), zs(41, 49.5)];
+
+// 6) 트인 주차장(지하1층)의 두 층 높이 실: 아래층과 1층의 기둥 자리가 같다
+const park = { id: 'main', x: 20, y: 20, w: 40, d: 12, fs: [1], bf: 1, z: 3.6, park: true };
+site([park], { 'main:-1': [{ id: 'h', name: '창고', type: 'other', x: 0, y: 0, w: 50, d: 100, tall: true, open: { w: 'posts' } }], 'main:1': [] });
+const pg = M.partGeo(park, false), west = f => span(verts(pg.floors.find(x => x.f === f).full.a).filter(p => p[0] < 20.2 && p[1] > (f < 0 ? 0 : 3.3)), 0).map(near);
+out.park = [west(-1), west(1)];
+
+// 7) 높인 1층·드러난 지하층의 뚫린 남쪽 면 앞에는 덤불이 없다
+const bushes = (b, f, open) => {
+  site([b], { ['main:' + f]: [hall(open ? { open: { s: 'posts' } } : {})] });
+  return verts(M.groundGeo(false).a).filter(p => p[0] > 40.5 && p[0] < 51.5 && p[2] > 34.6 && p[2] < 35.7 && p[1] > .1 && p[1] < 1.2).length;
+};
+const raised = { ...main, z: 3.6 }, sunk = { ...main, z: 3.6, bf: 1 };
+out.bushes = [[bushes(raised, 1, false) > 0, bushes(raised, 1, true)], [bushes(sunk, -1, false) > 0, bushes(sunk, -1, true)]];
+
+// 8) 지형은 남쪽 뚫린 자리가 바뀔 때만 다시 만든다(지형이 가장 큰 덩어리)
+const sizes = [], upload = gl.bufferData;
+const gl2 = new Proxy(gl, { get: (t, k) => k === 'bufferData' ? (...a) => { sizes.push(a[1].length); } : t[k] });
+els.gl3d = el('gl3d'); els.gl3d.getContext = () => gl2;
+const N = load3d(), rooms = (name, open) => ({ 'main:1': [hall({ name, ...(open ? { open } : {}) })] });
+site([main], rooms('통로', { s: 'posts' })); N.open();
+const ground = Math.max(...sizes), rebuilt = v => { sizes.length = 0; setInteriors(v); N.sync(); return sizes.some(n => n > ground * .8); };
+out.ground = [rebuilt(rooms('새 이름', { s: 'posts' })), rebuilt(rooms('새 이름', { s: 'posts', n: 'rail' })), rebuilt(rooms('새 이름', { n: 'rail' }))];
+console.log(JSON.stringify(out));
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 입체 3D 시험을 건너뜁니다.')
+class OpenReview(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.out = run_node(REVIEW)
+
+    def test_an_outside_camera_never_hangs_in_the_open_floor(self):
+        o = self.out
+        self.assertEqual(o['upper'], [None, True, True])
+        # 붙였던 벽이 있으면 3.2m에 받침대, 뚫리면 벽선 안쪽으로 들어가 천장(3.25m)에 닿는다
+        self.assertEqual(o['onWall']['at'], [39.7, 3.2])
+        self.assertLessEqual(o['onWall']['x'][0], 39.7)
+        self.assertGreater(o['hung']['at'][0], 40)
+        self.assertGreater(o['hung']['x'][0], 39.6)   # 몸체 앞머리만 벽선을 살짝 넘는다
+        self.assertGreaterEqual(o['hung']['y'][1], 3.25)
+        self.assertGreater(o['hung']['y'][0], 2.9)
+        self.assertGreaterEqual(o['indoor'][1], 3.25)
+
+    def test_two_storey_posts_stay_in_the_cut_and_spread_views(self):
+        low1, low2 = self.out['tallLow']
+        self.assertEqual(low1[1], 3.25)
+        self.assertEqual(low2, [3.25, 6.85])
+
+    def test_the_front_cut_of_a_room_reaches_past_its_posts(self):
+        shut, open_ = self.out['cut']
+        self.assertAlmostEqual(shut, .09, places=3)
+        self.assertGreater(open_, .13)
+
+    def test_a_shaped_building_places_each_part_of_a_face_on_its_own_line(self):
+        o = self.out
+        self.assertEqual(o['ellSouth'], [31.72, 31.98])     # 전부 바깥벽인 면: 벽 두께 가운데
+        outer, inner = o['ellParts']
+        self.assertEqual(outer, [31.72, 31.98])
+        self.assertEqual(inner, [31.87, 32.13])             # 안쪽 구간: 경계선 위
+
+    def test_parking_posts_line_up_across_the_two_floors(self):
+        lower, upper = self.out['park']
+        self.assertEqual(lower, upper)
+
+    def test_no_shrubs_before_a_raised_or_exposed_open_face(self):
+        self.assertEqual(self.out['bushes'], [[True, 0], [True, 0]])
+
+    def test_the_ground_is_rebuilt_only_when_a_south_passage_changes(self):
+        self.assertEqual(self.out['ground'], [False, False, True])
+
+    def test_remounting_reports_where_the_camera_really_went(self):
+        place = (REPO / 'app/web/place.js').read_text(encoding='utf-8')
+        self.assertIn('say(next.mount === S.how ?', place)
 
 
 if __name__ == '__main__':
