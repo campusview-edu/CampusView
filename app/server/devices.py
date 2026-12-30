@@ -142,7 +142,9 @@ ASSET_FIELDS = {'name': 60, 'kind': 20, 'model': 120, 'serial': 300, 'owner': 60
                 'host': 60, 'os': 60}      # PC 이름, 윈도우 버전: filled in by the tray program (pcs.py)
 ASSET_KEYS = (*ASSET_FIELDS, 'qty', 'f', 'x', 'y')
 # Fields only an administrator receives (network/inventory details).
-PRIVATE = {'printers': ('ip', 'mac', 'serial', 'driverInf'), 'assets': ('ip', 'serial', 'host', 'os')}
+# Who sent a printer from the tray program. Kept through edits and imports; only an administrator receives it.
+ORIGIN = ('source', 'sentBy', 'sentStaff', 'sentDevice')
+PRIVATE = {'printers': ('ip', 'mac', 'serial', 'driverInf', *ORIGIN), 'assets': ('ip', 'serial', 'host', 'os')}
 HISTORY_FIELDS = ('kind', 'name', 'qty', 'status', 'owner', 'mgmtNo', 'acquired', 'model', 'spec', 'serial', 'ip', 'host', 'os',
                   'b', 'f', 'room', 'category', 'note')
 _CTRL_TEXT = re.compile(r'[\x00-\x1f\x7f]')
@@ -285,6 +287,74 @@ def seat_rooms(db):
 def find(db, pid):
     r = db.execute('SELECT * FROM printers WHERE id=?', (pid,)).fetchone()
     return {**json.loads(r['payload']), 'id': r['id']} if r else None
+
+
+# ------------------------------------------- printers sent by the tray program
+# No administrator approves these and other teachers run [연결하기] on them, so little is taken: name, private IPv4,
+# driver name, MAC. Never a driver INF path, and nothing already in the list is changed.
+TRAY_USER = '알림 프로그램'            # updatedBy is public: the teacher's name goes into the private sentBy instead
+SENT_LIMIT = 20                       # one request
+SENDER_LIMIT = 30                     # printers one computer, or one teacher, may have in the list
+PRINTER_LIMIT = 2000                  # no tray adds beyond this
+SCHOOL_NETS = tuple(ipaddress.ip_network(n) for n in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
+_ANY_CTRL = re.compile(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]')
+
+
+def _found(raw):
+    if not isinstance(raw, dict):
+        raise ValueError('프린터 정보 형식이 올바르지 않습니다.')
+    got = {k: raw.get(k, '') for k in ('name', 'ip', 'driver', 'mac')}
+    if any(not isinstance(v, str) or len(v) > FIELDS[k] or _ANY_CTRL.search(v) for k, v in got.items()):
+        raise ValueError('프린터 정보가 너무 길거나 쓸 수 없는 글자가 있습니다.')
+    try:
+        ip = ipaddress.IPv4Address(got['ip'])
+    except ValueError:
+        ip = None
+    if ip is None or not any(ip in net for net in SCHOOL_NETS):
+        raise ValueError('학교 내부망(사설 IP) 프린터만 등록할 수 있습니다.')
+    return {**got, 'ipp': raw.get('ipp') is True}
+
+
+def add_found(db, found, place, sender, staff_id, device_id):
+    """Add the printers that are not in the list yet. The caller holds BEGIN IMMEDIATE, so two PCs cannot add one twice."""
+    have = rows(db)
+    ips = {r.get('ip') for r in have}
+    macs = {r.get('mac') for r in have if r.get('mac')}
+    names = {str(r.get('name', '')).casefold() for r in have}
+    sent = sum(1 for r in have if r.get('source') == 'tray' and (r.get('sentDevice') == device_id or r.get('sentStaff') == staff_id))
+    added = known = 0
+    skipped = []
+    for raw in found:
+        try:
+            item = clean({**_found(raw), **place})
+        except ValueError as e:
+            skipped.append(str(e))
+            continue
+        if item['mac'] in ('00:00:00:00:00:00', 'ff:ff:ff:ff:ff:ff'):
+            item['mac'] = ''
+        if item['ip'] in ips or item['mac'] and item['mac'] in macs:
+            known += 1
+            continue
+        if sent >= SENDER_LIMIT or len(have) + added >= PRINTER_LIMIT:
+            skipped.append('알림 프로그램으로 등록할 수 있는 프린터 수를 넘었습니다.')
+            continue
+        # [연결하기] takes a queue of the same name for this printer, so a second one of a name gets a number.
+        name, n = item['name'], 2
+        while item['name'].casefold() in names:
+            tail = f' ({n})'
+            item['name'], n = name[:FIELDS['name'] - len(tail)] + tail, n + 1
+        save(db, TRAY_USER, {**item, 'source': 'tray', 'sentBy': sender, 'sentStaff': staff_id, 'sentDevice': device_id})
+        ips.add(item['ip'])
+        names.add(item['name'].casefold())
+        if item['mac']:
+            macs.add(item['mac'])
+        added += 1
+        sent += 1
+    return {'added': added, 'known': known, 'skipped': skipped}
+
+
+def _origin(old):
+    return {k: old[k] for k in ORIGIN if k in old} if old else {}
 
 
 # ------------------------------------------------------------------- SNMP
@@ -792,7 +862,7 @@ def mutate(handler, db, path, data, session):
             item = clean(data)
             if any(r['ip'] == item['ip'] and r['id'] != pid for r in rows(db)):
                 return handler.fail(409, f'{item["ip"]}은(는) 이미 등록된 주소입니다.')
-            pid = save(db, user, item, pid)
+            pid = save(db, user, {**item, **_origin(pid and find(db, pid))}, pid)
             db.commit()
             return handler.reply(200, {'id': pid, 'printers': rows(db)})
         if path == '/api/devices/assets':
@@ -935,7 +1005,7 @@ def mutate(handler, db, path, data, session):
                     merged = {**item, **{k: v for k, v in old.items() if k in item and v not in ('', None)}}
                     merged['ipp'] = old.get('ipp') or item['ipp']
                 if old:
-                    save(db, user, clean(merged), old['id'])
+                    save(db, user, {**clean(merged), **_origin(old)}, old['id'])
                     updated += 1
                 else:
                     known[item['ip']] = {**item, 'id': save(db, user, item)}

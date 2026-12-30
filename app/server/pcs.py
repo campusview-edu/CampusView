@@ -8,7 +8,11 @@ If the ledger (정보화기기) has exactly one record with that 관리번호, i
 doubtful (no such number, several, a record that is no computer, a serial in that record that this PC does not report)
 waits for the administrator, who accepts it as a new or existing record, or drops it.
 
-Standard library only. Wired into server.py through bind(), initialize(), agent_get(), agent_post(), admin_get(), admin_post().
+The same window also adds the working network printers of this PC that the school list does not have yet
+(agent_printers(); the rules are in devices.add_found). No administrator approves those.
+
+Standard library only. Wired into server.py through bind(), initialize(), agent_get(), agent_post(), agent_printers(),
+admin_get(), admin_post().
 """
 import ipaddress
 import json
@@ -168,7 +172,8 @@ def agent_get(handler, db):
         return handler.fail(401, reminders.AGENT_OUT)
     if features.load(db)['assets'] == 'off':
         return handler.fail(404, NOT_USED)
-    return handler.reply(200, {'pc': describe(db, _row(db, d)), 'buildings': buildings(db)})
+    # 'printers' tells the tray to look for them; a server without this key never receives any.
+    return handler.reply(200, {'pc': describe(db, _row(db, d)), 'buildings': buildings(db), 'printers': features.load(db)['printers'] == 'on'})
 
 
 def agent_post(handler, db, data):
@@ -205,6 +210,25 @@ def agent_post(handler, db, data):
         db.rollback()
         return handler.fail(400, str(e))
     return handler.reply(200, {'pc': describe(db, _row(db, d))})
+
+
+def agent_printers(handler, db, data):
+    d = reminders._agent(handler, db)
+    if not d:
+        return handler.fail(401, reminders.AGENT_OUT)
+    if features.load(db)['printers'] == 'off':
+        return handler.fail(404, '이 학교는 프린터 기능을 쓰지 않습니다.')
+    try:
+        found = data.get('printers')
+        if not isinstance(found, list) or len(found) > devices.SENT_LIMIT:
+            raise ValueError(f'프린터는 한 번에 {devices.SENT_LIMIT}대까지 보낼 수 있습니다.')
+        db.execute('BEGIN IMMEDIATE')
+        out = devices.add_found(db, found, clean_place(db, data.get('place')), json.loads(d['payload'])['name'], d['staff_id'], d['id'])
+        db.commit()
+    except ValueError as e:
+        db.rollback()
+        return handler.fail(400, str(e))
+    return handler.reply(200, out)
 
 
 def _store(db, device_id, staff_id, info, mgmt_no, place, state, reason, asset_id):
