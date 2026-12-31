@@ -427,9 +427,10 @@ window.Map3D = (() => {
       const parts = sidesFor(q, all).map(([used, ew, at, rim], k) => {
         const lo = ew ? q.x : q.z, hi = lo + (ew ? q.w : q.d);
         if (!shell || all) return [[lo, hi, used ? at : rim]];
-        const i = ew ? 0 : 1, on = shell.filter(s => s.side === SIDES[k] && Math.abs(s.a[1 - i] - at) < .25).map(s => [Math.max(lo, Math.min(s.a[i], s.b[i])), Math.min(hi, Math.max(s.a[i], s.b[i]))]).filter(([u, v]) => v - u > .05).sort((p, q) => p[0] - q[0]), out = [];
-        let u = lo; for (const [v, w] of on) { if (v - u > .05) out.push([u, v, at]); out.push([v, w, at + (k % 2 ? -WALL : WALL) / 2]); u = w; }
-        if (hi - u > .05) out.push([u, hi, at]);
+        // 면이 아주 짧아도(서버가 받는 가장 작은 실) 구간이 하나는 남아야 모서리 자리를 정할 수 있습니다.
+        const i = ew ? 0 : 1, min = Math.min(.05, (hi - lo) / 2), on = shell.filter(s => s.side === SIDES[k] && Math.abs(s.a[1 - i] - at) < .25).map(s => [Math.max(lo, Math.min(s.a[i], s.b[i])), Math.min(hi, Math.max(s.a[i], s.b[i]))]).filter(([u, v]) => v - u > min).sort((p, q) => p[0] - q[0]), out = [];
+        let u = lo; for (const [v, w] of on) { if (v - u > min) out.push([u, v, at]); out.push([v, w, at + (k % 2 ? -WALL : WALL) / 2]); u = w; }
+        if (hi - u > min) out.push([u, hi, at]);
         return out;
       });
       SIDES.forEach((side, k) => {
@@ -497,15 +498,19 @@ window.Map3D = (() => {
       if (n < 1 || long < 2) continue;
       for (let i = 0; i <= n; i++) { const x = q.x + .5 + i * 2.5; for (const z of q.d >= 11 ? [q.z + .3 + long / 2, q.z + q.d - .3 - long / 2] : [q.z + .3 + long / 2]) base.box(x, y + .05, z, .12, .015, long, C.line); }
     }
+    for (const [x, z] of parkingPosts(b)) { full.box(x, y, z, COLUMN, FH - .35, COLUMN, C.trim); low.box(x, y, z, COLUMN, LOW, COLUMN, C.trim); }
+  }
+  const COLUMN = .45;
+  function parkingPosts(b) {
     const posts = [];
     for (const r of rectsOf(b)) {
       const nx = Math.max(1, Math.round(r.w / 8)), nz = Math.max(1, Math.round(r.d / 8));
       for (let i = 0; i <= nx; i++) for (let j = 0; j <= nz; j++) {
         const x = r.x + .3 + (r.w - .6) * i / nx, z = r.y + .3 + (r.d - .6) * j / nz;
         if (b.pieces && posts.some(p => Math.hypot(p[0] - x, p[1] - z) < 1)) continue; posts.push([x, z]);
-        full.box(x, y, z, .45, FH - .35, .45, C.trim); low.box(x, y, z, .45, LOW, .45, C.trim);
       }
     }
+    return posts;
   }
   // 이름이 「체육관」인 건물은 둥근 지붕을 얹습니다. 옥상 실을 따로 그렸거나 세 층이 넘으면 평지붕 그대로입니다.
   const rounded = (b, top) => !b.pieces && /체육관/.test(b.name || '') && top <= 3 && !roomsFor(partId(b), ROOF).length;
@@ -812,6 +817,16 @@ window.Map3D = (() => {
   const colorOf = c => { try { return cameraColor(c, false); } catch { return '#dc2626'; } };
   // 붙인 곳에 따른 높이(그 층 바닥에서 m). 붙인 곳이 없는 예전 자료는 지금까지의 자리 그대로입니다.
   const MOUNT_Y = { ceiling: 2.78, wall: 2.4, corner: 2.55, pole: 3.2 };
+  // 트인 층의 바깥선 s 위 자리 along(x 또는 z), 바닥에서 h 높이에 실제 면이 있는가: 주차장 기둥이나 실의 칸막이.
+  function solidAt(o, f, s, along, h) {
+    const i = s.n[0] ? 1 : 0, at = s.a[1 - i];
+    if (parkingPosts(o).some(p => Math.abs(p[1 - i] - at) < .31 && Math.abs(p[i] - along) <= COLUMN / 2)) return true;
+    return roomsFor(partId(o), f).some(r => {
+      if (r.type === 'door' || r.type === 'corridor' || /주차/.test(r.name || '') || r.open?.[s.side]) return false;
+      const q = rectOf(o, r), lo = i ? q.z : q.x, face = { n: q.z, s: q.z + q.d, w: q.x, e: q.x + q.w }[s.side];
+      return Math.abs(face - at) < .25 && along >= lo && along <= lo + (i ? q.d : q.w) && h < (isHigh(o, f, r, false) ? FH + PARTITION : PARTITION);
+    });
+  }
   // 바깥 법선이 n인 o의 바깥벽 가운데 (x, z) 뒤, 높이 y(절대)인 자리가 뚫려 있으면 그 층의 천장 높이, 아니면 null.
   function openWallAt(o, n, x, z, y) {
     const conn = CONNS.includes(o), low = v => (v < 0 ? v : v - 1) * FH, h = y - baseOf(o), f = [...(conn ? [] : basementList(o)), ...o.fs].find(v => h >= low(v) && h < low(v) + FH - .35);
@@ -819,14 +834,17 @@ window.Map3D = (() => {
     const open = outline(o).some(s => {
       if (s.n[0] !== n[0] || s.n[1] !== n[1]) return false;
       const i = s.n[0] ? 1 : 0, p = [x, z], out = (p[1 - i] - s.a[1 - i]) * s.n[1 - i], u = (p[i] - s.a[i]) * Math.sign(s.b[i] - s.a[i]);
-      return out > -.3 && out < .8 && openSpans(o, f, s, conn).some(([v, w]) => u > v && u < w);
+      if (!(out > -.3 && out < .8)) return false;
+      // 트인 주차장 층은 바깥벽을 세우지 않으므로, 기둥·칸막이가 없는 자리는 뚫린 면과 같습니다.
+      return openSpans(o, f, s, conn).some(([v, w]) => u > v && u < w) || openFloor(o, f) && u > -.5 && u < segLength(s) + .5 && !solidAt(o, f, s, p[i], h - low(f));
     });
     return open ? baseOf(o) + low(f) + FH - .35 : null;
   }
   // 실외 CCTV 둘레(0.8m 안)의 바깥벽. hang이 있으면 그 벽은 뚫려 있습니다.
+  // 조각 사각형의 변이 아니라 바깥선만 봅니다(조각의 이음매는 벽이 아닙니다). 거리가 같으면 n·s·w·e 순서입니다.
   function outWalls(c, y) {
-    const p = { x: c.x, z: c.y };
-    return [...BLDGS, ...CONNS].filter(live).flatMap(o => rectsOf(o).flatMap(r => sidesOf({ x: r.x, z: r.y, w: r.w, d: r.d }, true)(p).filter(s => s.u > -.5 && s.u < s.len + .5 && s.gap > -.05 && s.gap < .8).map(s => ({ ...s, hang: openWallAt(o, s.n, c.x, c.y, y) })))).sort((a, q) => a.gap - q.gap);
+    const p = [c.x, c.y], faces = o => outline(o).sort((a, q) => SIDES.indexOf(a.side) - SIDES.indexOf(q.side)).map(s => { const i = s.n[0] ? 1 : 0; return { n: s.n, gap: (p[1 - i] - s.a[1 - i]) * s.n[1 - i], u: p[i] - Math.min(s.a[i], s.b[i]), len: Math.abs(s.b[i] - s.a[i]) }; });
+    return [...BLDGS, ...CONNS].filter(live).flatMap(o => faces(o).filter(s => s.u > -.5 && s.u < s.len + .5 && s.gap > -.05 && s.gap < .8).map(s => ({ ...s, hang: openWallAt(o, s.n, c.x, c.y, y) }))).sort((a, q) => a.gap - q.gap);
   }
   const wallMount = c => c.mount === 'wall' || c.mount === 'corner';
   function camPoint(c) {

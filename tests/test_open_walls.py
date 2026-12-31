@@ -330,5 +330,90 @@ class OpenReview(unittest.TestCase):
         self.assertIn('say(next.mount === S.how ?', place)
 
 
+# 1.2.15 검토: 아주 얇은 실, ㄱ자 건물의 조각 이음매, 트인 주차장.
+SEAMS = SCENE + r"""
+globalThis.floor = 'all';
+const M = load3d(), S = M.stride, out = {};
+const near = v => +v.toFixed(3);
+const site = (buildings, interiors) => { setStructure({ buildings, connections: [], facilities: [] }); setInteriors(interiors); };
+const open = { n: 'posts', s: 'rail', w: 'posts', e: 'rail' };
+
+// 1) 조각 건물에서 한 변이 5cm 이하인 실(서버가 받는 값, 여기서는 4cm). 건물 모서리·바깥선·안쪽, 두 층 높이까지.
+const thin = { id: 'main', x: 20, y: 20, w: 4, d: 4, fs: [1, 2], pieces: [{ x: 0, y: 0, w: 100, d: 40 }, { x: 0, y: 40, w: 60, d: 60 }] };
+out.thrown = [];
+for (const [w, d] of [[50, 1], [1, 50], [1, 1]]) for (const x of [0, 30, 60 - w, 100 - w]) for (const y of [0, 20, 40 - d, 40, 100 - d]) {
+  site([thin], { 'main:1': [{ id: 'a', name: '틈', type: 'other', x, y, w, d, open, tall: true }], 'main:2': [] });
+  try { M.partGeo(thin, false); M.floorGeo(thin, 1, false); } catch (e) { out.thrown.push([x, y, w, d, e.message]); }
+}
+site([thin], { 'main:1': [{ id: 'a', name: '틈', type: 'other', x: 0, y: 0, w: 50, d: 1, open: { n: 'posts' } }], 'main:2': [] });
+out.thinPosts = M.partGeo(thin, false).floors[0].full.a.length > 0;
+
+// 2) ㄱ자: 동쪽 바깥벽(x 60)은 두 조각에 걸쳐 하나이고, z 32의 이음매는 벽이 아니다. 같은 바깥벽을 가진 직사각형과 같아야 한다.
+const ell = { id: 'main', x: 20, y: 20, w: 40, d: 32, fs: [1, 2], pieces: [{ x: 0, y: 0, w: 100, d: 37.5 }, { x: 60, y: 37.5, w: 40, d: 62.5 }] };
+const box = { id: 'main', x: 20, y: 20, w: 40, d: 32, fs: [1, 2] };
+const cam = (z, mount) => ({ id: 'c', number: 1, b: 'main', f: 0, x: 60.3, y: z, mount, angle: 90 });
+const shot = (b, c, extra) => { site([b], { 'main:1': extra || [], 'main:2': [] }); const at = M.camPoint(c); return { at: [near(at.x), near(at.z), at.hang === undefined ? null : near(at.hang)], g: M.mountOf(c).map(near) }; };
+const east = [{ id: 'e', name: '통로', type: 'corridor', x: 80, y: 0, w: 20, d: 100, open: { e: 'posts' } }];
+const cases = { corner: [32.2, 'corner'], phantom: [31.7, 'corner'], wall: [32.2, 'wall'] };
+out.seam = {}; out.seamOpen = {};
+for (const [k, [z, mount]] of Object.entries(cases)) {
+  out.seam[k] = JSON.stringify(shot(ell, cam(z, mount))) === JSON.stringify(shot(box, cam(z, mount)));
+  out.seamOpen[k] = shot(ell, cam(z, mount), east).at;
+}
+
+// 3) 트인 주차장(지하1층, 1층 높이 3.6m): 땅에서 3.2m의 실외 CCTV 자리에 벽이 없다. 기둥은 x 40.3, z 20.3·27·33.7.
+const park = { id: 'main', x: 40, y: 20, w: 30, d: 14, fs: [1, 2], bf: 1, z: 3.6, park: true };
+const west = z => ({ id: 'c', number: 1, b: 'main', f: 0, x: 39.7, y: z, mount: 'wall', angle: 270 });
+const hung = (b, z, rooms) => { site([b], { 'main:-1': rooms || [], 'main:1': [], 'main:2': [] }); const at = M.camPoint(west(z)); return [near(at.x), at.hang === undefined ? null : near(at.hang)]; };
+const plant = extra => [{ id: 'm', name: '기계실', type: 'other', x: 0, y: 0, w: 25, d: 100, ...extra }];
+out.park = {
+  gap: hung(park, 23), column: hung(park, 27), corner: hung(park, 33.7),
+  noPark: hung({ ...park, park: false }, 23), buried: hung({ ...park, z: 0 }, 23),
+  lowRoom: hung(park, 23, plant()), tallRoom: hung(park, 23, plant({ tall: true })), highFloor: hung({ ...park, z: 5 }, 23, plant()),
+  openRoom: hung({ ...park, z: 5 }, 23, plant({ open: { w: 'posts' } })),
+  parkingRoom: hung({ ...park, z: 5 }, 23, plant({ name: '주차장' })),
+};
+// 눌러서 놓기: 주차장 높이를 눌러도, 위층 벽을 눌러도 카메라가 갈 자리가 비었으면 막는다. 기둥 자리는 전처럼 붙는다.
+const place = (z, y) => { const hit = M.placeAt({ yaw: -Math.PI / 2, pitch: 0, dist: 20, tx: 40, ty: y, tz: z }, 0, 0, 1, 'cctv', 'auto'); return [hit.mount || null, !!hit.blocked, !!hit.gap]; };
+site([park], { 'main:-1': [], 'main:1': [], 'main:2': [] });
+M.open();
+out.clicks = [place(23, 1.8), place(23, 5.4), place(27, 1.8), place(27, 5.4)];
+console.log(JSON.stringify(out));
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node.js가 없어 입체 3D 시험을 건너뜁니다.')
+class OpenSeams(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.out = run_node(SEAMS)
+
+    def test_a_room_thinner_than_five_centimetres_does_not_stop_the_map(self):
+        self.assertEqual(self.out['thrown'], [])
+        self.assertTrue(self.out['thinPosts'])
+
+    def test_the_seam_between_pieces_is_not_a_wall_for_an_outside_camera(self):
+        self.assertEqual(self.out['seam'], {'corner': True, 'phantom': True, 'wall': True})
+        # 뚫린 동쪽 면이면 한 번만 안으로 들인다
+        self.assertEqual({k: v[0] for k, v in self.out['seamOpen'].items()}, {'corner': 59.85, 'phantom': 59.85, 'wall': 59.85})
+
+    def test_an_open_parking_floor_has_no_wall_except_its_columns_and_rooms(self):
+        p = self.out['park']
+        hung, mounted = [40.15, 3.25], [39.7, None]
+        self.assertEqual(p['gap'], hung)
+        for name in ('column', 'corner', 'noPark', 'buried', 'tallRoom', 'highFloor'):
+            self.assertEqual(p[name], mounted, name)
+        self.assertEqual(p['lowRoom'], hung)                      # 칸막이(2.9m)보다 카메라(3.2m)가 높다
+        self.assertEqual(p['openRoom'][0], 40.15)
+        self.assertEqual(p['parkingRoom'][0], 40.15)
+
+    def test_clicking_cannot_hang_a_camera_in_the_parking_floor(self):
+        gap, upper, column, above = self.out['clicks']
+        self.assertEqual(gap, [None, True, True])
+        self.assertEqual(upper, [None, True, True])
+        self.assertEqual(column, ['wall', False, False])
+        self.assertEqual(above, ['wall', False, False])
+
+
 if __name__ == '__main__':
     unittest.main()

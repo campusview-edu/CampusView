@@ -118,7 +118,7 @@ namespace CampusTray
         static bool Literal(string host) { IPAddress a; return IPAddress.TryParse(host, out a); }
 
         /// Wait this long at most. Never throws, and a task that fails, now or later, is not left unobserved.
-        static void Finish(Task[] tasks, int milliseconds) { Task.WhenAll(tasks).ContinueWith(t => { var seen = t.Exception; }).Wait(milliseconds); }
+        static void Finish(Task[] tasks, int milliseconds) { Task.WhenAll(tasks).ContinueWith(t => { var seen = t.Exception; }, TaskContinuationOptions.ExecuteSynchronously).Wait(milliseconds); }
 
         /// All names looked up at once, two seconds for the lot: one that no longer resolves must not use up the window's wait.
         static Dictionary<string, string> Resolve(IEnumerable<string> names)
@@ -163,37 +163,45 @@ namespace CampusTray
         }
 
         /// Which of these ports answer, tried together.
-        public static bool[] OpenPorts(string ip, int[] ports, int milliseconds)
+        public static bool[] OpenPorts(string ip, int[] ports, int milliseconds) { return Knock(new[] { ip }, ports, milliseconds)[0]; }
+
+        /// The same for several addresses under one wait, on this thread only. A connection reports back on a thread-pool
+        /// thread, so pool threads that sit waiting (there are as few as cores) would delay even a printer that answers at once.
+        static bool[][] Knock(string[] ips, int[] ports, int milliseconds)
         {
-            var address = IPAddress.Parse(ip);
             var clients = new List<TcpClient>();
             try
             {
-                var tries = ports.Select(port =>
+                var tries = ips.Select(ip => ports.Select(port =>
                 {
-                    var c = new TcpClient(AddressFamily.InterNetwork);
-                    clients.Add(c);
-                    return c.ConnectAsync(address, port);
-                }).ToArray();
-                Finish(tries, milliseconds);
-                return tries.Select(t => t.Status == TaskStatus.RanToCompletion).ToArray();
+                    try
+                    {
+                        var c = new TcpClient(AddressFamily.InterNetwork);
+                        clients.Add(c);
+                        return c.ConnectAsync(IPAddress.Parse(ip), port);
+                    }
+                    catch (Exception) { return null; }          // one that fails is only itself
+                }).ToArray()).ToArray();
+                Finish(tries.SelectMany(t => t).Where(t => t != null).ToArray(), milliseconds);
+                return tries.Select(one => one.Select(t => t != null && t.Status == TaskStatus.RanToCompletion).ToArray()).ToArray();
             }
             finally { foreach (var c in clients) c.Close(); }   // ends the ones still trying
         }
 
-        /// Try the printing ports of those Windows calls healthy, eight printers at a time. One that fails is only itself.
+        /// Try the printing ports of those Windows calls healthy, eight printers at a time.
         public static List<Printer> Check(List<Printer> found)
         {
-            Parallel.ForEach(found.Where(p => p.Ok).ToList(), new ParallelOptions { MaxDegreeOfParallelism = 8 }, p =>
+            var healthy = found.Where(p => p.Ok).ToList();
+            for (int at = 0; at < healthy.Count; at += 8)
             {
-                try
+                var some = healthy.Skip(at).Take(8).ToList();
+                var open = Knock(some.Select(p => p.Ip).ToArray(), Ports, 1500);
+                for (int i = 0; i < some.Count; i++)
                 {
-                    var open = OpenPorts(p.Ip, Ports, 1500);
-                    p.Ok = open.Any(o => o);
-                    p.Ipp = open[1];                            // 631
+                    some[i].Ok = open[i].Any(o => o);
+                    some[i].Ipp = open[i][1];                   // 631
                 }
-                catch (Exception) { p.Ok = false; }
-            });
+            }
             return found;
         }
 

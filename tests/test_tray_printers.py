@@ -445,6 +445,51 @@ class TrayWindow(unittest.TestCase):
             self.assertIn('PC 등록은 끝났습니다', text)
 
 
+# Printers that all answer at once, checked from a thread pool as small as a two-core PC's.
+FEW_CORES = r'''param($exe, $count, $out)
+$ErrorActionPreference = 'Stop'
+$asm = [Reflection.Assembly]::LoadFrom($exe)
+$scan = $asm.GetType('CampusTray.PrinterScan'); $type = $asm.GetType('CampusTray.Printer')
+$null = [Threading.ThreadPool]::SetMinThreads(2, 2)
+$list = [Activator]::CreateInstance([Collections.Generic.List``1].MakeGenericType($type))
+foreach ($i in 1..[int]$count) { $p = [Activator]::CreateInstance($type); $p.Name = "p$i"; $p.Ip = '127.0.0.77'; $p.Ok = $true; $list.Add($p) }
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$checked = $scan.GetMethod('Check').Invoke($null, [object[]]@(,$list))
+$seconds = $clock.Elapsed.TotalSeconds
+$answer = @{ seconds = $seconds; ok = @($checked | Where-Object { $_.Ok -and $_.Ipp }).Count }
+[IO.File]::WriteAllText($out, (ConvertTo-Json $answer -Compress), (New-Object Text.UTF8Encoding $false))
+'''
+
+
+@unittest.skipUnless(WINDOWS, 'Windows의 csc.exe와 PowerShell이 있어야 트레이 프로그램을 시험합니다.')
+class TrayCheck(unittest.TestCase):
+    def test_printers_that_answer_at_once_are_not_delayed_on_a_small_pc(self):
+        work = Path(os.path.realpath(tempfile.mkdtemp(prefix='campusview-tray-check-test-')))
+        listeners = []
+        try:
+            for port in (9100, 631, 515):                       # the ports the tray tries, on a loopback address of our own
+                s = socket.socket()
+                listeners.append(s)
+                try:
+                    s.bind(('127.0.0.77', port))
+                except OSError:
+                    self.skipTest(f'port {port} is taken on this PC')
+                s.listen(64)
+            exe, code, log = compile_tray(work)
+            self.assertEqual(code, 0, log)
+            (work / 'few.ps1').write_text(FEW_CORES, encoding='ascii')
+            res = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(work / 'few.ps1'), str(exe),
+                                  '24', str(work / 'out.json')], capture_output=True, timeout=180)
+            self.assertTrue((work / 'out.json').is_file(), (res.stdout + res.stderr).decode('utf-8', 'replace'))
+            got = json.loads((work / 'out.json').read_text(encoding='utf-8'))
+        finally:
+            for s in listeners:
+                s.close()
+            shutil.rmtree(work, ignore_errors=True)
+        self.assertEqual(got['ok'], 24)
+        self.assertLess(got['seconds'], 1.4, 'every one answers: none should use up the 1.5 s wait')
+
+
 class Compatibility(unittest.TestCase):
     def test_the_tray_looks_for_printers_only_when_the_server_says_so_and_sends_them_after_the_pc(self):
         cs = (REPO / 'app/tray/Pc.cs').read_text(encoding='utf-8')
