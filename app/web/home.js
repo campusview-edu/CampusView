@@ -521,11 +521,19 @@
        <li>학교가 소유한 도메인이나 <b>.home.arpa</b>로 끝나는 내부 전용 이름을 쓰세요. 남이 가진 인터넷 도메인과 같은 이름(.com 등)을 쓰면, 교내 연결이 안 된 PC에서는 엉뚱한 사이트가 열려 거기에 비밀번호를 넣을 수 있습니다.</li>
        <li>알림 프로그램(1.2.10부터)은 CampusView 화면에서 [복사]한 연결 글자를 그대로 붙여 넣는 것이 가장 쉽습니다. 주소 칸에 한글 이름을 직접 적어도 되지만 <b>:포트 번호</b>까지 적어야 합니다.</li>
        <li>교내(사설) 주소를 쓰는 PC만 이름으로 접속됩니다. 최초 관리자 등록은 계속 서버 컴퓨터의 localhost에서만 합니다.</li>
-      </ul></section>
+      </ul>
+      <div class="sn-guide" id="snGuideBox">
+       <h4>교직원에게 보낼 접속 안내문</h4>
+       <p class="hm-lead">접속 주소와 처음 열 때·알림 프로그램을 받을 때 뜨는 경고 대처 순서를 평문으로 복사해 메신저나 공지에 붙여 넣을 수 있습니다.</p>
+       <label>안내문에 넣을 접속 주소<input id="snGuideUrl" maxlength="253" autocomplete="off" placeholder="예: http://192.168.0.20:8766 또는 http://학교현황판.home.arpa:8766"></label>
+       <p id="snGuideWarn" class="ui-note bad" role="status" hidden></p>
+       <textarea id="snGuideText" rows="11" readonly aria-label="교직원 접속 안내문"></textarea>
+       <div class="ui-bar"><button type="button" class="primary" id="snGuideCopy">접속 안내문 복사</button><span id="snGuideStatus" class="ui-note" role="status"></span></div>
+      </div></section>
      <section data-sec="backup" hidden><h3>백업·복원</h3><div id="bkBox"><h4>서버 전체 백업</h4>
       <p class="hm-lead">교직원·시간표·기기·연수 이수증 PDF·취합 파일까지 모두 담습니다. 서버가 켜져 있으면 하루에 한 번 저절로 만듭니다.</p>
       <p id="bkLast" role="status">확인하는 중…</p><button type="button" id="bkNow">지금 백업하기</button>
-      <p class="hm-lead">서버 컴퓨터의 <code id="bkFolder"></code> 폴더에 있습니다. 이 컴퓨터가 고장 나도 쓸 수 있도록 폴더 전체를 가끔 USB나 다른 PC에 복사해 두세요. 되돌릴 때는 서버를 끄고 <b>05-Restore.cmd</b>를 실행합니다.</p></div>
+      <p class="hm-lead">서버 컴퓨터의 <code id="bkFolder"></code> 폴더에 있습니다. 이 컴퓨터가 고장 나도 쓸 수 있도록 폴더 전체를 가끔 USB나 다른 PC에 복사해 두세요. 되돌릴 때는 시계 옆 CampusView 아이콘에서 [끄기]로 서버를 끈 뒤 <b>05-Restore.cmd</b>를 실행합니다.</p></div>
       <h4>지도 편집 자료</h4><p class="hm-lead">건물·실내·CCTV만 파일로 내려받거나 다시 불러옵니다.</p></section>
      <section data-sec="password" hidden><h3>관리자 비밀번호</h3></section>
     </div></div><p id="setStatus" role="status"></p></dialog>`);
@@ -596,15 +604,105 @@
   };
 
   // ---------------------------------------------------------------- 접속 주소(서버 이름)
-  let names = null;
+  let names = null, guideTouched = false;
   const address = (name, info) => `${info.https ? 'https' : 'http'}://${name}${info.port === (info.https ? 443 : 80) ? '' : ':' + info.port}`;
+  const isLocalHost = host => {
+    const s = String(host || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    return !s || s === 'localhost' || s.endsWith('.localhost') || s === '::1' || s === '0.0.0.0' || /^127(?:\.\d{1,3}){3}$/.test(s);
+  };
+  function parseGuideAddress(raw, info) {
+    const typed = String(raw || '').trim();
+    if (!typed) return { ok: false, local: true, url: '' };
+    const scheme = info?.https ? 'https://' : 'http://';
+    const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(typed) ? typed : scheme + typed;
+    let parsed;
+    try { parsed = new URL(candidate); } catch { return { ok: false, local: false, url: '' }; }
+    if (!/^https?:$/i.test(parsed.protocol)) return { ok: false, local: false, url: '' };
+    if (isLocalHost(parsed.hostname)) return { ok: false, local: true, url: '' };
+    const hostText = typed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split(/[/?#]/)[0];
+    return { ok: true, local: false, url: `${parsed.protocol}//${hostText || parsed.host}` };
+  }
+  function defaultGuideUrl(info, loc = location) {
+    if (info?.names?.length) {
+      const currentHost = String(loc?.hostname || '').toLowerCase().replace(/\.$/, '');
+      const matched = info.names.find(n => n.name === currentHost || n.label === currentHost);
+      return address((matched || info.names[0]).label, info);
+    }
+    if (loc?.origin && !isLocalHost(loc.hostname)) return loc.origin;
+    return '';
+  }
+  function buildAccessGuide(rawUrl, info, schoolName) {
+    const check = parseGuideAddress(rawUrl, info);
+    if (!check.ok) {
+      return {
+        ok: false,
+        url: '',
+        text: '',
+        warning: check.local
+          ? '지금 주소는 이 PC 전용(localhost·127.0.0.1)이거나 비어 있어 안내문에 넣지 않았습니다. 다른 PC에서 쓸 접속 주소(서버 IP 또는 위에서 등록한 서버 이름)를 먼저 정해 주세요.'
+          : `접속 주소 형식을 확인해 주세요. 예: ${info?.https ? 'https' : 'http'}://192.168.0.20:8766`,
+      };
+    }
+    const title = String(schoolName || '학교').trim() || '학교';
+    const isHttps = !!info?.https || /^https:\/\//i.test(check.url);
+    const steps = [
+      '학교 PC의 브라우저(Edge 등) 주소창에 위 주소를 입력해 엽니다.',
+      ...(isHttps
+        ? [
+            '학교 내부 인증서를 쓰는 경우 인증서 경고가 뜰 수 있습니다. 학교에서 알려 준 주소일 때만 [고급]→계속을 누릅니다.',
+          ]
+        : [
+            '주소창에 「주의 요함」 또는 「안전하지 않음」이 보여도 학교 안 서버가 http 주소라서 나오는 표시입니다.',
+            '「이 사이트는 보안 연결을 지원하지 않습니다」와 비슷한 화면이 나오면 [사이트 계속 방문] 같은 단추를 누릅니다.',
+          ]),
+      '「교직원」 탭에서 이름과 첫 비밀번호(따로 안내)를 넣고, 앞으로 쓸 내 비밀번호(8자 이상)를 정합니다.',
+      '알림 프로그램(CampusTray.exe)을 내려받을 때 Edge 경고가 뜨면 경고 옆 … 메뉴에서 [유지]를 누릅니다.',
+      '받은 파일을 처음 실행할 때 「Windows의 PC 보호」가 뜨면 [추가 정보] › [실행]을 누릅니다(학교에서 만든 서명 없는 프로그램이라 나오는 안내입니다).',
+    ];
+    return {
+      ok: true,
+      url: check.url,
+      warning: '',
+      text: [
+        `[${title} 현황판 접속 안내]`,
+        `접속 주소: ${check.url}`,
+        '',
+        ...steps.map((line, i) => `${i + 1}. ${line}`),
+        '',
+        '※ 브라우저 버전마다 단추나 문구가 조금 다를 수 있습니다.',
+        '※ 반드시 학교에서 알려 준 주소일 때만 진행하세요.',
+      ].join('\n'),
+    };
+  }
+  function paintGuide() {
+    const urlInput = el('snGuideUrl'), textEl = el('snGuideText'), warnEl = el('snGuideWarn'), copyBtn = el('snGuideCopy');
+    if (!urlInput) return;
+    const schoolName = (el('sceneSchoolName')?.textContent || document.title.replace(/ 현황판$/, '') || '학교').trim();
+    const out = buildAccessGuide(urlInput.value, names, schoolName);
+    warnEl.hidden = !out.warning;
+    warnEl.textContent = out.warning;
+    textEl.value = out.text;
+    textEl.placeholder = out.ok ? '' : '다른 PC에서 쓸 접속 주소를 위 칸에 적으면 안내문이 채워집니다.';
+    copyBtn.disabled = !out.ok;
+    el('snGuideStatus').textContent = '';
+  }
+  el('snGuideUrl').oninput = () => { guideTouched = true; paintGuide(); };
+  el('snGuideCopy').onclick = async () => {
+    const schoolName = (el('sceneSchoolName')?.textContent || document.title.replace(/ 현황판$/, '') || '학교').trim();
+    const out = buildAccessGuide(el('snGuideUrl').value, names, schoolName);
+    if (!out.ok) { paintGuide(); return; }
+    const ok = await window.CampusUI.copy(out.text);
+    el('snGuideStatus').textContent = ok ? '접속 안내문을 복사했습니다. 메신저나 공지에 붙여 넣으세요.' : '자동 복사가 막혀 있습니다. 위 칸의 글을 직접 복사해 주세요.';
+  };
   function paintNames(info) {
     names = info;
     el('snList').innerHTML = info.names.map(n => `<li><div><b>${h(address(n.label, info))}</b>${n.label === n.name ? '' : `<small>네트워크 담당자에게 알려 줄 표기: <code>${h(n.name)}</code></small>`}</div><button type="button" data-sn="${h(n.name)}" aria-label="${h(n.label)} 지우기">지우기</button></li>`).join('')
       || '<li class="hm-empty">등록한 이름이 없습니다. IP 주소와 localhost로는 지금도 접속됩니다.</li>';
     el('snPort').innerHTML = info.port === (info.https ? 443 : 80) ? '지금 포트에서는 주소 뒤에 번호를 붙이지 않아도 됩니다.'
       : `지금 서버는 ${h(info.port)}번 포트를 쓰므로 주소 뒤에 <b>:${h(info.port)}</b>를 꼭 붙여야 합니다.`;
-    if (!info.lan) el('snMsg').textContent = '지금 서버는 이 컴퓨터에서만 접속되게 켜져 있습니다. 다른 PC에서 열려면 서버를 학교 네트워크용으로 켜야 합니다.';
+    if (!info.lan) el('snMsg').textContent = '지금 서버는 이 컴퓨터에서만 접속되게 켜져 있습니다. 다른 PC에서 열려면 시계 옆 CampusView 아이콘 메뉴에서 [다른 PC에서 접속 허용]을 켜세요(한 번 켜면 다음부터도 기억합니다).';
+    if (!guideTouched || !el('snGuideUrl').value.trim()) el('snGuideUrl').value = defaultGuideUrl(info);
+    paintGuide();
   }
   async function changeNames(change) {
     el('snMsg').textContent = '';
@@ -635,8 +733,11 @@
   }
   async function openSettings(name) {
     if (!isAdmin()) return say('관리자로 로그인하면 학교 설정을 바꿀 수 있습니다.');
+    guideTouched = false;
     fillFeatures(); openSection(name || 'features'); loadBackup();
     el('settingsDialog').showModal();
+    el('snGuideUrl').value = defaultGuideUrl(names);
+    paintGuide();
     changeNames();
     try { if (typeof loadServerBackups === 'function') loadServerBackups(); } catch { /* 저장 이력은 백업 칸에서 다시 불러옵니다 */ }
     try {
@@ -669,7 +770,7 @@
   }).observe(body, { attributes: true, attributeFilter: ['class'] });
   setInterval(() => { if (view !== 'map' && !document.hidden && !window.CampusUI.current()) { if (view === 'home') renderHome(); else renderAdmin(); } }, 5000);
 
-  window.CampusHome = { seatFind, editOn, show, mark, view: () => view, openSettings, reloadFeatures: loadFeatures, links, redraw: () => { if (view === 'home') renderHome(); else if (view === 'admin') renderAdmin(); }, on, adminOnly, features: () => ({ ...features }) };
+  window.CampusHome = { seatFind, editOn, show, mark, view: () => view, openSettings, reloadFeatures: loadFeatures, links, redraw: () => { if (view === 'home') renderHome(); else if (view === 'admin') renderAdmin(); }, on, adminOnly, features: () => ({ ...features }), isLocalHost, buildAccessGuide, defaultGuideUrl };
   apply(location.hash.slice(1) || 'home');
   loadFeatures(); refreshData();
 })();

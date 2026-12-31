@@ -225,7 +225,7 @@ def restore(name, folder, db_path):
         for f in moved:
             os.replace(aside / f.name, f)
         fresh.unlink(missing_ok=True)
-        raise BackupError('지금 자료 파일을 옮기지 못했습니다. 서버 창이 닫혀 있는지 확인해 주세요.') from e
+        raise BackupError('지금 자료 파일을 옮기지 못했습니다. 서버가 꺼져 있는지 확인해 주세요(시계 옆 CampusView 아이콘의 [끄기], 검은 창은 닫기).') from e
     back, missing = _restore_pdfs(db_path, folder / 'certificates')
     _restore_loose(db_path, folder / 'orphans' / source.stem)
     return {'aside': str(aside) if moved else '', 'pdfs': back, 'missing': missing}

@@ -409,8 +409,8 @@ def _how_to_restore(handler, name):
     usual = data == (ROOT / 'runtime/campus.sqlite3').resolve() and folder == (ROOT / 'backups').resolve()
     first = '웹 화면에는 되돌리기 단추가 없습니다. 서버 컴퓨터에서 직접 해야 합니다.'
     if usual:
-        steps = ['서버 창(검은 창)을 닫아 서버를 끕니다.', '설치 폴더의 05-Restore.cmd를 실행합니다.',
-                 f'목록에서 「{at:%Y-%m-%d %H:%M:%S}  직접」 줄의 번호를 넣고, 「예」를 입력합니다.', '서버를 다시 켭니다.']
+        steps = ['시계 옆 CampusView 서버 아이콘을 오른쪽 클릭해 [끄기]를 누릅니다(검은 창으로 켰다면 그 창을 닫습니다).', '설치 폴더의 05-Restore.cmd를 실행합니다.',
+                 f'목록에서 「{at:%Y-%m-%d %H:%M:%S}  직접」 줄의 번호를 넣고, 「예」를 입력합니다.', '바탕화면의 「CampusView 현황판」으로 서버를 다시 켭니다.']
     else:
         steps = ['서버를 끕니다.', f'자료 파일 {data} 과 그 -wal, -shm 파일을 다른 곳에 옮깁니다.',
                  f'백업 파일 {folder / name} 을 {data.name} 이름으로 {data.parent} 에 복사합니다.',

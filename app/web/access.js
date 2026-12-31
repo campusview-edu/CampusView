@@ -157,7 +157,7 @@
       }
     }
     watching = false;
-    el('updateRunMsg').textContent = '결과를 확인하지 못했습니다. 서버 PC에서 현황판 창이 켜져 있는지 확인하고, 꺼져 있으면 바로가기로 다시 켜 주세요.';
+    el('updateRunMsg').textContent = '결과를 확인하지 못했습니다. 서버 PC의 시계 옆에 CampusView 아이콘이 켜져 있는지 확인하고, 꺼져 있으면 바탕화면 아이콘으로 다시 켜 주세요.';
     el('updateReload').hidden = false;
   }
   async function checkProgress() {

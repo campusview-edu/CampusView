@@ -67,7 +67,7 @@
     calendar: { t: '학사일정', why: '홈에 다가오는 일정이 보이고, 시험이나 방학이 가까워지면 담당 선생님께 알립니다.', need: [['NEIS 학사일정', '학교를 찾아 이으면 가져옵니다(인터넷이 될 때). 인증키가 없어도 조금씩은 됩니다'], ['또는 직접 적기', '학교 생활 안내의 일정에서 한 건씩 추가']],
       open: ['NEIS에서 가져오기', () => settings('alerts')], more: ['직접 적기', () => window.CampusStaff.open('calendar')] },
     devices: { t: '프린터와 정보화기기', why: '선생님은 가까운 프린터를 찾아 연결하고, 담당자는 고장과 위치를 한눈에 봅니다.',
-      need: [['정보화기기 관리대장 엑셀', '정보부에서 쓰는 관리대장을 그대로 올립니다. 품명 열은 꼭 있어야 합니다'], ['프린터 IP 주소', '학교망 공유로 켠 서버에서는 저절로 찾을 수도 있습니다']],
+      need: [['정보화기기 관리대장 엑셀', '정보부에서 쓰는 관리대장을 그대로 올립니다. 품명 열은 꼭 있어야 합니다'], ['프린터 IP 주소', '시계 옆 CampusView 아이콘에서 [다른 PC에서 접속 허용]을 켠 서버에서는 저절로 찾을 수도 있습니다']],
       sample: ['assets.xlsx', '예시 관리대장'], open: ['관리대장 올리기', () => { el('assetNav').click(); el('asXlsxOpen').click(); el('asXlsx').scrollIntoView({ block: 'center' }); }], more: ['프린터 등록', () => el('printerNav').click()], tip: '선생님 PC는 알림 프로그램에서 [이 PC 등록]을 누르면 저절로 쌓입니다.' },
     grants: { t: '일 나누기', why: '시간표 확정, 시간표 만들기, CCTV 위치 보기를 부장교사·부서·한 사람에게 맡깁니다. 관리자 비밀번호를 나눠 쓰지 않아도 됩니다.', need: [['정할 것', '시간표를 맡은 선생님이 누구인지']],
       open: ['권한 정하기', () => window.CampusGrants.open()] },
@@ -93,19 +93,23 @@
   const keys = () => info.steps.filter(k => !info.features[k] || featureOn(info.features[k]));
   const next = after => { const all = keys(), i = all.indexOf(after), open = k => !info.done[k] && !info.later[k]; return all.slice(i + 1).find(open) || all.find(open) || ''; };
   const progress = () => { const all = keys(); return [all.filter(k => info.done[k]).length, all.length]; };
-  const address = () => (['localhost', '127.0.0.1'].includes(location.hostname) ? `http://서버 컴퓨터의 IP 주소:${info.port}` : location.origin);
+  const isLocal = () => {
+    const s = String(location.hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    return !s || s === 'localhost' || s.endsWith('.localhost') || s === '::1' || s === '0.0.0.0' || /^127(?:\.\d{1,3}){3}$/.test(s);
+  };
+  const address = () => (isLocal() ? `http://서버 컴퓨터의 IP 주소:${info.port}` : location.origin);
 
   const screen = window.CampusUI.addScreen('start', '학교 시작하기', '빈 학교를 채우는 순서입니다. 한 단계씩 하고, 급하지 않은 것은 나중으로 미뤄도 됩니다.', () => { screen.dialog.showModal(); load(); });
   el('startNav').dataset.adminOnly = '';
   screen.body.classList.add('su');
   function lanText() {
     return info.auto.lan
-      ? `지금 학교망 공유로 켜져 있습니다. 다른 PC에서는 ${address()} 로 엽니다.`
-      : `지금은 이 컴퓨터에서만 열립니다. 이 창을 닫고 시작 메뉴의 「현황판 시작 (학교망 공유)」로 다시 켜면 다른 PC에서도 열립니다. 주소는 켤 때 나오는 검은 창에 적혀 있습니다.`;
+      ? `지금 다른 PC에서도 접속할 수 있게 켜져 있습니다. 다른 PC에서는 ${address()} 로 엽니다.`
+      : `지금은 이 컴퓨터에서만 열립니다. 화면 오른쪽 아래 시계 옆 CampusView 아이콘을 눌러 [다른 PC에서 접속 허용]을 켜면 다른 PC에서도 열립니다(한 번 켜면 다음부터도 기억합니다).`;
   }
   const noticeText = () => {
     const name = document.title.replace(/ 현황판$/, '');
-    return `[${name} 현황판 안내]\n1. 학교 PC의 인터넷 창에서 ${address()} 를 엽니다.\n2. 「교직원」에 이름과 첫 비밀번호(따로 안내)를 넣습니다.\n3. 앞으로 쓸 내 비밀번호(8자 이상)를 정하면 끝입니다.\n로그인하면 오늘 내 수업, 다가온 기한, 수업 교체 요청을 볼 수 있습니다.\n알림을 PC에서 받으려면 「기한 알림 › 내 PC 알림」에서 프로그램을 받아 연결하세요.`;
+    return `[${name} 현황판 안내]\n1. 학교 PC의 브라우저(Edge 등)에서 ${address()} 를 엽니다.\n2. 주소창에 「주의 요함」/「안전하지 않음」이 보여도 학교 안 서버가 http 주소라서 나오는 표시입니다. 「이 사이트는 보안 연결을 지원하지 않습니다」 화면이 나오면 [사이트 계속 방문] 같은 단추를 누릅니다.\n3. 「교직원」에 이름과 첫 비밀번호(따로 안내)를 넣고, 앞으로 쓸 내 비밀번호(8자 이상)를 정하면 끝입니다.\n4. 알림 프로그램(CampusTray.exe)을 받을 때 Edge 경고가 뜨면 경고 옆 … 메뉴에서 [유지], 처음 실행할 때 「Windows의 PC 보호」가 뜨면 [추가 정보] › [실행]을 누릅니다.\n※ 브라우저 버전마다 문구가 다를 수 있습니다. 반드시 학교에서 알려 준 주소일 때만 진행하세요.`;
   };
   function yearly() {
     const rows = YEAR.map((r, i) => [r, i]).filter(([r]) => keys().includes(r.k));
@@ -123,7 +127,7 @@
       ${fact ? `<p class="su-now"><b>지금</b> ${h(fact)}</p>` : ''}
       ${s.need ? `<h3>준비할 것</h3><ul class="ui-rows">${s.need.map(([a, b]) => `<li class="ui-row wide"><div><b>${h(a)}</b><small>${h(b)}</small></div></li>`).join('')}</ul>` : ''}
       ${files ? `<div class="ui-bar">${files}</div><p class="ui-note">예시 파일은 지어낸 학교의 자료입니다. 모양을 보는 데 쓰고, 우리 학교에는 올리지 마세요.${trial() ? ' 지금은 체험 중이니 그대로 올려 보셔도 됩니다.' : ''}</p>` : ''}
-      ${k === 'notice' ? `<textarea id="suNotice" rows="8" readonly aria-label="선생님께 보낼 안내">${h(noticeText())}</textarea><div class="ui-bar"><button type="button" class="primary" data-su-copy>안내 복사하기</button></div>` : ''}
+      ${k === 'notice' ? `${isLocal() ? '<p class="ui-note bad">지금 이 화면은 이 PC 전용 주소(localhost·127.0.0.1)로 열려 있습니다. 다른 PC에서 쓸 주소를 먼저 정해 「서버 컴퓨터의 IP 주소」를 바꿔 보내거나, 「학교 설정 › 접속 주소(서버 이름)」에서 접속 안내문을 복사하세요.</p>' : ''}<textarea id="suNotice" rows="10" readonly aria-label="선생님께 보낼 안내">${h(noticeText())}</textarea><div class="ui-bar"><button type="button" class="primary" data-su-copy>안내 복사하기</button></div>` : ''}
       ${s.ai ? `<div class="ui-ai"><b>${h(s.ai[0])}</b><p>${h(s.ai[1])}</p><button type="button" data-su-ai>${h(s.ai[2])}</button></div>` : ''}
       ${s.tip ? `<p class="ui-note">${h(s.tip)}</p>` : ''}
       ${s.open ? `<div class="ui-bar"><button type="button" class="${ok ? '' : 'primary'}" data-su-open>${h(s.open[0])}</button>${s.more ? `<button type="button" data-su-more>${h(s.more[0])}</button>` : ''}</div>` : ''}

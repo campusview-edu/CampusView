@@ -147,7 +147,16 @@
       <label>새 비밀번호 확인<input id="slNew2" data-same="slNew1" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label></div>
      <button class="primary" id="slSubmit" type="submit" style="margin-top:12px">로그인</button></form>
     <div class="sl-tray" id="slTray" data-feature="reminders" hidden><a class="ui-button" href="/CampusTray.exe" download>알림 프로그램(CampusTray.exe) 내려받기</a>
-     <p class="st-muted">Windows PC용입니다. 로그인하면 프로그램에 붙여 넣을 연결 글자를 드립니다.</p></div>
+     <p class="st-muted">Windows PC용입니다. 로그인하면 프로그램에 붙여 넣을 연결 글자를 드립니다.</p>
+     <details class="warn-guide"><summary>처음 열거나 내려받을 때 경고가 뜬다면</summary>
+      <ul>
+       <li><b>주소창 「주의 요함」·「안전하지 않음」</b>: 학교 안 서버가 http 주소라서 나오는 표시입니다.</li>
+       <li><b>「이 사이트는 보안 연결을 지원하지 않습니다」 등</b>: <b>[사이트 계속 방문]</b> 같은 단추를 누르세요.</li>
+       <li><b>Edge 내려받기 경고</b>: 경고 옆 <b>…</b> 메뉴에서 <b>[유지]</b>를 누르세요.</li>
+       <li><b>「Windows의 PC 보호」</b>: <b>[추가 정보] › [실행]</b>을 누르세요(학교에서 만든 서명 없는 프로그램이라 나오는 안내입니다).</li>
+      </ul>
+      <p>브라우저 버전마다 문구가 다를 수 있습니다. 반드시 <b>학교에서 알려 준 주소일 때만</b> 진행하세요.</p>
+     </details></div>
    </div>
    <div id="slAccount" hidden>
     <p id="slMe"></p>
