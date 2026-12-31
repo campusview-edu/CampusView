@@ -597,4 +597,13 @@ body #stBody .st-check label{display:flex;align-items:center;gap:var(--spacing-2
 #staffDialog #stBody h3{margin:var(--spacing-5) 0 var(--spacing-2);font-size:var(--font-size-base)}
 .ny-print section{margin-top:var(--spacing-5)}.ny-print :is(h2,h3){break-after:avoid}.ny-print h3{margin:var(--spacing-3) 0 var(--spacing-1);font-size:var(--font-size-base)}.ny-print ul{margin:0;padding-left:var(--spacing-5)}.ny-print li{break-inside:avoid}
 .ny-print pre{margin:0;font:inherit;white-space:pre-wrap}.ny-print .ny-t{width:100%;border-collapse:collapse}.ny-print .ny-t :is(th,td){border:1px solid #888;padding:var(--spacing-1);text-align:left;font-size:var(--font-size-sm)}
+/* 첫 접속·내려받기 경고 안내와 접속 안내문 복사 */
+.warn-guide{margin-top:var(--spacing-3);padding:var(--spacing-2) var(--spacing-3);border:1px solid var(--color-border);border-radius:var(--radius-element);background:var(--color-background-muted);font-size:var(--font-size-sm)}
+.warn-guide summary{cursor:pointer;font-weight:600;color:var(--color-text-primary)}
+.warn-guide ul{margin:var(--spacing-2) 0 0;padding-left:var(--spacing-5);color:var(--color-text-secondary)}
+.warn-guide li{margin-top:var(--spacing-1)}
+.warn-guide p{margin:var(--spacing-2) 0 0;font-size:var(--font-size-sm);color:var(--color-text-secondary)}
+.sn-guide{margin-top:var(--spacing-5);padding-top:var(--spacing-4);border-top:1px solid var(--color-border)}
+.sn-guide h4{margin:0 0 var(--spacing-2);font-size:var(--font-size-base);font-weight:600}
+.sn-guide textarea{width:100%;box-sizing:border-box;margin-top:var(--spacing-2);font-size:var(--font-size-sm)}
 @media(max-width:760px){.ho-days{grid-template-columns:minmax(0,1fr);gap:var(--spacing-3)}.ho-line{grid-template-columns:minmax(0,1fr);padding-bottom:var(--spacing-3);border-bottom:1px solid var(--color-border)}.ho-line .ui-danger{justify-self:end}body .ho-change .ui-row-actions{grid-column:1/-1}}

@@ -52,7 +52,7 @@
   };
   const GET = {
     tray: `<div class="ui-bar"><a class="ui-button primary" href="/CampusTray.exe" download>CampusTray.exe 내려받기</a></div>
-      <p class="ui-note">받은 파일을 실행할 때 「Windows의 PC 보호」가 뜨면 <b>[추가 정보] › [실행]</b>을 누르세요. 학교에서 만든 서명 없는 프로그램이라 나오는 안내입니다.</p>`,
+      <p class="ui-note">Edge에서 내려받기 경고가 뜨면 경고 옆 <b>…</b> 메뉴에서 <b>[유지]</b>를 누르세요. 받은 파일을 실행할 때 「Windows의 PC 보호」가 뜨면 <b>[추가 정보] › [실행]</b>을 누르세요(학교에서 만든 서명 없는 프로그램이라 나오는 안내입니다). 브라우저 버전마다 문구가 다를 수 있으며, 반드시 학교에서 알려 준 주소일 때만 진행하세요.</p>`,
     orbit: `<div class="ui-bar"><a class="ui-button primary" href="https://github.com/sced9120/work-dashboard/releases/latest" target="_blank" rel="noopener noreferrer">오르빗 내려받기 페이지 열기</a></div>
       <p class="ui-note">새 창에서 이름이 <b>WorkDashboard-Setup</b>으로 시작하는 파일을 받아 설치하세요(인터넷 필요). 이미 쓰고 있으면 3.9.11 이상인지 확인하고 다음 단계로 가세요.</p>
       <p class="ui-note">학교 알림을 받는 데는 API 키가 필요 없습니다. AI 기능을 쓰려면 나중에 오르빗의 [설정] › [AI 연결]에 본인의 키를 넣으세요.</p>` };

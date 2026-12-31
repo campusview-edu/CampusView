@@ -24,9 +24,14 @@
  #staffPickList button{display:block;text-align:left;background:white;color:#21344d;border:1px solid #dfe6e1;font-weight:400;margin-top:6px}
  #staffPickList button.on{border-color:#2563eb;background:#eff6ff}
  .tray{margin:16px 0 0;padding-top:12px;border-top:1px solid #e2e8f0;font-size:12px}.tray a{color:#2563eb;font-weight:600}
+ .warn-guide{margin:12px 0 0;padding:10px 12px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;font-size:12px;color:#475569;line-height:1.6}
+ .warn-guide summary{cursor:pointer;font-weight:600;color:#21344d}
+ .warn-guide ul{margin:8px 0 0;padding-left:18px}
+ .warn-guide li{margin-top:4px}
+ .warn-guide .hint{margin:8px 0 0}
  [hidden]{display:none!important}
  .ui-wrong{color:#b33333}input[aria-invalid=true]{border-color:#b33333}
- @media(hover:none) and (pointer:coarse){input{font-size:16px}#tabs button,button.link{min-height:44px}}
+ @media(hover:none) and (pointer:coarse){input{font-size:16px}#tabs button,button.link,.warn-guide summary{min-height:44px;display:flex;align-items:center}}
  button.ui-wait{position:relative;color:transparent;cursor:progress}
  button.ui-wait::before{content:'';position:absolute;top:50%;left:50%;width:16px;height:16px;margin:-8px 0 0 -8px;box-sizing:border-box;border:2px solid #fff;border-right-color:transparent;border-radius:50%;animation:turn .8s linear infinite}
  @keyframes turn{to{transform:rotate(1turn)}}
@@ -68,6 +73,16 @@
  <button type="button" class="link" id="guest" hidden>로그인 없이 보기</button>
  <p id="intro" class="tray" hidden><a href="/welcome.html">프로그램 소개와 체험 학교</a><br>가상 학교에서 먼저 써 볼 수 있습니다. 우리 학교 자료는 바뀌지 않습니다.</p>
  <p id="tray" class="tray" hidden><a href="/CampusTray.exe" download>알림 프로그램(CampusTray.exe) 내려받기</a><br>선생님 PC(Windows)에 기한을 알려 줍니다. 받은 뒤 로그인하면 연결 방법이 나옵니다.</p>
+ <details id="warnGuide" class="warn-guide">
+  <summary>처음 열거나 내려받을 때 경고가 뜬다면</summary>
+  <ul>
+   <li><b>주소창 「주의 요함」·「안전하지 않음」</b>: 학교 안 서버가 http 주소라서 나오는 표시입니다.</li>
+   <li><b>「이 사이트는 보안 연결을 지원하지 않습니다」 등</b>: <b>[사이트 계속 방문]</b> 같은 단추를 누르세요.</li>
+   <li><b>Edge 내려받기 경고</b>: 경고 옆 <b>…</b> 메뉴에서 <b>[유지]</b>를 누르세요.</li>
+   <li><b>「Windows의 PC 보호」</b>: <b>[추가 정보] › [실행]</b>을 누르세요(학교에서 만든 서명 없는 프로그램이라 나오는 안내입니다).</li>
+  </ul>
+  <p class="hint">브라우저 버전마다 문구가 다를 수 있습니다. 반드시 <b>학교에서 알려 준 주소일 때만</b> 진행하세요.</p>
+ </details>
  <p id="version" style="margin-top:18px;font-size:12px;color:#64748b"></p>
 </main>
 <script src="/form.js"></script>
