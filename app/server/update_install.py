@@ -2,8 +2,10 @@
 
 backup -> download the installer of this project's latest GitHub release -> check its SHA-256 ->
 hand over to update_helper.ps1, which waits for this server to end, installs silently, and starts
-the server again with the same command line. If anything fails the old program keeps running, or is
-put back and started again. Nothing here takes an address, a path or a command from a request.
+the server again with the same command line. That server then hands over to CampusView.exe
+(hand_over_to_launcher), which also brings schools updating from before CampusView.exe to it.
+If anything fails the old program keeps running, or is put back and started again.
+Nothing here takes an address, a path or a command from a request.
 
 The work folder is <data folder>/update: state.json (what the screen reads), the downloaded
 installer, the copy of the old program, and the helper's log.
@@ -39,6 +41,8 @@ START_WAIT = 3 * 60             # and a started server this long to say it is re
 STALE = 30 * 60                 # an installation that reported nothing for this long is over, however it ended
 PROGRAM_DIRS = ('server', 'dist', 'tools', 'python', 'demo')
 WINDOW = 'Normal'               # the restarted server's console window
+LAUNCHER = 'CampusView.exe'     # app/launcher: starts the server without a window
+USUAL_PORT = 8766
 
 RUNNING_PHASES = ('backup', 'download', 'verify', 'prepare', 'install')
 MESSAGES = {
@@ -49,9 +53,9 @@ MESSAGES = {
     'download': '설치 파일을 내려받지 못했습니다. 인터넷 연결을 확인해 주세요.',
     'checksum': '내려받은 설치 파일의 검사값(SHA-256)이 달라 설치하지 않았습니다.',
     'space': '디스크에 남은 공간이 모자라 업데이트하지 않았습니다(400MB 이상 필요).',
-    'others': '서버 PC에 CampusView 서버가 하나 더 켜져 있어 업데이트하지 않았습니다. 설치하면서 그 서버가 닫히거나 설치가 걸릴 수 있습니다. 그 창을 닫고 다시 해 주세요.',
+    'others': '서버 PC에 CampusView 서버가 하나 더 켜져 있어 업데이트하지 않았습니다. 설치하면서 그 서버가 닫히거나 설치가 걸릴 수 있습니다. 그 서버를 끄고(시계 옆 CampusView 아이콘의 [끄기], 검은 창으로 켰다면 그 창 닫기) 다시 해 주세요.',
     'others_unknown': '서버 PC에 다른 CampusView 서버가 켜져 있는지 확인하지 못해 업데이트하지 않았습니다.',
-    'stuck': '예전 서버가 닫히지 않아 설치하지 않았습니다. 서버 PC의 현황판 창을 닫고 바로가기로 다시 켜 주세요.',
+    'stuck': '예전 서버가 닫히지 않아 설치하지 않았습니다. 서버 PC에서 시계 옆 CampusView 아이콘의 [끄기]를 누르고(검은 창은 닫고) 바로가기로 다시 켜 주세요.',
     'helper': '업데이트 도우미(PowerShell)를 켜지 못했습니다. 보안 프로그램이나 정책이 막았을 수 있습니다. 설치 파일을 직접 내려받아 설치해 주세요.',
     'interrupted': '업데이트 중에 서버가 꺼져 중단되었습니다. 다시 해 주세요.',
     'copy': '지금 프로그램의 복사본을 만들지 못해 설치하지 않았습니다. 예전 버전을 다시 켰습니다.',
@@ -287,6 +291,47 @@ def started(db_path, version):
             pass
 
 
+def launcher_command(root, db_path, host, port, cert):
+    """How CampusView.exe would serve what this server serves, or None when it cannot (other data file, port, certificate)."""
+    exe = Path(root) / LAUNCHER
+    if os.name != 'nt' or not exe.is_file() or cert or host not in ('127.0.0.1', '0.0.0.0') or port != USUAL_PORT:
+        return None
+    if Path(db_path).resolve() != (Path(root) / 'runtime/campus.sqlite3').resolve():
+        return None
+    command = [str(exe), '--updated', '--after', str(os.getpid()), '--lan', 'on' if host == '0.0.0.0' else 'off']
+    return command + (['--port', str(port)] if port != 8766 else [])
+
+
+def hand_over_to_launcher(root, db_path, host, port, cert, stop):
+    """A server the update helper started (from any earlier version, so also without CampusView.exe) ends once the
+    helper has written its verdict, and CampusView.exe serves in its place. Call before started(): the helper waits for
+    that. Returns the waiting thread, or None."""
+    folder = work_folder(db_path)
+    state = read_state(folder)
+    command = launcher_command(root, db_path, host, port, cert)
+    if not command or state.get('phase') != 'install' or time.time() - state.get('at', 0) > STALE:
+        return None
+
+    def wait():
+        end = time.monotonic() + START_WAIT + 60
+        while read_state(folder).get('phase') not in ('done', 'failed'):
+            if time.monotonic() > end:
+                return
+            time.sleep(.5)
+        time.sleep(2)       # the open screen reads the verdict
+        try:
+            subprocess.Popen(command, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+        except OSError as e:        # blocked by a security program: this server goes on serving
+            print(f'Update: could not start {LAUNCHER}: {e}', flush=True)
+            return
+        stop()
+
+    thread = threading.Thread(target=wait, daemon=True)
+    thread.start()
+    return thread
+
+
 def launch_helper(folder, plan):
     """Start update_helper.ps1 outside the server's console, so it outlives the server and its window."""
     script = folder / 'update_helper.ps1'
@@ -348,8 +393,8 @@ class Updater:
         usual = data == (self.root / 'runtime/campus.sqlite3').resolve() and Path(backup).resolve().parent == (self.root / 'backups').resolve()
         when = re.search(r'(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)', Path(backup).name)
         listed = '{}-{}-{} {}:{}:{}'.format(*when.groups()) if when else Path(backup).name
-        how = (f'서버 창을 닫고 설치 폴더의 05-Restore.cmd를 실행해 {listed} 백업을 고르세요.' if usual
-               else f'서버 창을 닫고 자료 파일 {data} 과 그 -wal, -shm 파일을 다른 곳에 옮긴 뒤, 백업 파일을 {data.name} 이름으로 복사하세요.')
+        how = (f'서버를 끄고(시계 옆 CampusView 아이콘의 [끄기]) 설치 폴더의 05-Restore.cmd를 실행해 {listed} 백업을 고르세요.' if usual
+               else f'서버를 끄고 자료 파일 {data} 과 그 -wal, -shm 파일을 다른 곳에 옮긴 뒤, 백업 파일을 {data.name} 이름으로 복사하세요.')
         return ('새 버전이 자료 형식을 바꾼 뒤에 멈췄을 수 있습니다. 자료는 자동으로 되돌리지 않았습니다. 화면에 문제가 없으면 그대로 쓰고, '
                 f'문제가 있으면 업데이트 전 백업으로 되돌릴 수 있습니다(그 뒤에 넣은 내용은 사라집니다). 백업 파일: {backup} / 방법: {how}')
 
@@ -414,7 +459,9 @@ class Updater:
         for f in (ready, go, self.folder / 'started.json'):
             f.unlink(missing_ok=True)
         plan = {'id': state['id'], 'from': state['from'], 'to': state['to'], 'root': str(self.root.resolve()), 'work': str(self.folder),
-                'installer': str(setup), 'sha256': expected, 'pid': os.getpid(), 'window': WINDOW,
+                'installer': str(setup), 'sha256': expected, 'pid': os.getpid(),
+                # started by CampusView.exe: no window flashes up before that takes over again
+                'window': 'Hidden' if os.environ.get('CAMPUSVIEW_LAUNCHER') and (self.root / LAUNCHER).is_file() else WINDOW,
                 # exactly how this server was started: host, port, database, certificate
                 'python': sys.executable, 'arguments': subprocess.list2cmdline(sys.orig_argv[1:]), 'cwd': os.getcwd(),
                 'keep': named_files(sys.orig_argv[1:], os.getcwd()), 'backup': state.get('backup', ''),
