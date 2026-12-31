@@ -14,7 +14,7 @@ if not items:
     raise SystemExit(f'백업이 없습니다. 보관해 둔 backups 폴더를 {folder} 에 복사한 뒤 다시 실행하세요.')
 try:
     socket.create_connection(('127.0.0.1', 8766), timeout=1).close()
-    raise SystemExit('CampusView 서버가 켜져 있습니다. 서버 창을 닫은 뒤 다시 실행하세요.')
+    raise SystemExit('CampusView 서버가 켜져 있습니다. 시계 옆 CampusView 아이콘의 [끄기]를 누른 뒤(검은 창으로 켰다면 그 창을 닫은 뒤) 다시 실행하세요.')
 except OSError:
     pass
 for n, b in enumerate(items, 1):

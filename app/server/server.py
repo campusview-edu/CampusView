@@ -1614,7 +1614,7 @@ def main():
     if other is not None:
         what = f"CampusView {other['version'] or '(unknown version)'}" if 'version' in other else 'another program'
         print(f'Port {args.port} is already used by {what}. This CampusView {version} was not started.', flush=True)
-        print('Close the other CampusView window (or end python.exe in Task Manager) and start again.', flush=True)
+        print('Turn the other CampusView off (icon next to the clock, or close its window; else end python.exe in Task Manager) and start again.', flush=True)
         raise SystemExit(2)
     try:
         server = make_server(args.host, args.port, args.db)
@@ -1632,6 +1632,7 @@ def main():
     threading.Thread(target=backups.run_daily, args=(server.store.path, backups.folder_for(server.store.path, ROOT)), daemon=True).start()
     threading.Thread(target=server.trials.warm, args=(server.store,), daemon=True).start()
     threading.Thread(target=faults.run, args=(server.store,), daemon=True).start()
+    update_install.hand_over_to_launcher(ROOT, args.db, args.host, server.server_port, args.cert, server.shutdown)
     update_install.started(args.db, updates.installed_version(ROOT))
     try:
         server.serve_forever()

@@ -60,6 +60,8 @@ foreach ($f in 'school.js', 'data.js', 'school-logo.png', 'school-plan.png') { C
 # Deadline reminders on a teacher's own PC, downloaded from the server.
 & (Join-Path $PSScriptRoot 'build-tray.ps1') -Out (Join-Path $Stage 'dist\CampusTray.exe') -Version $Version
 Copy-Item (Join-Path $Repo 'app\tray\CampusTray.ico') $Stage
+# The server computer opens CampusView with this, without a console window.
+& (Join-Path $PSScriptRoot 'build-launcher.ps1') -Out (Join-Path $Stage 'CampusView.exe') -Version $Version
 Copy-Item (Join-Path $Repo 'app\server\*.py'), (Join-Path $Repo 'app\server\*.ps1') (Join-Path $Stage 'server')
 Copy-Item (Join-Path $SchoolDir 'seed.json') (Join-Path $Stage 'server')
 # Optional per-school plan files / branding imported into the DB on first run.
