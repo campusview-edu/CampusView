@@ -110,7 +110,7 @@
       .sort((x, y) => where(x).localeCompare(where(y), 'ko') || x.name.localeCompare(y.name, 'ko'));
     el('dvCount').textContent = `${list.length} / ${printers.length}대`;
     el('dvRows').innerHTML = list.length ? list.map(p => `<tr>
-      <td><b>${h(p.name)}</b>${p.note ? `<br><span class="dv-muted">${h(p.note)}</span>` : ''}</td>
+      <td><b>${h(p.name)}</b>${p.source === 'tray' ? `<br><span class="dv-muted">알림 프로그램 자동 등록 · ${h(p.sentBy)}</span>` : ''}${p.note ? `<br><span class="dv-muted">${h(p.note)}</span>` : ''}</td>
       <td data-l="모델">${h(p.model)}${p.driver ? `<br><span class="dv-muted">드라이버: ${h(p.driver)}</span>` : ''}</td>
       <td data-l="위치">${h(where(p))}</td><td data-l="IP">${p.ip ? h(p.ip) : '<span class="dv-muted" title="관리자만 볼 수 있습니다">비공개</span>'}</td><td data-l="상태"><span class="dv-pill ${{ '고장': 'bad', '점검 필요': 'warn' }[p.status] || ''}">${h(p.status)}</span></td>
       <td><a class="ui-button dv-connect" href="/api/devices/printers/${h(p.id)}/connect.cmd" download data-connect="${h(p.id)}">연결하기</a>

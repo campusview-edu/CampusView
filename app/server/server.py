@@ -386,6 +386,11 @@ def validate_state(data):
             # 두 층 높이(tall)·스탠드(stand)는 선택 항목이고 출입문에는 없다.
             if 'tall' in r and type(r['tall']) is not bool or 'stand' in r and r['stand'] not in ('n', 's', 'e', 'w') or r['type'] == 'door' and (r.get('tall') or 'stand' in r):
                 return False
+            # 뚫린 면(open)도 선택 항목이다: {면(n·s·w·e): 'posts'(기둥만) 또는 'rail'(난간)}. 막힌 면은 적지 않고, 출입문에는 없다.
+            if 'open' in r:
+                o = r['open']
+                if r['type'] == 'door' or not isinstance(o, dict) or not o or any(k not in ('n', 's', 'w', 'e') or v not in ('posts', 'rail') for k, v in o.items()):
+                    return False
             if 'wall' in r:
                 wall, span, offset = r['wall'], r.get('span'), r.get('offset')
                 if r['type'] != 'door' or wall not in ('n', 's', 'e', 'w') or not number(span) or not number(offset) or not 1 <= span <= 100 or not span/2 <= offset <= 100-span/2:
@@ -1386,6 +1391,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/agent/pc' and self.command == 'POST':
             with self.store.connect() as db:
                 return pcs.agent_post(self, db, data)
+        if path == '/api/agent/printers' and self.command == 'POST':
+            with self.store.connect() as db:
+                return pcs.agent_printers(self, db, data)
         if path.startswith('/api/agent/') and self.command == 'POST':
             with self.store.connect() as db:
                 return reminders.agent_post(self, db, path, data)
