@@ -94,20 +94,33 @@ ko.FinishedLabel=설치가 끝났습니다. 바탕화면이나 시작 메뉴의 
 // 설치·업데이트 전에 켜져 있는 CampusView를 닫습니다(다른 폴더에서 켠 예전 현황판 포함).
 // 먼저 CampusView.exe에 끄라고 하고(--quit), 그래도 남으면 끝냅니다. 그다음 python.exe 가운데 명령줄에 server\server.py가 있고
 // 그 python 폴더 옆에 PACKAGE-INFO.json이 있는 것만 닫습니다.
-// 닫기 전에 다른 PC의 접속을 받는 서버(--host 0.0.0.0)가 있었으면 10으로 끝나고, 새 프로그램도 접속을 허용한 채로 시작합니다.
+// 닫기 전에 이 설치 폴더({app})에서 다른 PC의 접속을 받는 서버(--host 0.0.0.0)가 있었으면 10으로 끝나고, 새 프로그램도 접속을 허용한 채로 시작합니다.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
-  Script, Setting: String;
+  Script, Setting, App: String;
 begin
-  Script := '$all = @(Get-CimInstance Win32_Process); ' +
-    '$servers = @($all | Where-Object { $_.Name -eq ''python.exe'' -and $_.CommandLine -like ''*server\server.py*'' -and $_.ExecutablePath -and ' +
+  // PowerShell의 '...' 안에 넣습니다. 둥근 작은따옴표도 PowerShell에서는 따옴표입니다.
+  App := ExpandConstant('{app}');
+  StringChangeEx(App, '''', '''''', True);
+  StringChangeEx(App, #$2018, #$2018#$2018, True);
+  StringChangeEx(App, #$2019, #$2019#$2019, True);
+  StringChangeEx(App, #$201A, #$201A#$201A, True);
+  StringChangeEx(App, #$201B, #$201B#$201B, True);
+  // PSModulePath를 비워 두지 않으면 PowerShell 7에서 설치 파일을 실행했을 때 Get-CimInstance를 부르지 못합니다.
+  Script := '$env:PSModulePath = $PSHOME + ''\Modules''; ' +
+    '$app = ''' + App + '''; ' +
+    '$all = @(Get-CimInstance Win32_Process); ' +
+    '$servers = @($all | Where-Object { $_.Name -eq ''python.exe'' -and $_.CommandLine -match ''server[\\/]+server\.py'' -and $_.ExecutablePath -and ' +
     '(Test-Path -LiteralPath (Join-Path (Split-Path (Split-Path $_.ExecutablePath)) ''PACKAGE-INFO.json'')) }); ' +
-    '$lan = @($servers | Where-Object { $_.CommandLine -like ''*--host 0.0.0.0*'' }).Count; ' +
+    '$lan = @($servers | Where-Object { $_.ExecutablePath -eq ($app + ''\python\python.exe'') -and $_.CommandLine -match ''--host[=\s]+0\.0\.0\.0'' }).Count; ' +
     '$launchers = @($all | Where-Object { $_.Name -eq ''CampusView.exe'' -and $_.ExecutablePath -and ' +
     '(Test-Path -LiteralPath (Join-Path (Split-Path $_.ExecutablePath) ''PACKAGE-INFO.json'')) }); ' +
     '$launchers | ForEach-Object { try { [Diagnostics.Process]::Start($_.ExecutablePath, ''--quit'').WaitForExit(20000) | Out-Null } catch { } }; ' +
-    '@($launchers) + @($servers) | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; ' +
+    // 기다리는 사이에 끝난 프로세스의 번호를 다른 프로그램이 받았을 수 있습니다. 손잡이를 쥔 뒤 다시 물어 같은 것만 끝냅니다.
+    '@($launchers) + @($servers) | ForEach-Object { try { $held = [Diagnostics.Process]::GetProcessById($_.ProcessId); $null = $held.Handle; ' +
+    '$now = Get-CimInstance Win32_Process -Filter (''ProcessId='' + $_.ProcessId); ' +
+    'if ($now -and $now.ExecutablePath -eq $_.ExecutablePath -and $now.CreationDate -eq $_.CreationDate) { $held.Kill() } } catch { } }; ' +
     'if ($lan) { exit 10 }';
   if Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "' + Script + '"',
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 10) then
