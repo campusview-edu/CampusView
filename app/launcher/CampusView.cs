@@ -8,8 +8,9 @@
 // C# 5 and .NET Framework 4 only, so the csc.exe that is part of Windows builds it (build/build-launcher.ps1).
 //   CampusView.exe                  start, or only open a window when already started
 //   CampusView.exe --quit           end the one started from this folder (installer, uninstaller)
-//   CampusView.exe --lan on|off     change [다른 PC에서 접속 허용], also of the one already started
-//   CampusView.exe --updated --after <pid>   taking over from the server an update started (update_install.py)
+//   CampusView.exe --updated --after <pid> --lan on|off
+//                                   taking over from the server an update started (update_install.py), with its access.
+//                                   --lan is read with --updated only: otherwise the person at the menu decides.
 //   Tests: --port <n>  --browser <program>  --quiet (messages go to the log only)
 using System;
 using System.Collections.Generic;
@@ -20,7 +21,6 @@ using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -58,13 +58,11 @@ namespace CampusViewLauncher
                 else if (args[i] == "--after") { int.TryParse(value, out after); i++; }
                 else if (args[i] == "--port") { int n; if (int.TryParse(value, out n) && n > 0 && n < 65536) Port = n; i++; }
             }
-            string tag = @"Local\CampusViewServer-" + BitConverter.ToString(MD5.Create().ComputeHash(Encoding.UTF8.GetBytes(Root.ToLowerInvariant()))).Replace("-", "");
+            string tag = @"Local\CampusViewServer-" + Name(Root);
             if (after > 0) WaitForEnd(after);
             using (var mutex = new Mutex(false, tag))
             using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, tag + "-show"))
             using (var stop = new EventWaitHandle(false, EventResetMode.AutoReset, tag + "-quit"))
-            using (var lanOn = new EventWaitHandle(false, EventResetMode.AutoReset, tag + "-lan-on"))
-            using (var lanOff = new EventWaitHandle(false, EventResetMode.AutoReset, tag + "-lan-off"))
             {
                 bool first = Take(mutex, 0);
                 if (quit)
@@ -76,17 +74,23 @@ namespace CampusViewLauncher
                 }
                 if (!first)
                 {
-                    if (lan != null) (lan == "on" ? lanOn : lanOff).Set();
-                    else if (!Updated) show.Set();
+                    if (!Updated) show.Set();
                     return;
                 }
                 stop.Reset();
-                if (lan != null) Settings.Lan = lan == "on";
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e) { Log.Write("error: " + e.Exception); };
-                Application.Run(new Host(show, stop, lanOn, lanOff));
+                Application.Run(new Host(show, stop, Updated && lan != null ? (bool?)(lan == "on") : null));
             }
+        }
+
+        // One per folder. Not a cryptographic hash: those throw on a PC that enforces the FIPS policy.
+        static string Name(string folder)
+        {
+            ulong hash = 14695981039346656037UL;
+            foreach (char ch in folder.ToLowerInvariant()) hash = unchecked((hash ^ ch) * 1099511628211UL);
+            return hash.ToString("x16");
         }
 
         static bool Take(Mutex m, int ms)
@@ -198,9 +202,9 @@ namespace CampusViewLauncher
                 var info = new Extended();
                 info.BasicLimitInformation.LimitFlags = 0x2000 /* KILL_ON_JOB_CLOSE */ | 0x1000 /* SILENT_BREAKAWAY_OK */;
                 if (!SetInformationJobObject(handle, 9, ref info, Marshal.SizeOf(typeof(Extended))))
-                    Log.Write("job object: error " + Marshal.GetLastWin32Error());
+                    throw new System.ComponentModel.Win32Exception();
             }
-            if (!AssignProcessToJobObject(handle, process.Handle)) Log.Write("job object: error " + Marshal.GetLastWin32Error());
+            if (!AssignProcessToJobObject(handle, process.Handle)) throw new System.ComponentModel.Win32Exception();
         }
     }
 
@@ -208,26 +212,28 @@ namespace CampusViewLauncher
 
     class Host : ApplicationContext
     {
-        readonly EventWaitHandle show, stop, lanOn, lanOff;
+        readonly EventWaitHandle show, stop;
         readonly NotifyIcon icon = new NotifyIcon();
         readonly ToolStripMenuItem openItem, lanItem;
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
         Process server;
-        bool lan = Settings.Lan;
+        bool lan;
         bool busy = true;               // starting, restarting or asking: one thing at a time
         bool started;
+        bool asking;                    // a box is open: it pumps the menu and the timer, which must not start another
 
-        public Host(EventWaitHandle show, EventWaitHandle stop, EventWaitHandle lanOn, EventWaitHandle lanOff)
+        public Host(EventWaitHandle show, EventWaitHandle stop, bool? handedOver)
         {
-            this.show = show; this.stop = stop; this.lanOn = lanOn; this.lanOff = lanOff;
+            this.show = show; this.stop = stop;
+            lan = handedOver ?? Settings.Lan;
             var menu = new ContextMenuStrip();
             openItem = new ToolStripMenuItem("열기", null, delegate { OpenWindow(); });
             openItem.Font = new Font(openItem.Font, FontStyle.Bold);
-            lanItem = new ToolStripMenuItem("다른 PC에서 접속 허용", null, delegate { ChangeLan(!lan, true); });
+            lanItem = new ToolStripMenuItem("다른 PC에서 접속 허용", null, delegate { ChangeLan(!lan); });
             menu.Items.Add(openItem);
             menu.Items.Add(lanItem);
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(new ToolStripMenuItem("끄기", null, delegate { if (MayInterrupt("끄면")) Exit(); }));
+            menu.Items.Add(new ToolStripMenuItem("끄기", null, delegate { TurnOff(); }));
             icon.ContextMenuStrip = menu;
             icon.DoubleClick += delegate { OpenWindow(); };
             try { icon.Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location); }
@@ -243,11 +249,9 @@ namespace CampusViewLauncher
         {
             if (stop.WaitOne(0)) { Exit(); return; }
             if (!started) { started = true; await Begin(); return; }
-            if (busy) return;           // the other events stay set until there is time for them
+            if (busy || asking) return;  // the show event stays set until there is time for it
             if (server != null && server.HasExited) { await Died(); return; }
             if (show.WaitOne(0)) OpenWindow();
-            if (lanOn.WaitOne(0)) ChangeLan(true, false);
-            else if (lanOff.WaitOne(0)) ChangeLan(false, false);
         }
 
         async Task Begin()
@@ -269,11 +273,14 @@ namespace CampusViewLauncher
             }
             icon.Visible = true;
             if (!await StartServer()) { Exit(); return; }
+            Settings.Lan = lan;         // only now: a start that was given up changes nothing
             busy = false;
-            if (Program.Updated)
-                icon.ShowBalloonTip(8000, "CampusView 업데이트", "이제 시계 옆 이 아이콘에서 화면을 열고 끕니다.", ToolTipIcon.Info);
-            else
+            if (!Program.Updated)
                 OpenWindow();
+            else if (UpdateState("phase") == "failed")    // the helper put the previous version back
+                icon.ShowBalloonTip(8000, "CampusView", "업데이트하지 못해 이전 버전으로 다시 켰습니다. 시계 옆 이 아이콘에서 화면을 열고 끕니다.", ToolTipIcon.Warning);
+            else
+                icon.ShowBalloonTip(8000, "CampusView 업데이트", "이제 시계 옆 이 아이콘에서 화면을 열고 끕니다.", ToolTipIcon.Info);
         }
 
         // True when the server answers. Otherwise the person has been told why.
@@ -330,9 +337,17 @@ namespace CampusViewLauncher
             process.OutputDataReceived += delegate(object s, DataReceivedEventArgs e) { Log.Write(e.Data); };
             process.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { Log.Write(e.Data); };
             process.Start();
-            Job.Add(process);
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
+            try
+            {
+                Job.Add(process);
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+            }
+            catch (Exception)
+            {
+                process.Kill();         // never a server without the icon that turns it off
+                throw;
+            }
             return process;
         }
 
@@ -359,36 +374,55 @@ namespace CampusViewLauncher
             busy = false;
         }
 
-        async void ChangeLan(bool on, bool fromMenu)
+        async void ChangeLan(bool on)
         {
-            if (busy || on == lan || fromMenu && !MayInterrupt("접속 설정을 바꾸면 서버가 다시 켜져")) return;
+            if (busy || asking || on == lan) return;
+            if (UpdatePhase() != "")        // restarting the server would end the update
+            {
+                asking = true;
+                Say("업데이트를 진행하는 중에는 접속 설정을 바꿀 수 없습니다. 업데이트가 끝난 뒤 다시 해 주세요.");
+                asking = false;
+                return;
+            }
             busy = true;
             lan = on;
-            Settings.Lan = on;
+            if (!on) Settings.Lan = false;      // closing is saved at once, opening once the server has started with it
             Log.Write(on ? "other PCs may connect" : "this PC only");
             StopServer();
             if (!await StartServer()) { Exit(); return; }
+            Settings.Lan = on;
             busy = false;
             if (on) icon.ShowBalloonTip(8000, "다른 PC에서 접속 허용",
                 "같은 학교망의 PC에서 http://" + Environment.MachineName + ":" + Program.Port + "/ 로 접속합니다.", ToolTipIcon.Info);
         }
 
-        bool MayInterrupt(string what)
+        void TurnOff()
         {
-            string phase = UpdatePhase();
-            return phase == "" || Ask("업데이트를 진행하는 중입니다. 지금 " + what + " 업데이트가 중단될 수 있습니다.\n\n그래도 할까요?");
+            if (asking) return;
+            asking = true;
+            bool yes = UpdatePhase() == "" || Ask("업데이트를 진행하는 중입니다. 지금 끄면 업데이트가 중단될 수 있습니다.\n\n그래도 끌까요?");
+            asking = false;
+            if (yes) Exit();
         }
 
         // "backup", "download", "verify", "prepare" or "install" while an update is under way, otherwise "".
         static string UpdatePhase()
         {
+            string phase = UpdateState("phase");
+            double at;
+            double.TryParse(UpdateState("at"), out at);
+            double age = (DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds - at;
+            // longer than the server's longest step, the 30 minutes it gives a download
+            return age < 35 * 60 && Array.IndexOf(new[] { "backup", "download", "verify", "prepare", "install" }, phase) >= 0 ? phase : "";
+        }
+
+        static string UpdateState(string key)
+        {
             try
             {
                 var state = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(
                     File.ReadAllText(Path.Combine(Program.Root, @"runtime\update\state.json")));
-                string phase = Convert.ToString(state["phase"]);
-                double age = (DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds - Convert.ToDouble(state["at"]);
-                return age < 20 * 60 && Array.IndexOf(new[] { "backup", "download", "verify", "prepare", "install" }, phase) >= 0 ? phase : "";
+                return Convert.ToString(state[key]);
             }
             catch (Exception) { return ""; }
         }

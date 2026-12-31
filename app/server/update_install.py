@@ -314,17 +314,22 @@ def hand_over_to_launcher(root, db_path, host, port, cert, stop):
 
     def wait():
         end = time.monotonic() + START_WAIT + 60
-        while read_state(folder).get('phase') not in ('done', 'failed'):
-            if time.monotonic() > end:
-                return
+        # Without a verdict in time (the helper is gone) it hands over all the same: this server may have no window.
+        while read_state(folder).get('phase') not in ('done', 'failed') and time.monotonic() < end:
             time.sleep(.5)
         time.sleep(2)       # the open screen reads the verdict
         try:
-            subprocess.Popen(command, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
-        except OSError as e:        # blocked by a security program: this server goes on serving
-            print(f'Update: could not start {LAUNCHER}: {e}', flush=True)
-            return
+            launcher = subprocess.Popen(command, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                        creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+            time.sleep(2)   # it waits for this process to end, unless a security program or a fault ends it first
+            problem = None if launcher.poll() is None else f'it ended with {launcher.poll()}'
+        except OSError as e:
+            problem = e
+        if problem is not None:
+            print(f'Update: could not start {LAUNCHER}: {problem}', flush=True)
+            # Started for CampusView.exe this server has a hidden window: nobody could see it or turn it off.
+            if not os.environ.get('CAMPUSVIEW_LAUNCHER'):
+                return
         stop()
 
     thread = threading.Thread(target=wait, daemon=True)
