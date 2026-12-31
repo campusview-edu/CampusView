@@ -25,6 +25,8 @@ const api = new Function('location', code + '\nreturn { address, isLocalHost, pa
 );
 const infoPlain = { names: [], port: 8766, https: false, lan: true };
 const infoNamed = { names: [{ name: 'xn--9i1b74a22c91a.home.arpa', label: '가상고현황판.home.arpa' }], port: 8766, https: false, lan: true };
+const infoHttps = { names: [], port: 8766, https: true, lan: true };
+const infoHttpsNamed = { names: [{ name: 'board.home.arpa', label: 'board.home.arpa' }], port: 8766, https: true, lan: true };
 const out = {
   localHosts: ['localhost', 'LOCALHOST.', 'sub.localhost', '127.0.0.1', '127.0.1.5', '::1', '[::1]', '0.0.0.0', ''].map(api.isLocalHost),
   nonLocalHosts: ['192.168.0.20', '10.1.2.3', 'board.home.arpa'].map(api.isLocalHost),
@@ -33,6 +35,7 @@ const out = {
     loopbackEmpty: api.defaultGuideUrl(infoPlain, { hostname: '127.0.0.1', origin: 'http://127.0.0.1:8766' }),
     localNamed: api.defaultGuideUrl(infoNamed, { hostname: 'localhost', origin: 'http://localhost:8766' }),
     lanIp: api.defaultGuideUrl(infoPlain, { hostname: '192.168.0.20', origin: 'http://192.168.0.20:8766' }),
+    httpsNamed: api.defaultGuideUrl(infoHttpsNamed, { hostname: 'localhost', origin: 'https://localhost:8766' }),
   },
   guides: {
     localhost: api.buildAccessGuide('http://localhost:8766', infoPlain, '샘플고'),
@@ -41,6 +44,9 @@ const out = {
     empty: api.buildAccessGuide('', infoPlain, '샘플고'),
     lanIp: api.buildAccessGuide('http://192.168.0.20:8766', infoPlain, '샘플고'),
     koreanName: api.buildAccessGuide('http://가상고현황판.home.arpa:8766', infoNamed, '샘플고'),
+    httpsLanIp: api.buildAccessGuide('https://192.168.0.20:8766', infoHttps, '샘플고'),
+    httpsBareHost: api.buildAccessGuide('192.168.0.20:8766', infoHttps, '샘플고'),
+    httpsNamed: api.buildAccessGuide('https://board.home.arpa:8766', infoHttpsNamed, '샘플고'),
   },
 };
 console.log(JSON.stringify(out));
@@ -135,6 +141,7 @@ class WarningGuideText(unittest.TestCase):
         self.assertEqual(data['defaults']['loopbackEmpty'], '')
         self.assertEqual(data['defaults']['localNamed'], 'http://가상고현황판.home.arpa:8766')
         self.assertEqual(data['defaults']['lanIp'], 'http://192.168.0.20:8766')
+        self.assertEqual(data['defaults']['httpsNamed'], 'https://board.home.arpa:8766')
 
         for key in ('localhost', 'loopback', 'ipv6Loopback', 'empty'):
             g = data['guides'][key]
@@ -154,27 +161,72 @@ class WarningGuideText(unittest.TestCase):
             self.assert_has_all_four_warnings(g['text'], key)
             self.assert_never_disables_security(g['text'], key)
 
+        for key, expected_url in (
+            ('httpsLanIp', 'https://192.168.0.20:8766'),
+            ('httpsBareHost', 'https://192.168.0.20:8766'),
+            ('httpsNamed', 'https://board.home.arpa:8766'),
+        ):
+            g = data['guides'][key]
+            self.assertTrue(g['ok'], key)
+            self.assertEqual(g['warning'], '', key)
+            self.assertIn(expected_url, g['text'], key)
+            self.assertNotIn('http 주소라서', g['text'], key)
+            self.assertNotIn('보안 연결을 지원하지 않습니다', g['text'], key)
+            self.assertNotIn('사이트 계속 방문', g['text'], key)
+            for needle in ('인증서', '[고급]', '계속', '학교에서 알려 준 주소일 때만', 'Edge', '…', '유지', 'Windows의 PC 보호', '추가 정보', '실행', '버전마다'):
+                self.assertIn(needle, g['text'], f'{key}: missing {needle!r}')
+            self.assert_never_disables_security(g['text'], key)
+
     def test_manual_has_warning_guide_and_new_launcher_behavior(self):
         manual = read_text(REPO / 'docs/manual.html')
+        launcher_manual = read_text(REPO / 'app/launchers/MANUAL-KO.html')
+        self.assertEqual(manual, launcher_manual, 'docs/manual.html and app/launchers/MANUAL-KO.html must be identical')
         self.assert_has_all_four_warnings(manual, 'docs/manual.html')
         self.assert_never_disables_security(manual, 'docs/manual.html')
         self.assertIn('보안 기능을 끄지', manual)
         for needle in (
             '바탕화면',
+            'CampusView.exe',
             '검은 창 없이',
             '주소창 없는 전용 창(Edge)',
+            '20초',
+            '시계 옆 아이콘만 보',
             '시계 옆',
             '[열기]',
             '[다른 PC에서 접속 허용]',
             '[끄기]',
             '전용 창을 닫아도 서버는 켜져',
             '창만 다시 열',
+            '문제 해결용',
+            '1.2.15에서 [지금 업데이트]',
+            '검은 창이 잠깐 떴다가 사라',
+            '서버를 끈 채 설치 파일',
             '(1.2.7)',
             '(1.2.8)',
         ):
             self.assertIn(needle, manual, f'docs/manual.html: missing {needle!r}')
         for stale in ('서버 창을 닫고', '서버 실행 창이 켜져 있는지', '서버 실행 창 제목'):
             self.assertNotIn(stale, manual, f'docs/manual.html still has stale text: {stale!r}')
+
+    def test_text_guides_match_new_launcher_behavior(self):
+        for rel in ('app/launchers/INSTALL-KO.txt', 'app/launchers/MANUAL-KO.txt'):
+            text = read_text(REPO / rel)
+            for needle in (
+                'CampusView.exe',
+                '시계 옆',
+                '[열기]',
+                '[다른 PC에서 접속 허용]',
+                '[끄기]',
+                '20초',
+                'Windows의 PC 보호',
+                '문제 해결용',
+                '1.2.15에서 [지금 업데이트]',
+                '검은 창이 잠깐 떴다가 사라',
+            ):
+                self.assertIn(needle, text, f'{rel}: missing {needle!r}')
+            for stale in ('01-Start-Local.cmd를 더블클릭', '서버 실행 창이 켜져 있는지'):
+                self.assertNotIn(stale, text, f'{rel} still has stale text: {stale!r}')
+            self.assert_never_disables_security(text, rel)
 
     def test_web_ui_matches_new_launcher_behavior(self):
         setup = read_text(WEB / 'setup.js')
@@ -196,7 +248,18 @@ class WarningGuideText(unittest.TestCase):
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         section = mod.notes(changelog, '1.2.16')
-        for needle in ('전용 창(Edge)', '[다른 PC에서 접속 허용]', '[끄기]', '접속 안내문', 'localhost', 'Windows의 PC 보호'):
+        for needle in (
+            'CampusView.exe',
+            '전용 창(Edge)',
+            '20초',
+            '[다른 PC에서 접속 허용]',
+            '[끄기]',
+            '1.2.15에서 [지금 업데이트]',
+            '검은 창이 잠깐 떴다가 사라',
+            '접속 안내문',
+            'localhost',
+            'Windows의 PC 보호',
+        ):
             self.assertIn(needle, section, f'CHANGELOG 1.2.16 missing {needle!r}')
 
 
